@@ -1538,7 +1538,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
   const fileInputRef = useRef(null);
-  const cameraInputRef = useRef(null);
   const dustImageInputRef = useRef(null);
   const lastMediaSentRef = useRef({ time: 0, key: '' });
 
@@ -8412,14 +8411,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             onChange={(e) => handleSpecificMediaSelect(e, 'dust')}
             style={{ display: 'none' }}
           />
-          <input
-            type="file"
-            ref={cameraInputRef}
-            accept="image/*"
-            capture="environment"
-            onChange={(e) => handleSpecificMediaSelect(e, 'normal')}
-            style={{ display: 'none' }}
-          />
 
           {/* 4-Dot Quick Action Drawer - Isolated Memoized Component */}
           <ChatActionGridDrawer
@@ -8706,7 +8697,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         <SnapCameraModal
           isOpen={showSnapCamera}
           onClose={() => setShowSnapCamera(false)}
-          onFallbackGallery={() => cameraInputRef.current?.click()}
+          onFallbackGallery={() => fileInputRef.current?.click()}
           partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || ''}
           onSendSnap={(snapPayload) => {
             setShowSnapCamera(false);

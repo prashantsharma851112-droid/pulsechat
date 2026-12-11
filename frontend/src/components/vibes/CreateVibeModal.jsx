@@ -12,6 +12,7 @@ import { uploadMediaDirect, compressImageOnDevice } from '../../utils/mediaUploa
 import ChatLiveWallpaper from '../chat/ChatLiveWallpaper';
 import { lazyWithRetry, ModalLoadingFallback } from '../../utils/lazyRetry';
 const MusicPickerModal = lazyWithRetry(() => import('./MusicPickerModal'));
+const SnapCameraModal = lazyWithRetry(() => import('../chat/SnapCameraModal'));
 import InstagramMusicSticker from './InstagramMusicSticker';
 import { EMOJI_CATEGORIES, ALL_EMOJIS } from '../chat/EmojiPicker';
 import { useBackHandler } from '../../utils/backNavigation';
@@ -606,9 +607,8 @@ export default function CreateVibeModal({ onClose, onCreated }) {
     }
   }, [facingMode, stopCameraStream]);
 
-  // Auto-start camera on mount
+  // Unified Snap Camera manages the live camera in camera mode (no duplicate stream on mount)
   useEffect(() => {
-    startCamera('user');
     return () => {
       stopCameraStream();
       stopGlobalMusicAudio();
@@ -860,7 +860,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       } else if (draggingElement === 'image') {
         setMediaUrl('');
         setSelectedMediaFile(null);
-        startCamera(facingMode);
+        setViewMode('camera');
       }
       playSound('pop');
     }
@@ -1103,27 +1103,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
           }
         }}
       >
-        {/* Live Camera View */}
-        {viewMode === 'camera' && (
-          <video
-            ref={(el) => {
-              videoRef.current = el;
-              if (el && cameraStreamRef.current && el.srcObject !== cameraStreamRef.current) {
-                el.srcObject = cameraStreamRef.current;
-                el.play().catch(() => {});
-              }
-            }}
-            playsInline
-            muted
-            autoPlay
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              transform: facingMode === 'user' ? 'scaleX(-1)' : 'none'
-            }}
-          />
-        )}
+        {/* Live Camera View is handled seamlessly by SnapCameraModal (mode="vibe") */}
 
         {/* Uploaded Media View (Photo or Video with sound and full touch drag + pinch zoom) */}
         {viewMode === 'media' && mediaUrl && (
@@ -2051,7 +2031,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                     setCaption('');
                     setStickersList([]);
                     setSelectedSong(null);
-                    startCamera(facingMode);
+                    setViewMode('camera');
                   } else {
                     onClose();
                   }
@@ -2443,6 +2423,28 @@ export default function CreateVibeModal({ onClose, onCreated }) {
             </div>
           </div>
         </div>
+      )}
+      {/* Unified In-App Snap Camera + Multi-Face Filters for Add Vibe (Same UI as Chat Camera) */}
+      {viewMode === 'camera' && !mediaUrl && !isEditingText && !activePanel && !showMusicPicker && (
+        <React.Suspense fallback={null}>
+          <SnapCameraModal
+            mode="vibe"
+            isOpen={true}
+            onClose={onClose}
+            onFallbackGallery={() => fileInputRef.current?.click()}
+            onSendSnap={(snapPayload) => {
+              stopCameraStream();
+              setError('');
+              setImagePos({ x: 50, y: 50 });
+              setImageZoom(1.0);
+              setMediaType('image');
+              setSelectedMediaFile(snapPayload?.rawFile || null);
+              setMediaUrl(snapPayload?.mediaUrl || '');
+              setViewMode('media');
+              try { playSound('pop'); } catch (_) {}
+            }}
+          />
+        </React.Suspense>
       )}
     </div>
   );

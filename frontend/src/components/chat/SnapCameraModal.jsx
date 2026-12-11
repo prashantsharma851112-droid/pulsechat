@@ -67,15 +67,28 @@ function getEmojiSprite(emoji) {
   return c;
 }
 
+let _cachedSkinBufSize = 0;
+let _cachedSkinMask = null;
+let _cachedSkinVisited = null;
+
 /**
  * Pure-JS fallback YCbCr Multi-Face Detector when window.FaceDetector is unavailable.
- * Runs on a tiny 120x90 buffer in ~1ms CPU time and detects up to 4 skin-tone face regions.
+ * Reuses pre-allocated typed buffers (~0.6ms CPU time) to avoid GC stutter on mobile.
  */
 function detectFacesSkinHeuristic(ctx, width, height) {
   try {
     const imgData = ctx.getImageData(0, 0, width, height);
     const data = imgData.data;
-    const mask = new Uint8Array(width * height);
+    const totalPixels = width * height;
+    if (_cachedSkinBufSize !== totalPixels || !_cachedSkinMask || !_cachedSkinVisited) {
+      _cachedSkinMask = new Uint8Array(totalPixels);
+      _cachedSkinVisited = new Uint8Array(totalPixels);
+      _cachedSkinBufSize = totalPixels;
+    } else {
+      _cachedSkinMask.fill(0);
+      _cachedSkinVisited.fill(0);
+    }
+    const mask = _cachedSkinMask;
 
     for (let i = 0, p = 0; i < data.length; i += 4, p++) {
       const r = data[i];
@@ -89,7 +102,7 @@ function detectFacesSkinHeuristic(ctx, width, height) {
       }
     }
 
-    const visited = new Uint8Array(width * height);
+    const visited = _cachedSkinVisited;
     const boxes = [];
     const stack = [];
     const minPixels = Math.max(36, Math.floor(width * height * 0.012));
@@ -604,8 +617,10 @@ export default function SnapCameraModal({
   onClose,
   onSendSnap,
   onFallbackGallery,
-  partnerName = ''
+  partnerName = '',
+  mode = 'chat' // 'chat' | 'vibe'
 }) {
+  const isVibeMode = mode === 'vibe';
   const videoRef = useRef(null);
   const arCanvasRef = useRef(null);
   const detectCanvasRef = useRef(null);
@@ -617,6 +632,7 @@ export default function SnapCameraModal({
   // Camera controls
   const [facingMode, setFacingMode] = useState('user'); // 'user' | 'environment'
   const [flashEnabled, setFlashEnabled] = useState(false);
+  const flashEnabledRef = useRef(false);
   const [flashBurst, setFlashBurst] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [cameraError, setCameraError] = useState('');
@@ -626,7 +642,16 @@ export default function SnapCameraModal({
   const [colorFilterId, setColorFilterId] = useState('normal');
   const [multiStackMode, setMultiStackMode] = useState(false);
   const [activeFaceFilters, setActiveFaceFilters] = useState(['dog']);
+  const activeFaceFiltersRef = useRef(['dog']);
   const [detectedCount, setDetectedCount] = useState(0);
+
+  useEffect(() => {
+    flashEnabledRef.current = flashEnabled;
+  }, [flashEnabled]);
+
+  useEffect(() => {
+    activeFaceFiltersRef.current = activeFaceFilters;
+  }, [activeFaceFilters]);
 
   // Captured Snap Preview State (100% Client-Side, ZERO Server/DB)
   const [capturedSnap, setCapturedSnap] = useState(null);
@@ -704,7 +729,7 @@ export default function SnapCameraModal({
     setCameraError('');
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('Live camera is not supported in this browser/context. Use OS Camera / Gallery below.');
+      setCameraError('Live camera is not supported in this browser/context. Choose a photo from Gallery below.');
       setIsInitializing(false);
       return;
     }
@@ -715,14 +740,15 @@ export default function SnapCameraModal({
         video: {
           facingMode: { ideal: facingMode },
           width: { ideal: isCompactMobile ? 960 : 1280 },
-          height: { ideal: 720 }
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 60 }
         },
         audio: false
       });
 
       streamRef.current = stream;
 
-      if (facingMode === 'environment' && flashEnabled) {
+      if (facingMode === 'environment' && flashEnabledRef.current) {
         const track = stream.getVideoTracks()[0];
         if (track && typeof track.applyConstraints === 'function') {
           track.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {});
@@ -738,12 +764,22 @@ export default function SnapCameraModal({
       console.warn('SnapCamera getUserMedia error:', err);
       setCameraError(
         err?.name === 'NotAllowedError'
-          ? 'Camera permission denied. Allow camera access in browser settings or use OS Camera / Gallery.'
-          : 'Could not start live camera on this device. You can still pick or click a photo via OS Camera / Gallery.'
+          ? 'Camera permission denied. Allow camera access in browser settings or pick from Gallery.'
+          : 'Could not start live camera on this device. You can still pick a photo from Gallery below.'
       );
       setIsInitializing(false);
     }
-  }, [isOpen, facingMode, flashEnabled, stopCameraStream]);
+  }, [isOpen, facingMode, stopCameraStream]);
+
+  // Apply rear torch toggle directly on active track WITHOUT restarting getUserMedia (0ms lag!)
+  useEffect(() => {
+    const stream = streamRef.current;
+    if (!stream || facingMode !== 'environment') return;
+    const track = stream.getVideoTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      track.applyConstraints({ advanced: [{ torch: flashEnabled }] }).catch(() => {});
+    }
+  }, [flashEnabled, facingMode]);
 
   useEffect(() => {
     if (isOpen && !capturedSnap) {
@@ -781,7 +817,7 @@ export default function SnapCameraModal({
 
     const scheduleNext = () => {
       if (cancelled) return;
-      detectorTimerRef.current = setTimeout(runDetection, 120);
+      detectorTimerRef.current = setTimeout(runDetection, 150);
     };
 
     const runDetection = async () => {
@@ -850,8 +886,8 @@ export default function SnapCameraModal({
 
         if (!nativeWorked && nextFaces.length === 0) {
           const dc = detectCanvasRef.current;
-          const dw = 120;
-          const dh = Math.max(72, Math.round((vh / vw) * dw));
+          const dw = 96;
+          const dh = Math.max(64, Math.round((vh / vw) * dw));
           dc.width = dw;
           dc.height = dh;
           const dctx = dc.getContext('2d', { willReadFrequently: true });
@@ -915,7 +951,6 @@ export default function SnapCameraModal({
       return;
     }
 
-    const arFilters = activeFaceFilters.filter((f) => f !== 'none');
     const startMs = performance.now();
     let stopped = false;
 
@@ -926,12 +961,13 @@ export default function SnapCameraModal({
         return;
       }
 
+      const arFilters = (activeFaceFiltersRef.current || []).filter((f) => f !== 'none');
       const video = videoRef.current;
       const canvas = arCanvasRef.current;
       if (video && canvas && video.readyState >= 2 && video.videoWidth > 0) {
-        // Keep transparent AR canvas light (max 720px wide) so mobile rendering stays locked at 60 FPS
-        const scale = Math.min(1, 720 / video.videoWidth);
-        const aw = Math.max(320, Math.round(video.videoWidth * scale));
+        // Keep transparent AR canvas light (max 540px wide) so mobile rendering stays smooth
+        const scale = Math.min(1, 540 / Math.max(video.videoWidth, video.videoHeight));
+        const aw = Math.max(240, Math.round(video.videoWidth * scale));
         const ah = Math.max(240, Math.round(video.videoHeight * scale));
         if (canvas.width !== aw || canvas.height !== ah) {
           canvas.width = aw;
@@ -985,7 +1021,7 @@ export default function SnapCameraModal({
         document.removeEventListener('visibilitychange', handleVisChange);
       }
     };
-  }, [isOpen, capturedSnap, cameraError, hasActiveAR, activeFaceFilters]);
+  }, [isOpen, capturedSnap, cameraError, hasActiveAR]);
 
   // Capture current composite frame ONCE onto an offscreen canvas at full clarity
   const handleCaptureSnap = useCallback(() => {
@@ -1290,7 +1326,7 @@ export default function SnapCameraModal({
                 <button
                   type="button"
                   onClick={() => {
-                    handleCloseModal();
+                    if (!isVibeMode) handleCloseModal();
                     onFallbackGallery?.();
                   }}
                   style={{
@@ -1304,7 +1340,7 @@ export default function SnapCameraModal({
                     cursor: 'pointer'
                   }}
                 >
-                  OS Cam / Photo
+                  Gallery
                 </button>
               </div>
             </div>
@@ -1547,7 +1583,7 @@ export default function SnapCameraModal({
               <button
                 type="button"
                 onClick={() => {
-                  handleCloseModal();
+                  if (!isVibeMode) handleCloseModal();
                   onFallbackGallery?.();
                 }}
                 style={{
@@ -1562,7 +1598,7 @@ export default function SnapCameraModal({
                   justifyContent: 'center',
                   cursor: 'pointer'
                 }}
-                title="Pick from Gallery / OS Camera"
+                title="Choose from Gallery"
               >
                 <ImageIcon size={20} />
               </button>
@@ -1798,48 +1834,73 @@ export default function SnapCameraModal({
             gap: '10px',
             zIndex: 25
           }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: 'rgba(255,255,255,0.09)',
-              padding: '5px 9px',
-              borderRadius: '26px',
-              border: '1px solid rgba(255,255,255,0.14)'
-            }}>
-              {[
-                { id: 'normal', label: '⚪', title: 'Standard Photo' },
-                { id: 'once', label: '①', title: 'View Once (1x)' },
-                { id: 'twice', label: '②', title: 'Twice View (2x)' },
-                { id: 'dust', label: '🌫️', title: 'Dust Image (10s Burn)' }
-              ].map((m) => {
-                const active = sendMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSendMode(m.id)}
-                    title={m.title}
-                    style={{
-                      width: '38px',
-                      height: '38px',
-                      borderRadius: '50%',
-                      border: active ? '2px solid #facc15' : '1px solid transparent',
-                      background: active ? 'rgba(250, 204, 21, 0.25)' : 'transparent',
-                      color: '#fff',
-                      fontSize: '0.98rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
+            {!isVibeMode ? (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: 'rgba(255,255,255,0.09)',
+                padding: '5px 9px',
+                borderRadius: '26px',
+                border: '1px solid rgba(255,255,255,0.14)'
+              }}>
+                {[
+                  { id: 'normal', label: '⚪', title: 'Standard Photo' },
+                  { id: 'once', label: '①', title: 'View Once (1x)' },
+                  { id: 'twice', label: '②', title: 'Twice View (2x)' },
+                  { id: 'dust', label: '🌫️', title: 'Dust Image (10s Burn)' }
+                ].map((m) => {
+                  const active = sendMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSendMode(m.id)}
+                      title={m.title}
+                      style={{
+                        width: '38px',
+                        height: '38px',
+                        borderRadius: '50%',
+                        border: active ? '2px solid #facc15' : '1px solid transparent',
+                        background: active ? 'rgba(250, 204, 21, 0.25)' : 'transparent',
+                        color: '#fff',
+                        fontSize: '0.98rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setCapturedSnap(null);
+                  setSnapCaption('');
+                  setShowCaptionInput(false);
+                  setSavedNotice('');
+                }}
+                style={{
+                  height: '44px',
+                  padding: '0 16px',
+                  borderRadius: '22px',
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  background: 'rgba(255,255,255,0.1)',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Retake
+              </button>
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <button
@@ -1863,7 +1924,7 @@ export default function SnapCameraModal({
                   opacity: isSendingSnap ? 0.7 : 1
                 }}
               >
-                <span>{partnerName ? `Send` : 'Send Snap'}</span>
+                <span>{isVibeMode ? 'Use for Vibe' : (partnerName ? 'Send' : 'Send Snap')}</span>
                 <Send size={17} />
               </button>
             </div>

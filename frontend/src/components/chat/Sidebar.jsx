@@ -597,6 +597,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showReferEarnModal, setShowReferEarnModal] = useState(false);
 
   const selectionMoreMenuRef = useRef(null);
+  const snapGalleryInputRef = useRef(null);
   const longPressTimeoutRef = useRef(null);
   const touchStartPosRef = useRef({ x: 0, y: 0 });
   const isLongPressTriggeredRef = useRef(false);
@@ -4763,10 +4764,42 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         />
       )}
 
+      <input
+        ref={snapGalleryInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onClick={(e) => { e.target.value = null; }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const payload = {
+              mediaUrl: reader.result,
+              rawFile: file,
+              type: 'image',
+              fileName: file.name || `PulseSnap_${Date.now()}.jpg`,
+              fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+              rawSizeBytes: file.size
+            };
+            if (activeChat?.id) {
+              if (typeof window !== 'undefined') window.__pulsechat_pending_snap = payload;
+              window.dispatchEvent(new CustomEvent('pulsechat_send_captured_snap', { detail: payload }));
+            } else {
+              setSnapTargetSearch('');
+              setPendingSnapToSend(payload);
+            }
+          };
+          reader.readAsDataURL(file);
+        }}
+      />
+
       {showSnapCameraModal && (
         <SnapCameraModal
           isOpen={showSnapCameraModal}
           onClose={() => setShowSnapCameraModal(false)}
+          onFallbackGallery={() => snapGalleryInputRef.current?.click()}
           partnerName={activeChat?.displayName || activeChat?.username || ''}
           onSendSnap={(snapPayload) => {
             setShowSnapCameraModal(false);
