@@ -421,9 +421,10 @@ export function SocketProvider({ children }) {
         );
         if (hasMediaPayload) {
           try {
+            const mediaCachePromise = cacheIncomingMessageMedia(msgToCommit).catch(() => false);
             mediaCached = await Promise.race([
-              cacheIncomingMessageMedia(msgToCommit),
-              new Promise((resolve) => setTimeout(() => resolve(false), 10000))
+              mediaCachePromise,
+              new Promise((resolve) => setTimeout(() => resolve(false), 3000))
             ]);
           } catch (_) {
             mediaCached = false;

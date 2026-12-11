@@ -39,6 +39,7 @@ import SparksWalletModal from './SparksWalletModal';
 import { lazyWithRetry, scheduleIdlePreload } from '../../utils/lazyRetry';
 
 // Code-Splitting: Lazy load heavy modals with automatic retry & reload resilience
+const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const WhiteboardModal = lazyWithRetry(() => import('./WhiteboardModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
@@ -445,6 +446,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   // Preload remaining lazy modal bundles during idle time for 0ms instantaneous tap open
   useEffect(() => {
     scheduleIdlePreload([
+      SnapCameraModal,
       WhiteboardModal,
       UserProfileModal,
       GroupProfileModal,
@@ -1412,6 +1414,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const [showChatLockPinModal, setShowChatLockPinModal] = useState(false);
   const [chatLockPinMode, setChatLockPinMode] = useState('verify');
   const [pendingMedia, setPendingMedia] = useState(null);
+  const [showSnapCamera, setShowSnapCamera] = useState(false);
 
   useEffect(() => {
     setIsChatLockedState(isChatLocked(chatId));
@@ -8601,9 +8604,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           {!showRecorder && (
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => setShowSnapCamera(true)}
               className="icon-btn-ghost interactive-action"
-              title="Camera - Click & Send Photo"
+              title="Snap Camera & Multi-Face Filters"
               style={{
                 width: '42px',
                 height: '42px',
@@ -8668,6 +8671,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         setShowNicknameModal(false);
         setShowStoryCardModal(false);
         setShowChatLockPinModal(false);
+        setShowSnapCamera(false);
       }}>
       <React.Suspense fallback={null}>
       {pendingMedia && (
@@ -8675,6 +8679,19 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           mediaFile={pendingMedia}
           onSend={handleSendMedia}
           onClose={() => setPendingMedia(null)}
+        />
+      )}
+
+      {showSnapCamera && (
+        <SnapCameraModal
+          isOpen={showSnapCamera}
+          onClose={() => setShowSnapCamera(false)}
+          onFallbackGallery={() => cameraInputRef.current?.click()}
+          partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || ''}
+          onSendSnap={(snapPayload) => {
+            setShowSnapCamera(false);
+            handleSendMedia(snapPayload);
+          }}
         />
       )}
 
