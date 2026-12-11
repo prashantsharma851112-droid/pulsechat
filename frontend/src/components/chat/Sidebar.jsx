@@ -4526,29 +4526,55 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </button>
         )}
 
-        {/* Floating Snap Camera Button right above Music Button */}
+        {/* 3D Attractive Snap Camera Orb right above Music Button */}
         <button
           type="button"
+          className="bottom-round-cam-btn"
           onClick={() => setShowSnapCameraModal(true)}
           title="Snap Camera & Multi-Face Filters"
           style={{
-            width: '50px',
-            height: '50px',
+            width: '54px',
+            height: '54px',
             borderRadius: '50%',
-            background: 'linear-gradient(135deg, #facc15, #f59e0b)',
-            color: '#0b141a',
-            border: '2px solid rgba(255, 255, 255, 0.45)',
+            overflow: 'hidden',
+            background: 'radial-gradient(circle at 30% 25%, #27220d 0%, #120f04 68%, #090803 100%)',
+            border: '2px solid rgba(250, 204, 21, 0.82)',
+            color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 4px 18px rgba(250, 204, 21, 0.45)',
+            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 18px rgba(250, 204, 21, 0.42), inset 0 2px 4px rgba(255, 255, 255, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.5)',
             cursor: 'pointer',
-            transition: 'transform 0.16s ease'
+            position: 'relative',
+            padding: 0
           }}
-          onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
-          onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
         >
-          <Camera size={23} strokeWidth={2.4} />
+          {/* GPU-composited continuous liquid gold shimmer fill */}
+          <div className="pulse-circle-liquid-layer">
+            <div className="pulse-circle-liquid-cam-body" />
+          </div>
+
+          {/* 3D top spherical glass highlight */}
+          <div style={{
+            position: 'absolute',
+            inset: '1px',
+            borderRadius: '50%',
+            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(0, 0, 0, 0.25) 100%)',
+            pointerEvents: 'none',
+            zIndex: 2
+          }} />
+
+          {/* Centered Camera icon with crisp 3D depth */}
+          <div style={{
+            position: 'relative',
+            zIndex: 3,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            filter: 'drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85))'
+          }}>
+            <Camera size={24} color="#ffffff" strokeWidth={2.4} />
+          </div>
         </button>
 
         <button

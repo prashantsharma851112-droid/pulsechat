@@ -2810,6 +2810,19 @@ input, textarea {
   transform: scale(0.94);
 }
 
+/* 3D Glossy Lag-Free Snap Camera Floating Orb (Matches Music Button Pair) */
+.bottom-round-cam-btn {
+  transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  will-change: transform;
+  transform: translateZ(0);
+}
+.bottom-round-cam-btn:hover {
+  transform: scale(1.1) translateY(-2px) translateZ(0);
+}
+.bottom-round-cam-btn:active {
+  transform: scale(0.94) translateZ(0);
+}
+
 /* Full-Circle Continuous Slow Liquid Color Fill & Unfill Animation */
 .pulse-circle-liquid-layer {
   position: absolute;
@@ -2832,6 +2845,64 @@ input, textarea {
   animation: liquidCircleSlowFill 5.8s cubic-bezier(0.42, 0, 0.58, 1) infinite;
   transform-origin: center bottom;
   will-change: transform, opacity;
+}
+
+.pulse-circle-liquid-cam-body {
+  position: absolute;
+  left: -25%;
+  right: -25%;
+  bottom: -6%;
+  height: 125%;
+  background: linear-gradient(180deg, #fef9c3 0%, #facc15 28%, #f59e0b 62%, #d97706 100%);
+  border-radius: 42% 42% 0 0 / 14px 14px 0 0;
+  box-shadow: 0 -4px 16px rgba(250, 204, 21, 0.85), inset 0 2px 6px rgba(255, 255, 255, 0.75);
+  animation: liquidCircleSlowFill 5.8s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  animation-delay: -2.4s;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+/* Sculpted Fluffy Cloud Message Bubble (GPU-Friendly, Theme-Inherited) */
+.pulse-cloud-bubble {
+  isolation: isolate;
+}
+.pulse-cloud-bubble::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 56%;
+  min-width: 28px;
+  max-width: 70px;
+  height: 12px;
+  border-radius: 999px;
+  background: inherit;
+  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.24);
+  pointer-events: none;
+  z-index: -1;
+}
+.pulse-cloud-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: inherit;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.26), inset 0 1px 2px rgba(255, 255, 255, 0.24);
+  pointer-events: none;
+  z-index: -1;
+}
+.pulse-cloud-mine::before {
+  right: 14px;
+}
+.pulse-cloud-mine::after {
+  right: -6px;
+}
+.pulse-cloud-theirs::before {
+  left: 14px;
+}
+.pulse-cloud-theirs::after {
+  left: -6px;
 }
 
 @keyframes liquidCircleSlowFill {
