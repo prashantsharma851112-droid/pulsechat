@@ -10,7 +10,7 @@
  * 3. Works 100% offline: photos, avatars, and songs already played open and play without internet!
  */
 
-import { saveMediaBlobToLocalDb, getMediaBlobFromLocalDb } from './localDatabase';
+import { saveMediaBlobToLocalDb, getMediaBlobFromLocalDb, deleteMediaBlobFromLocalDb } from './localDatabase';
 
 const MEDIA_CACHE_NAME = 'pulsechat-media-v1';
 const AUDIO_CACHE_NAME = 'pulsechat-audio-v1';
@@ -238,12 +238,155 @@ export function preloadAudioUrls(urls = []) {
 }
 
 /**
+ * Saves a plaintext media Blob (or Data/Blob URL) directly into device IndexedDB + RAM cache
+ * keyed by its remote URL so sender & receiver retain photos/videos/files locally on device
+ * even after the temporary pending copy expires on the server/CDN.
+ */
+export async function cacheMediaBlobLocally(url, blobOrUrl, { encrypted = false } = {}) {
+  if (!url || typeof url !== 'string' || !blobOrUrl) return '';
+  try {
+    let blob = null;
+    if (blobOrUrl instanceof Blob) {
+      blob = blobOrUrl;
+    } else if (typeof blobOrUrl === 'string') {
+      const res = await fetch(blobOrUrl);
+      if (res.ok) blob = await res.blob();
+    }
+    if (!blob || blob.size === 0) return '';
+
+    const blobUrl = URL.createObjectURL(blob);
+    inMemoryBlobUrlCache.set(url, blobUrl);
+    await saveMediaBlobToLocalDb(url, blob);
+    if (encrypted) {
+      const encKey = `enc_${url}`;
+      inMemoryBlobUrlCache.set(encKey, blobUrl);
+      await saveMediaBlobToLocalDb(encKey, blob);
+    }
+    return blobUrl;
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * Evicts cached media from RAM, CacheStorage, and IndexedDB (e.g. when Dust / View Once burns).
+ */
+export async function evictCachedMediaUrl(remoteUrl) {
+  if (!remoteUrl || typeof remoteUrl !== 'string') return;
+  const keys = [remoteUrl, `enc_${remoteUrl}`];
+  keys.forEach((k) => {
+    const existing = inMemoryBlobUrlCache.get(k);
+    if (existing && existing.startsWith('blob:')) {
+      try { URL.revokeObjectURL(existing); } catch (_) {}
+    }
+    inMemoryBlobUrlCache.delete(k);
+    deleteMediaBlobFromLocalDb(k).catch(() => {});
+  });
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(MEDIA_CACHE_NAME);
+      await cache.delete(remoteUrl);
+    } catch (_) {}
+  }
+}
+
+/**
+ * Downloads (if needed) and saves a plaintext remote media URL into device IndexedDB + CacheStorage.
+ * Returns true if durably saved to IndexedDB.
+ */
+async function downloadAndPersistMediaUrl(remoteUrl) {
+  if (!remoteUrl || typeof remoteUrl !== 'string') return false;
+  if (remoteUrl.startsWith('blob:') || (remoteUrl.startsWith('data:') && !remoteUrl.startsWith('data:application/octet-stream'))) {
+    return true;
+  }
+  try {
+    const existing = await getMediaBlobFromLocalDb(remoteUrl);
+    if (existing && existing.size > 0) {
+      if (!inMemoryBlobUrlCache.has(remoteUrl)) {
+        inMemoryBlobUrlCache.set(remoteUrl, URL.createObjectURL(existing));
+      }
+      return true;
+    }
+    const response = await fetch(remoteUrl, { mode: 'cors' });
+    if (!response || !response.ok) return false;
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      try {
+        const cache = await window.caches.open(MEDIA_CACHE_NAME);
+        await cache.put(remoteUrl, response.clone());
+      } catch (_) {}
+    }
+    const blob = await response.blob();
+    if (blob && blob.size > 0) {
+      const saved = await saveMediaBlobToLocalDb(remoteUrl, blob);
+      const blobUrl = URL.createObjectURL(blob);
+      inMemoryBlobUrlCache.set(remoteUrl, blobUrl);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pulsechat_media_cached', {
+          detail: { remoteUrl, blobUrl }
+        }));
+      }
+      return saved;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/**
+ * Pre-downloads and saves all media attachments of an incoming message to the user's phone (IndexedDB).
+ * Returns true once the local device stores the decrypted media safely.
+ */
+export async function cacheIncomingMessageMedia(msg) {
+  if (!msg || msg.type === 'deleted') return false;
+  const targets = [];
+
+  if (msg.mediaUrl && typeof msg.mediaUrl === 'string') {
+    targets.push({
+      url: msg.mediaUrl,
+      isEncryptedBlob: Boolean(msg.mediaKey && msg.mediaIv),
+      mime: msg.type === 'video' ? 'video/mp4' : (msg.type === 'document' ? 'application/octet-stream' : 'image/jpeg')
+    });
+  }
+  if (Array.isArray(msg.mediaUrls)) {
+    msg.mediaUrls.forEach((u) => {
+      if (u && typeof u === 'string' && u !== msg.mediaUrl) {
+        targets.push({ url: u, isEncryptedBlob: false, mime: 'image/jpeg' });
+      }
+    });
+  }
+  if (msg.audioUrl && typeof msg.audioUrl === 'string') {
+    targets.push({
+      url: msg.audioUrl,
+      isEncryptedBlob: Boolean(msg.mediaKey && msg.mediaIv),
+      mime: 'audio/webm'
+    });
+  }
+
+  if (targets.length === 0) return true;
+
+  let allOk = true;
+  for (const t of targets) {
+    if (t.isEncryptedBlob) {
+      const res = await getOrCacheDecryptedMediaUrl(t.url, msg.mediaKey, msg.mediaIv, t.mime, { requirePersisted: true });
+      if (!res || (!res.startsWith('blob:') && !res.startsWith('data:image/') && !res.startsWith('data:video/') && !res.startsWith('data:audio/'))) {
+        allOk = false;
+      }
+    } else {
+      const ok = await downloadAndPersistMediaUrl(t.url);
+      if (!ok) allOk = false;
+    }
+  }
+  return allOk;
+}
+
+/**
  * Retrieves or decrypts a cached Blob URL for an E2EE encrypted media attachment.
- * Decrypts with AES-256-GCM using mediaKey & mediaIv from the E2EE envelope.
+ * Decrypts with AES-256-GCM using mediaKey & mediaIv from the E2EE envelope,
+ * and persists the decrypted Blob in device IndexedDB so it stays on the user's phone offline & after server TTL cleanup.
  */
 export async function getOrCacheDecryptedMediaUrl(remoteUrl, mediaKey, mediaIv, mimeType = 'image/jpeg') {
   if (!remoteUrl || typeof remoteUrl !== 'string') return '';
-  if (remoteUrl.startsWith('data:') || remoteUrl.startsWith('blob:')) {
+  const isPlainDataUri = remoteUrl.startsWith('data:') && !remoteUrl.startsWith('data:application/octet-stream');
+  if (isPlainDataUri || remoteUrl.startsWith('blob:')) {
     return remoteUrl;
   }
   if (!mediaKey || !mediaIv) {
@@ -255,6 +398,17 @@ export async function getOrCacheDecryptedMediaUrl(remoteUrl, mediaKey, mediaIv, 
     return inMemoryBlobUrlCache.get(cacheKey);
   }
 
+  // Check IndexedDB disk cache on device first (persists across refreshes & offline)
+  try {
+    const dbBlob = await getMediaBlobFromLocalDb(cacheKey) || await getMediaBlobFromLocalDb(remoteUrl);
+    if (dbBlob && dbBlob.size > 0) {
+      const blobUrl = URL.createObjectURL(dbBlob);
+      inMemoryBlobUrlCache.set(cacheKey, blobUrl);
+      inMemoryBlobUrlCache.set(remoteUrl, blobUrl);
+      return blobUrl;
+    }
+  } catch (_) {}
+
   try {
     const res = await fetch(remoteUrl);
     if (!res.ok) return remoteUrl;
@@ -264,6 +418,9 @@ export async function getOrCacheDecryptedMediaUrl(remoteUrl, mediaKey, mediaIv, 
     const blob = new Blob([decryptedBuffer], { type: mimeType });
     const blobUrl = URL.createObjectURL(blob);
     inMemoryBlobUrlCache.set(cacheKey, blobUrl);
+    inMemoryBlobUrlCache.set(remoteUrl, blobUrl);
+    // Persist decrypted media locally in IndexedDB on user's phone
+    await saveMediaBlobToLocalDb(cacheKey, blob);
     return blobUrl;
   } catch (err) {
     console.warn('Decryption of attachment failed:', err);

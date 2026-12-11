@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Lock, ShieldAlert, ArrowLeft, CornerUpLeft, Plus, AlertOctagon } from 'lucide-react';
 import { useBackHandler } from '../../utils/backNavigation';
+import { getOrCacheDecryptedMediaUrl } from '../../utils/mediaCache';
 
 function formatLightboxDateTime(timestamp) {
   if (!timestamp) return '';
@@ -39,7 +40,25 @@ export default function ViewOnceModal({
   const warningTimerRef = useRef(null);
 
   const isVideo = message?.type === 'video';
-  const targetMediaUrl = message?.mediaUrl || (Array.isArray(message?.mediaUrls) && message?.mediaUrls[0]) || '';
+  const rawMediaUrl = message?.mediaUrl || (Array.isArray(message?.mediaUrls) && message?.mediaUrls[0]) || '';
+  const [targetMediaUrl, setTargetMediaUrl] = useState(rawMediaUrl);
+
+  useEffect(() => {
+    setTargetMediaUrl(rawMediaUrl);
+    let active = true;
+    const isPlain = rawMediaUrl.startsWith('blob:') || (rawMediaUrl.startsWith('data:') && !rawMediaUrl.startsWith('data:application/octet-stream'));
+    if (rawMediaUrl && !isPlain && message?.mediaKey && message?.mediaIv) {
+      getOrCacheDecryptedMediaUrl(rawMediaUrl, message.mediaKey, message.mediaIv, isVideo ? 'video/mp4' : 'image/jpeg')
+        .then((url) => {
+          if (active && url) {
+            setMediaError(false);
+            setTargetMediaUrl(url);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { active = false; };
+  }, [rawMediaUrl, message?.mediaKey, message?.mediaIv, isVideo]);
 
   // Mark viewed once recipient opens or closes
   const markViewedOnce = useCallback(() => {

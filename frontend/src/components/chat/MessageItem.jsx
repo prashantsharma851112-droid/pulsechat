@@ -18,7 +18,7 @@ const GiftUnboxModal = lazyWithRetry(() => import('./GiftUnboxModal'));
 const AnonymousStoryReplyModal = lazyWithRetry(() => import('./AnonymousStoryReplyModal'));
 import { getSavedQuickReactions, recordRecentReaction } from '../../utils/quickReactions';
 import { BACKEND_URL } from '../../utils/config';
-import { getCachedMediaUrl, getSyncCachedMediaUrl, getOrCacheAudioBlobUrl, getSyncCachedAudioUrl, getOrCacheDecryptedMediaUrl } from '../../utils/mediaCache';
+import { getCachedMediaUrl, getSyncCachedMediaUrl, getOrCacheAudioBlobUrl, getSyncCachedAudioUrl, getOrCacheDecryptedMediaUrl, evictCachedMediaUrl } from '../../utils/mediaCache';
 import CachedImage from '../common/CachedImage';
 
 // In-memory set of loaded media URLs so images never flash or reload when scrolling
@@ -1136,10 +1136,12 @@ function MessageItem({
     if (!message.isFogSnap && !message.isDustImage) return;
     const handleFogBurned = ({ messageId }) => {
       if (messageId === message.id || messageId === message._id || messageId === message.clientTempId) {
+        const origUrl = message.mediaUrl;
         setFogStatus('burned');
         message.fogSnapStatus = 'burned';
         message.mediaUrl = null;
         message.content = message.isDustImage ? 'Dust Image Evaporated' : '🌫️ Fog Snap Evaporated';
+        if (origUrl) evictCachedMediaUrl(origUrl).catch(() => {});
         try {
           if (message.id) localStorage.setItem(`pulse_fog_burned_${message.id}`, 'true');
           if (message._id) localStorage.setItem(`pulse_fog_burned_${message._id}`, 'true');
@@ -1157,10 +1159,12 @@ function MessageItem({
     const handleDustDissolved = (data) => {
       const targetId = data?.messageId || data?.messageMongoId || data?.clientTempId;
       if (targetId && (targetId === message.id || targetId === message._id || targetId === message.clientTempId)) {
+        const origUrl = message.mediaUrl;
         setFogStatus('burned');
         message.fogSnapStatus = 'burned';
         message.mediaUrl = null;
         message.content = 'Dust Image Evaporated';
+        if (origUrl) evictCachedMediaUrl(origUrl).catch(() => {});
         try {
           if (message.id) localStorage.setItem(`pulse_fog_burned_${message.id}`, 'true');
           if (message._id) localStorage.setItem(`pulse_fog_burned_${message._id}`, 'true');
@@ -1242,6 +1246,7 @@ function MessageItem({
     setViewCountsState(prev => ({ ...prev, [myUserId]: nextCount }));
     if (nextCount >= viewLimit) {
       setViewedByState(prev => [...prev, myUserId]);
+      if (message.mediaUrl) evictCachedMediaUrl(message.mediaUrl).catch(() => {});
     }
     if (socket && myUserId) {
       socket.emit('view_once_opened', { messageId: message.id || message._id, userId: myUserId, chatId });
@@ -1253,7 +1258,7 @@ function MessageItem({
       e.stopPropagation();
       e.preventDefault();
     }
-    const targetUrl = customUrl || message.mediaUrl;
+    const targetUrl = customUrl || activeMediaUrl || message.mediaUrl;
     if (!targetUrl || message.isViewOnce || message.isFogSnap) return;
 
     setDownloadState('Saving...');
@@ -2538,7 +2543,7 @@ function MessageItem({
 
             <button
               type="button"
-              onClick={(e) => handleDownloadMedia(e, message.mediaUrl, message.fileName || `pulsechat_file_${Date.now()}`)}
+              onClick={(e) => handleDownloadMedia(e, activeMediaUrl, message.fileName || `pulsechat_file_${Date.now()}`)}
               style={{
                 background: 'var(--accent)',
                 color: '#fff',
@@ -3223,7 +3228,7 @@ function MessageItem({
 
                 <button
                   type="button"
-                  onClick={(e) => handleDownloadMedia(e, message.mediaUrl, message.fileName || `pulsechat_image_${Date.now()}.jpg`)}
+                  onClick={(e) => handleDownloadMedia(e, activeMediaUrl, message.fileName || `pulsechat_image_${Date.now()}.jpg`)}
                   style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: '4px' }}
                   title="Download"
                 >
@@ -3244,7 +3249,7 @@ function MessageItem({
                     type="button"
                     onClick={() => {
                       setShowImagePreview(false);
-                      onEditDrawing(message.mediaUrl, message.whiteboardData);
+                      onEditDrawing(activeMediaUrl, message.whiteboardData);
                     }}
                     style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: '4px' }}
                     title="Edit on Drawboard"
@@ -3258,10 +3263,10 @@ function MessageItem({
                   onClick={async () => {
                     if (navigator.share) {
                       try {
-                        await navigator.share({ title: message.fileName || 'PulseChat Photo', url: message.mediaUrl });
+                        await navigator.share({ title: message.fileName || 'PulseChat Photo', url: activeMediaUrl });
                       } catch {}
                     } else {
-                      navigator.clipboard.writeText(message.mediaUrl);
+                      navigator.clipboard.writeText(activeMediaUrl);
                       alert('Image link copied to clipboard!');
                     }
                   }}
@@ -3290,7 +3295,7 @@ function MessageItem({
             onTouchEnd={handleImageTouchEnd}
           >
             <CachedImage
-              src={message.mediaUrl}
+              src={activeMediaUrl}
               alt="Fullscreen View"
               draggable={false}
               style={{
@@ -3409,7 +3414,7 @@ function MessageItem({
       )}
 
       {showViewOnceModal && (
-        <React.Suspense fallback={<ModalLoadingFallback />}><ViewOnceModal message={message}
+        <React.Suspense fallback={<ModalLoadingFallback />}><ViewOnceModal message={{ ...message, mediaUrl: activeMediaUrl }}
           viewCount={currentViewCount + 1}
           senderName={senderName}
           isMine={isMine}
@@ -3422,7 +3427,7 @@ function MessageItem({
       )}
 
       {showFogSnapModal && (
-        <React.Suspense fallback={<ModalLoadingFallback />}><FogSnapModal message={message}
+        <React.Suspense fallback={<ModalLoadingFallback />}><FogSnapModal message={{ ...message, mediaUrl: activeMediaUrl }}
           chatId={chatId}
           senderName={senderName}
           isMine={isMine}
@@ -3430,6 +3435,7 @@ function MessageItem({
           currentUserName={currentUser?.name || currentUser?.username}
           onRevealed={() => setFogStatus('revealed')}
           onBurned={() => {
+            if (message.mediaUrl) evictCachedMediaUrl(message.mediaUrl).catch(() => {});
             setFogStatus('burned');
             setShowFogSnapModal(false);
           }}

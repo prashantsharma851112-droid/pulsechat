@@ -28,10 +28,10 @@ function getR2PublicDomain() {
 }
 
 /**
- * Generate an AWS S3/Cloudflare R2 compatible pre-signed PUT URL
+ * Generate an AWS S3/Cloudflare R2 compatible pre-signed PUT or DELETE URL
  * using standard Node.js crypto (no heavy AWS SDK package required).
  */
-function generateR2PresignedUrl(fileName, contentType = 'application/octet-stream', expiresIn = 3600) {
+function signR2Request(method, fileName, expiresIn = 3600) {
   if (!isR2Configured()) return null;
 
   const accountId = process.env.R2_ACCOUNT_ID;
@@ -70,7 +70,7 @@ function generateR2PresignedUrl(fileName, contentType = 'application/octet-strea
   const payloadHash = 'UNSIGNED-PAYLOAD';
 
   const canonicalRequest = [
-    'PUT',
+    method,
     canonicalUri,
     canonicalQueryString,
     canonicalHeaders,
@@ -96,7 +96,7 @@ function generateR2PresignedUrl(fileName, contentType = 'application/octet-strea
   const signingKey = getSignatureKey(secretAccessKey, dateStamp, region, service);
   const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
 
-  const uploadUrl = `${endpoint}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+  const signedUrl = `${endpoint}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
 
   const publicDomain = getR2PublicDomain();
   const publicUrl = publicDomain
@@ -104,11 +104,69 @@ function generateR2PresignedUrl(fileName, contentType = 'application/octet-strea
     : `https://${bucket}.${accountId}.r2.cloudflarestorage.com/${safeFileName}`;
 
   return {
-    uploadUrl,
+    signedUrl,
     publicUrl,
-    key: safeFileName,
+    key: safeFileName
+  };
+}
+
+function generateR2PresignedUrl(fileName, contentType = 'application/octet-stream', expiresIn = 3600) {
+  const signed = signR2Request('PUT', fileName, expiresIn);
+  if (!signed) return null;
+
+  return {
+    uploadUrl: signed.signedUrl,
+    publicUrl: signed.publicUrl,
+    key: signed.key,
     provider: 'r2'
   };
+}
+
+/**
+ * Extracts validated chat media R2 object key from a public R2 URL.
+ * Strictly restricted to pulsechat_media/ and pulsechat_voice/ prefixes.
+ */
+function extractR2KeyFromUrl(url) {
+  if (!url || typeof url !== 'string' || !isR2Configured()) return null;
+  try {
+    const u = new URL(url);
+    const publicDomain = getR2PublicDomain();
+    const accountId = process.env.R2_ACCOUNT_ID;
+    const bucket = process.env.R2_BUCKET_NAME;
+    const isValidHost =
+      (publicDomain && url.startsWith(publicDomain + '/')) ||
+      u.hostname === `${bucket}.${accountId}.r2.cloudflarestorage.com`;
+
+    if (!isValidHost) return null;
+
+    const cleanPath = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
+    if (!cleanPath || cleanPath.includes('..')) return null;
+    if (cleanPath.startsWith('pulsechat_media/') || cleanPath.startsWith('pulsechat_voice/')) {
+      return cleanPath;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Deletes a temporary pending media object from Cloudflare R2.
+ */
+async function deleteFromR2(keyOrUrl) {
+  if (!keyOrUrl || !isR2Configured()) return false;
+  const key = keyOrUrl.startsWith('http') ? extractR2KeyFromUrl(keyOrUrl) : keyOrUrl;
+  if (!key || key.includes('..') || (!key.startsWith('pulsechat_media/') && !key.startsWith('pulsechat_voice/'))) {
+    return false;
+  }
+  try {
+    const signed = signR2Request('DELETE', key, 300);
+    if (!signed) return false;
+    const res = await fetch(signed.signedUrl, { method: 'DELETE' });
+    return res.ok || res.status === 404 || res.status === 204;
+  } catch (_) {
+    return false;
+  }
 }
 
 /**
@@ -139,5 +197,7 @@ module.exports = {
   isR2Configured,
   getR2PublicDomain,
   generateR2PresignedUrl,
-  uploadBufferToR2
+  uploadBufferToR2,
+  extractR2KeyFromUrl,
+  deleteFromR2
 };

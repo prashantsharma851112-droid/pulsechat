@@ -299,7 +299,8 @@ const cleanupQueueTimer = setInterval(async () => {
               ]
             });
             if (remainingRefs === 0) {
-              deleteFromCloudinary(pubId, item.audioUrl ? 'video' : 'image')
+              const resType = mediaTarget.includes('/raw/upload/') ? 'raw' : ((mediaTarget.includes('/video/upload/') || item.audioUrl) ? 'video' : 'image');
+              deleteFromCloudinary(pubId, resType)
                 .then(success => {
                   if (!success) {
                     console.warn(`[Cloudinary Cleanup] Destroy not confirmed for ${pubId}, will retry on next cycle.`);
@@ -310,9 +311,57 @@ const cleanupQueueTimer = setInterval(async () => {
                 });
             }
           }
+          if (mediaTarget) {
+            try {
+              const { extractR2KeyFromUrl, deleteFromR2 } = require('./utils/r2Storage');
+              const r2Key = extractR2KeyFromUrl(mediaTarget);
+              if (r2Key) {
+                const remainingR2Refs = await Message.countDocuments({
+                  _id: { $nin: idsToDelete },
+                  $or: [{ mediaUrl: mediaTarget }, { audioUrl: mediaTarget }]
+                });
+                if (remainingR2Refs === 0) {
+                  deleteFromR2(r2Key).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }
         }
       } catch (_) {}
     }
+
+    // Sweep expired PendingMedia transit assets whose TTL expired
+    try {
+      const PendingMedia = require('./models/PendingMedia');
+      const expiredMedia = await PendingMedia.find({ expiresAt: { $lte: now } }).limit(200).lean();
+      if (expiredMedia.length > 0) {
+        const { deleteFromCloudinary, extractPublicIdFromUrl, isValidCloudinaryPublicId } = require('./utils/cloudinary');
+        const { deleteFromR2 } = require('./utils/r2Storage');
+        for (const pm of expiredMedia) {
+          const remainingRefs = await Message.countDocuments({
+            $or: [
+              { mediaUrl: pm.url },
+              { audioUrl: pm.url },
+              { mediaUrls: pm.url }
+            ]
+          });
+          if (remainingRefs === 0) {
+            if (pm.cloudinaryPublicId && isValidCloudinaryPublicId(pm.cloudinaryPublicId)) {
+              await deleteFromCloudinary(pm.cloudinaryPublicId, pm.resourceType || 'raw').catch(() => {});
+            } else if (pm.url) {
+              const extId = extractPublicIdFromUrl(pm.url);
+              if (extId && isValidCloudinaryPublicId(extId)) {
+                await deleteFromCloudinary(extId, pm.resourceType || 'raw').catch(() => {});
+              }
+            }
+            if (pm.r2Key) {
+              await deleteFromR2(pm.r2Key).catch(() => {});
+            }
+          }
+        }
+        await PendingMedia.deleteMany({ _id: { $in: expiredMedia.map(pm => pm._id) } });
+      }
+    } catch (_) {}
   } catch (e) {
     console.warn('Periodic queue cleanup error:', e.message);
   }
@@ -1384,7 +1433,8 @@ io.on('connection', (socket) => {
 
       if (finalMediaUrl && typeof finalMediaUrl === 'string' && finalMediaUrl.startsWith('data:')) {
         try {
-          const resType = type === 'video' ? 'video' : (type === 'audio' || type === 'voice' ? 'video' : 'auto');
+          const isOctet = finalMediaUrl.startsWith('data:application/octet-stream');
+          const resType = isOctet ? 'raw' : (type === 'video' ? 'video' : (type === 'audio' || type === 'voice' ? 'video' : 'auto'));
           finalMediaUrl = await uploadToCloudinary(finalMediaUrl, 'pulsechat_media', resType);
         } catch (e) {
           console.warn('Cloudinary upload fallback:', e.message);
@@ -1723,6 +1773,39 @@ io.on('connection', (socket) => {
         })()
       ]);
 
+      // Track temporary transit media URLs with TTL so they are automatically purged
+      // after delivery confirmation or queue TTL expiration (never stored permanently on server)
+      const allMediaTargets = Array.from(new Set([
+        newMsg.mediaUrl,
+        newMsg.audioUrl,
+        ...(Array.isArray(newMsg.mediaUrls) ? newMsg.mediaUrls : [])
+      ].filter(u => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')))));
+      if (allMediaTargets.length > 0) {
+        setImmediate(async () => {
+          try {
+            const PendingMedia = require('./models/PendingMedia');
+            const { extractPublicIdFromUrl, isValidCloudinaryPublicId } = require('./utils/cloudinary');
+            const { extractR2KeyFromUrl } = require('./utils/r2Storage');
+            for (const url of allMediaTargets) {
+              const extPubId = extractPublicIdFromUrl(url);
+              const validPubId = extPubId && isValidCloudinaryPublicId(extPubId) ? extPubId : null;
+              const r2Key = extractR2KeyFromUrl(url);
+              if (validPubId || r2Key) {
+                const resType = url.includes('/raw/upload/') ? 'raw' : ((url.includes('/video/upload/') || url === newMsg.audioUrl) ? 'video' : 'image');
+                await PendingMedia.create({
+                  url,
+                  messageId: newMsg.id,
+                  cloudinaryPublicId: validPubId,
+                  r2Key,
+                  resourceType: resType,
+                  expiresAt: newMsg.expiresAt
+                });
+              }
+            }
+          } catch (_) {}
+        });
+      }
+
       // Prepare public wire message with receiptToken stripped (receiptToken is strictly for intended receiver)
       const publicWireMsg = { ...newMsg };
       delete publicWireMsg.receiptToken;
@@ -1847,7 +1930,7 @@ io.on('connection', (socket) => {
   // Message Delivered Acknowledgment from Recipient - WhatsApp Pure Post Office
   socket.on('message_delivered', async (data) => {
     try {
-      const { messageId, chatId, senderId, receiptToken, clientTempId } = data || {};
+      const { messageId, chatId, senderId, receiptToken, clientTempId, mediaCached } = data || {};
       if (!messageId) return;
 
       const callerId = socket.authenticatedUserId;
@@ -1969,17 +2052,20 @@ io.on('connection', (socket) => {
       // 3. Narrow Scoped Queue Deletion: Exact messageId, authenticated recipient, and any active queue status
       let resolvedClientTempId = clientTempId || null;
       const isMongoId = mongoose.Types.ObjectId.isValid(messageId);
-      if (!resolvedClientTempId) {
-        try {
-          const foundMsg = await Message.findOne({
-            $or: [
-              { id: String(messageId) },
-              ...(isMongoId ? [{ _id: messageId }] : [])
-            ]
-          }).select('clientTempId').lean();
-          if (foundMsg?.clientTempId) resolvedClientTempId = foundMsg.clientTempId;
-        } catch (_) {}
-      }
+      let candidateDocs = [];
+      try {
+        candidateDocs = await Message.find({
+          $or: [
+            { id: String(messageId) },
+            { clientTempId: String(messageId) },
+            ...(isMongoId ? [{ _id: messageId }] : [])
+          ]
+        }).select('_id clientTempId mediaUrl audioUrl mediaUrls cloudinaryPublicId').lean();
+        if (!resolvedClientTempId && candidateDocs[0]?.clientTempId) {
+          resolvedClientTempId = candidateDocs[0].clientTempId;
+        }
+      } catch (_) {}
+
       await Message.deleteMany({
         $or: [
           { id: String(messageId) },
@@ -1989,6 +2075,42 @@ io.on('connection', (socket) => {
         receiverId: { $in: allowedReceiverKeys },
         status: { $in: ['sent', 'delivered', 'read'] }
       });
+
+      // If recipient confirmed media blob is durably saved on their phone (IndexedDB),
+      // immediately purge the transit CDN copy if no other pending messages reference it.
+      if (mediaCached === true && candidateDocs.length > 0) {
+        setImmediate(async () => {
+          try {
+            const PendingMedia = require('./models/PendingMedia');
+            const { deleteFromCloudinary, extractPublicIdFromUrl, isValidCloudinaryPublicId } = require('./utils/cloudinary');
+            const { extractR2KeyFromUrl, deleteFromR2 } = require('./utils/r2Storage');
+            const urlsToCheck = new Set();
+            for (const doc of candidateDocs) {
+              if (doc.mediaUrl) urlsToCheck.add(doc.mediaUrl);
+              if (doc.audioUrl) urlsToCheck.add(doc.audioUrl);
+              if (Array.isArray(doc.mediaUrls)) doc.mediaUrls.forEach(u => u && urlsToCheck.add(u));
+            }
+            for (const url of urlsToCheck) {
+              if (typeof url !== 'string' || (!url.startsWith('http://') && !url.startsWith('https://'))) continue;
+              const remainingRefs = await Message.countDocuments({
+                $or: [{ mediaUrl: url }, { audioUrl: url }, { mediaUrls: url }]
+              });
+              if (remainingRefs === 0) {
+                const pubId = extractPublicIdFromUrl(url);
+                if (pubId && isValidCloudinaryPublicId(pubId)) {
+                  const resType = url.includes('/raw/upload/') ? 'raw' : (url.includes('/video/upload/') ? 'video' : 'image');
+                  await deleteFromCloudinary(pubId, resType).catch(() => {});
+                }
+                const r2Key = extractR2KeyFromUrl(url);
+                if (r2Key) {
+                  await deleteFromR2(r2Key).catch(() => {});
+                }
+                await PendingMedia.deleteMany({ url }).catch(() => {});
+              }
+            }
+          } catch (_) {}
+        });
+      }
 
       try {
         const QueuedMessage = require('./models/QueuedMessage');

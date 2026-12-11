@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Flame, ShieldAlert, Sparkles, Lock, ArrowLeft, CornerUpLeft, Plus } from 'lucide-react';
 import { BACKEND_URL } from '../../utils/config';
 import { useBackHandler } from '../../utils/backNavigation';
+import { getOrCacheDecryptedMediaUrl } from '../../utils/mediaCache';
 
 function formatLightboxDateTime(timestamp) {
   if (!timestamp) return '';
@@ -46,7 +47,25 @@ export default function FogSnapModal({
 
   const duration = message?.fogSnapDuration || 10;
   const token = localStorage.getItem('pulsechat_token');
-  const targetMediaUrl = message?.mediaUrl || (Array.isArray(message?.mediaUrls) && message?.mediaUrls[0]) || '';
+  const rawMediaUrl = message?.mediaUrl || (Array.isArray(message?.mediaUrls) && message?.mediaUrls[0]) || '';
+  const [targetMediaUrl, setTargetMediaUrl] = useState(rawMediaUrl);
+
+  useEffect(() => {
+    setTargetMediaUrl(rawMediaUrl);
+    let active = true;
+    const isPlain = rawMediaUrl.startsWith('blob:') || (rawMediaUrl.startsWith('data:') && !rawMediaUrl.startsWith('data:application/octet-stream'));
+    if (rawMediaUrl && !isPlain && message?.mediaKey && message?.mediaIv) {
+      getOrCacheDecryptedMediaUrl(rawMediaUrl, message.mediaKey, message.mediaIv, message?.type === 'video' ? 'video/mp4' : 'image/jpeg')
+        .then((url) => {
+          if (active && url) {
+            setImgError(false);
+            setTargetMediaUrl(url);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { active = false; };
+  }, [rawMediaUrl, message?.mediaKey, message?.mediaIv, message?.type]);
 
   // Web audio sizzle / dissolve sound
   const playSizzle = useCallback(() => {

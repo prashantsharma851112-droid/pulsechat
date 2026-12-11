@@ -450,16 +450,45 @@ export async function updateMessageInLocalDb(msgId, updates) {
 
 /**
  * Store a downloaded media Blob locally in IndexedDB (permanent disk cache).
+ * Resolves only once the IndexedDB transaction completes cleanly.
  */
 export async function saveMediaBlobToLocalDb(url, blob) {
-  if (!url || !blob) return;
+  if (!url || !blob) return false;
   const db = await getDb();
-  if (!db) return;
+  if (!db) return false;
 
-  try {
-    const tx = db.transaction([STORE_MEDIA], 'readwrite');
-    tx.objectStore(STORE_MEDIA).put({ url, blob, cachedAt: Date.now() });
-  } catch (_) {}
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction([STORE_MEDIA], 'readwrite');
+      tx.objectStore(STORE_MEDIA).put({ url, blob, cachedAt: Date.now() });
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => resolve(false);
+      tx.onerror = () => resolve(false);
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * Remove a cached media Blob from local IndexedDB (e.g. when a Dust Image / View Once burns).
+ */
+export async function deleteMediaBlobFromLocalDb(url) {
+  if (!url) return false;
+  const db = await getDb();
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction([STORE_MEDIA], 'readwrite');
+      tx.objectStore(STORE_MEDIA).delete(url);
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => resolve(false);
+      tx.onerror = () => resolve(false);
+    } catch (_) {
+      resolve(false);
+    }
+  });
 }
 
 /**

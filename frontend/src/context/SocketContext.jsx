@@ -6,6 +6,7 @@ import { subscribeUserToPush, showPushNotification } from '../utils/notification
 import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateCachedMessageStatus } from '../utils/offlineStorage';
 import { saveMessagesToLocalDb, parseChatParticipants, getCanonicalChatId } from '../utils/localDatabase';
 import { getOrInitDeviceIdentity, ensureDeviceIdentityRegistered, decryptMessageIfNeeded } from '../utils/e2eeCrypto';
+import { cacheIncomingMessageMedia } from '../utils/mediaCache';
 
 export const SocketContext = createContext();
 
@@ -410,8 +411,25 @@ export function SocketProvider({ children }) {
         }
 
         // 2. Durable Local Storage Persistence & Double-Tick ACK:
-        // Commit to localStorage & IndexedDB. Only AFTER local transaction completes,
-        // emit 'message_delivered' ACK to the server with cryptographic receiptToken.
+        // Commit message + decrypted media blob to localStorage & IndexedDB on the user's phone.
+        // Only AFTER local transaction completes, emit 'message_delivered' ACK with receiptToken.
+        let mediaCached = false;
+        const hasMediaPayload = Boolean(
+          msgToCommit.mediaUrl ||
+          msgToCommit.audioUrl ||
+          (Array.isArray(msgToCommit.mediaUrls) && msgToCommit.mediaUrls.length > 0)
+        );
+        if (hasMediaPayload) {
+          try {
+            mediaCached = await Promise.race([
+              cacheIncomingMessageMedia(msgToCommit),
+              new Promise((resolve) => setTimeout(() => resolve(false), 10000))
+            ]);
+          } catch (_) {
+            mediaCached = false;
+          }
+        }
+
         try {
           if (msgToCommit.chatId) {
             appendCachedMessage(msgToCommit.chatId, msgToCommit);
@@ -441,7 +459,8 @@ export function SocketProvider({ children }) {
             chatId: msg.chatId,
             senderId: msg.senderId,
             receiptToken: msg.receiptToken || null,
-            clientTempId: msg.clientTempId || null
+            clientTempId: msg.clientTempId || null,
+            mediaCached: Boolean(mediaCached)
           });
         }
 

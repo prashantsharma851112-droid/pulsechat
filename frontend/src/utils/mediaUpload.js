@@ -130,7 +130,7 @@ export async function compressImageOnDevice(fileOrDataUrl, maxWidth = 1280, qual
  * @param {string} token
  * @returns {Promise<string>}
  */
-export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media', token = '', isExplicitVideo = false) {
+export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media', token = '', isExplicitVideo = false, isEncryptedBinary = false) {
   if (!fileOrDataUrl) return '';
 
   // If already an HTTP/HTTPS URL, don't re-upload
@@ -140,17 +140,26 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
 
   let finalPayload = fileOrDataUrl;
 
-  const isVideo = isExplicitVideo ||
-                  (finalPayload instanceof File && (
-                    finalPayload.type.startsWith('video/') ||
-                    finalPayload.type.includes('video') ||
-                    Boolean(finalPayload.name?.match(/\.(mp4|webm|mov|ogg|m4v|3gp|mkv)($|\?)/i))
-                  )) ||
-                  (typeof finalPayload === 'string' && (
-                    finalPayload.startsWith('data:video/') ||
-                    finalPayload.includes('/video/') ||
-                    Boolean(finalPayload.match(/\.(mp4|webm|mov|ogg|m4v|3gp|mkv)($|\?)/i))
-                  ));
+  const isRawBinary = Boolean(
+    isEncryptedBinary ||
+    (finalPayload instanceof Blob && !(finalPayload instanceof File) && finalPayload.type === 'application/octet-stream') ||
+    (finalPayload instanceof File && finalPayload.type === 'application/octet-stream') ||
+    (typeof finalPayload === 'string' && finalPayload.startsWith('data:application/octet-stream'))
+  );
+
+  const isVideo = !isRawBinary && (
+    isExplicitVideo ||
+    (finalPayload instanceof File && (
+      finalPayload.type.startsWith('video/') ||
+      finalPayload.type.includes('video') ||
+      Boolean(finalPayload.name?.match(/\.(mp4|webm|mov|ogg|m4v|3gp|mkv)($|\?)/i))
+    )) ||
+    (typeof finalPayload === 'string' && (
+      finalPayload.startsWith('data:video/') ||
+      finalPayload.includes('/video/') ||
+      Boolean(finalPayload.match(/\.(mp4|webm|mov|ogg|m4v|3gp|mkv)($|\?)/i))
+    ))
+  );
 
   // 0. If payload is a local blob: URL, resolve it to an actual binary Blob
   if (typeof finalPayload === 'string' && finalPayload.startsWith('blob:')) {
@@ -164,15 +173,15 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
     }
   }
 
-  // 1. Client-side canvas compression for images only (do not touch videos!)
-  const isImage = !isVideo && (
-    (typeof fileOrDataUrl === 'string' && fileOrDataUrl.startsWith('data:image/')) ||
-    (fileOrDataUrl instanceof File && (fileOrDataUrl.type.startsWith('image/') || (!fileOrDataUrl.type && !isVideo)))
+  // 1. Client-side canvas compression for images only (never touch videos or encrypted ciphertext!)
+  const isImage = !isRawBinary && !isVideo && (
+    (typeof finalPayload === 'string' && finalPayload.startsWith('data:image/')) ||
+    ((finalPayload instanceof File || finalPayload instanceof Blob) && (finalPayload.type.startsWith('image/') || (!finalPayload.type && !isVideo)))
   );
 
   if (isImage) {
     try {
-      finalPayload = await compressImageOnDevice(fileOrDataUrl, 1280, 0.82);
+      finalPayload = await compressImageOnDevice(finalPayload, 1280, 0.82);
     } catch {}
   }
 
@@ -180,12 +189,20 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
   try {
     const effectiveToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
     const authHeader = effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {};
-    const ext = (finalPayload instanceof File && finalPayload.name)
-      ? finalPayload.name.split('.').pop()
-      : (isVideo ? 'mp4' : 'jpg');
-    const mime = (finalPayload instanceof File && finalPayload.type)
-      ? finalPayload.type
-      : (isVideo ? 'video/mp4' : 'image/jpeg');
+    const ext = isRawBinary
+      ? 'bin'
+      : ((finalPayload instanceof File && finalPayload.name)
+        ? finalPayload.name.split('.').pop()
+        : (isVideo ? 'mp4' : 'jpg'));
+    const mime = isRawBinary
+      ? 'application/octet-stream'
+      : ((finalPayload instanceof File && finalPayload.type)
+        ? finalPayload.type
+        : ((finalPayload instanceof Blob && finalPayload.type)
+          ? finalPayload.type
+          : (typeof finalPayload === 'string' && finalPayload.startsWith('data:image/webp')
+            ? 'image/webp'
+            : (isVideo ? 'video/mp4' : 'image/jpeg'))));
 
     const sigRes = await fetch(`${BACKEND_URL}/api/upload/signature?folder=${encodeURIComponent(folder)}&fileName=${encodeURIComponent(`file.${ext}`)}&contentType=${encodeURIComponent(mime)}`, {
       headers: { ...authHeader }
@@ -202,10 +219,11 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
           binaryBody = await res.blob();
         }
 
+        const uploadMime = (binaryBody instanceof Blob && binaryBody.type) ? binaryBody.type : mime;
         const r2Res = await fetch(sigData.uploadUrl, {
           method: 'PUT',
           headers: {
-            'Content-Type': mime
+            'Content-Type': uploadMime
           },
           body: binaryBody
         });
@@ -220,10 +238,12 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
       // Cloudinary Edge CDN: Direct POST Upload
       if (sigData.directUpload && sigData.cloudName && sigData.apiKey && sigData.signature) {
         // 3. Direct upload to Cloudinary Edge CDN (bypasses Render entirely!)
-        const resourceType = isVideo ? 'video' : 'image';
-        const filename = (finalPayload instanceof File && finalPayload.name)
-          ? finalPayload.name
-          : (isVideo ? 'pulse_video.mp4' : 'pulse_image.jpg');
+        const resourceType = isRawBinary ? 'raw' : (isVideo ? 'video' : 'image');
+        const filename = isRawBinary
+          ? 'encrypted'
+          : ((finalPayload instanceof File && finalPayload.name)
+            ? finalPayload.name
+            : (isVideo ? 'pulse_video.mp4' : 'pulse_image.jpg'));
 
         const formData = new FormData();
         if (finalPayload instanceof File || finalPayload instanceof Blob) {
@@ -241,7 +261,7 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
           body: formData
         });
 
-        if (!cdnRes.ok) {
+        if (!cdnRes.ok && !isRawBinary) {
           const autoFormData = new FormData();
           if (finalPayload instanceof File || finalPayload instanceof Blob) {
             autoFormData.append('file', finalPayload, filename);
@@ -298,7 +318,7 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
         body: JSON.stringify({
           file: payloadToSend,
           folder,
-          resourceType: isVideo ? 'video' : 'auto'
+          resourceType: isRawBinary ? 'raw' : (isVideo ? 'video' : 'auto')
         })
       });
 
@@ -322,15 +342,81 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
 
 /**
  * Encrypts media payload on device via AES-256-GCM before uploading ciphertext to CDN.
+ * Returns { mediaUrl, mediaKey, mediaIv, plainBlob }.
  * The mediaKey and mediaIv must be placed strictly inside the E2EE message envelope.
  */
-export async function uploadEncryptedMediaDirect(fileOrDataUrl, folder, token, isVideo = false) {
+export async function uploadEncryptedMediaDirect(fileOrDataUrl, folder = 'pulsechat_media', token = '', isVideo = false) {
+  if (!fileOrDataUrl) {
+    throw new Error('NO_MEDIA_PAYLOAD');
+  }
+
+  let resolvedPayload = fileOrDataUrl;
+  if (typeof resolvedPayload === 'string' && resolvedPayload.startsWith('blob:')) {
+    const blobRes = await fetch(resolvedPayload);
+    if (!blobRes.ok) throw new Error('BLOB_FETCH_FAILED');
+    resolvedPayload = await blobRes.blob();
+  }
+
+  const isVoiceOrAudio = folder === 'pulsechat_voice' ||
+    (resolvedPayload instanceof Blob && resolvedPayload.type?.startsWith('audio/')) ||
+    (typeof resolvedPayload === 'string' && resolvedPayload.startsWith('data:audio/'));
+
+  const isDoc = (resolvedPayload instanceof File || resolvedPayload instanceof Blob) &&
+    resolvedPayload.type &&
+    !resolvedPayload.type.startsWith('image/') &&
+    !resolvedPayload.type.startsWith('video/') &&
+    !resolvedPayload.type.startsWith('audio/');
+
+  const isImage = !isVideo && !isVoiceOrAudio && !isDoc && (
+    (typeof resolvedPayload === 'string' && resolvedPayload.startsWith('data:image/')) ||
+    ((resolvedPayload instanceof File || resolvedPayload instanceof Blob) &&
+      (resolvedPayload.type.startsWith('image/') || !resolvedPayload.type))
+  );
+
+  // Compress images on-device before encrypting so ciphertext is small (~80KB-180KB) and instant
+  if (isImage) {
+    try {
+      const compressed = await compressImageOnDevice(resolvedPayload, 1280, 0.82);
+      if (compressed && compressed.startsWith('data:')) {
+        resolvedPayload = compressed;
+      }
+    } catch (_) {}
+  }
+
+  // Convert resolved payload to both a plaintext Blob (for local device IndexedDB) and ArrayBuffer (for AES-GCM)
+  let plainBlob;
+  let plainBuffer;
+  if (resolvedPayload instanceof Blob) {
+    plainBlob = resolvedPayload;
+    plainBuffer = await resolvedPayload.arrayBuffer();
+  } else if (typeof resolvedPayload === 'string') {
+    const res = await fetch(resolvedPayload);
+    plainBlob = await res.blob();
+    plainBuffer = await plainBlob.arrayBuffer();
+  } else if (resolvedPayload instanceof ArrayBuffer) {
+    plainBuffer = resolvedPayload;
+    plainBlob = new Blob([plainBuffer], { type: isVideo ? 'video/mp4' : 'image/jpeg' });
+  } else {
+    throw new Error('UNSUPPORTED_MEDIA_PAYLOAD');
+  }
+
+  if (!plainBuffer || plainBuffer.byteLength === 0) {
+    throw new Error('EMPTY_MEDIA_BUFFER');
+  }
+
   const { encryptAttachmentFile } = await import('./e2eeCrypto');
-  const encrypted = await encryptAttachmentFile(fileOrDataUrl);
-  const uploadedUrl = await uploadMediaDirect(encrypted.ciphertextBlob, folder, token, false);
+  const encrypted = await encryptAttachmentFile(plainBuffer);
+  const ciphertextBlob = new Blob([encrypted.ciphertextBuffer], { type: 'application/octet-stream' });
+
+  const uploadedUrl = await uploadMediaDirect(ciphertextBlob, folder, token, false, true);
+  if (!uploadedUrl) {
+    throw new Error('ENCRYPTED_MEDIA_UPLOAD_FAILED');
+  }
+
   return {
     mediaUrl: uploadedUrl,
     mediaKey: encrypted.mediaKeyJwk,
-    mediaIv: encrypted.iv
+    mediaIv: encrypted.iv,
+    plainBlob
   };
 }
