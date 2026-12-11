@@ -1,7 +1,7 @@
 import React, { useState, useContext, useEffect, useCallback, useMemo, useRef, useDeferredValue, startTransition } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
-import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info } from 'lucide-react';
+import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X } from 'lucide-react';
 import FriendsTab from './FriendsTab';
 import { useBackHandler } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
@@ -28,6 +28,7 @@ const CreateVibeModal = lazyWithRetry(() => import('../vibes/CreateVibeModal'));
 const VibeViewerModal = lazyWithRetry(() => import('../vibes/VibeViewerModal'));
 const VibeAuraSelectorModal = lazyWithRetry(() => import('./VibeAuraSelectorModal'));
 const MusicPickerModal = lazyWithRetry(() => import('../vibes/MusicPickerModal'));
+const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const PinLockModal = lazyWithRetry(() => import('../common/PinLockModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
@@ -590,6 +591,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showTopMenu, setShowTopMenu] = useState(false);
   const [showSwitchAccountMenu, setShowSwitchAccountMenu] = useState(false);
   const [showMusicPickerModal, setShowMusicPickerModal] = useState(false);
+  const [showSnapCameraModal, setShowSnapCameraModal] = useState(false);
+  const [pendingSnapToSend, setPendingSnapToSend] = useState(null);
+  const [snapTargetSearch, setSnapTargetSearch] = useState('');
   const [showReferEarnModal, setShowReferEarnModal] = useState(false);
 
   const selectionMoreMenuRef = useRef(null);
@@ -684,6 +688,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       VibeViewerModal,
       VibeAuraSelectorModal,
       MusicPickerModal,
+      SnapCameraModal,
       PinLockModal,
       UserProfileModal,
       GroupProfileModal
@@ -3281,80 +3286,58 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             </div>
           </VibeAuraRing>
         </div>
-          <div style={{ flex: 1, minWidth: 0, paddingRight: '2px' }}>
+          <div
+            ref={switchAccountMenuRef}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowSwitchAccountMenu(prev => !prev);
+              setShowTopMenu(false);
+            }}
+            title="Switch Account"
+            style={{ flex: 1, minWidth: 0, paddingRight: '2px', position: 'relative', cursor: 'pointer' }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'nowrap' }}>
-              <h3 style={{ fontSize: '0.95rem', fontWeight: 700, margin: 0, color: 'var(--text-main)', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+              <h3 style={{ fontSize: '0.95rem', fontWeight: 700, margin: 0, color: 'var(--text-main)', letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {user?.displayName || user?.username || 'PulseChat'}
               </h3>
               {user?.isPro && (
                 <PulseVipBadge size={15} showLabel={false} />
               )}
+              <ChevronDown
+                size={14}
+                style={{
+                  color: 'var(--text-muted)',
+                  flexShrink: 0,
+                  transform: showSwitchAccountMenu ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.16s ease'
+                }}
+              />
             </div>
-            <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap' }}>
-              @{user?.username}
-            </p>
-          </div>
-        </div>
-
-        {/* Topbar Actions: Switch Account + Hub (Mini-Games) + 3-Dot More Menu */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          {/* Quick Switch Account Button */}
-          <div style={{ position: 'relative' }} ref={switchAccountMenuRef}>
-            <button
-              onClick={() => {
-                setShowSwitchAccountMenu(prev => !prev);
-                setShowTopMenu(false);
-              }}
-              title="Switch Account"
-              className="icon-btn-ghost"
-              style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '50%',
-                background: showSwitchAccountMenu ? 'var(--hover-bg)' : 'var(--bg-card)',
-                color: showSwitchAccountMenu ? 'var(--accent)' : 'var(--text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                border: '1px solid var(--border)',
-                transition: 'all 0.2s ease',
-                position: 'relative'
-              }}
-            >
-              <ArrowRightLeft size={16} />
+            <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <span>@{user?.username}</span>
               {savedAccounts && savedAccounts.length > 1 && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '-2px',
-                    right: '-2px',
-                    minWidth: '16px',
-                    height: '16px',
-                    borderRadius: '8px',
-                    background: 'var(--accent)',
-                    color: '#fff',
-                    fontSize: '0.62rem',
-                    fontWeight: 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '0 3px',
-                    boxShadow: '0 1px 4px rgba(0,0,0,0.2)'
-                  }}
-                >
+                <span style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 700,
+                  color: 'var(--accent)',
+                  background: 'rgba(99, 102, 241, 0.14)',
+                  borderRadius: '8px',
+                  padding: '0 5px'
+                }}>
                   {savedAccounts.length}
                 </span>
               )}
-            </button>
+            </p>
 
-            {/* Quick Switch Account Dropdown */}
+            {/* Quick Switch Account Dropdown (Opened from Topbar Name) */}
             {showSwitchAccountMenu && (
               <div
                 className="topbar-dropdown-menu"
+                onClick={(e) => e.stopPropagation()}
                 style={{
                   position: 'absolute',
-                  top: 'calc(100% + 8px)',
-                  right: '-60px',
+                  top: 'calc(100% + 10px)',
+                  left: '-44px',
                   width: '290px',
                   background: 'var(--bg-sidebar)',
                   border: '1px solid var(--border)',
@@ -3365,7 +3348,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
-                  animation: 'pulseModalPop 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
+                  animation: 'pulseModalPop 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
+                  cursor: 'default'
                 }}
               >
                 {/* Header */}
@@ -3478,35 +3462,68 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
                 <div style={{ height: '1px', background: 'var(--border)', margin: '2px 0' }} />
 
-                {/* Add Another Account */}
-                <button
-                  onClick={() => {
-                    setShowSwitchAccountMenu(false);
-                    addAccount();
-                  }}
-                  className="dropdown-menu-item"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: 'var(--bg-card)',
-                    color: 'var(--accent)',
-                    fontSize: '0.82rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    width: '100%',
-                    justifyContent: 'center'
-                  }}
-                >
-                  <Plus size={15} />
-                  <span>+ Add Another Account</span>
-                </button>
+                {/* Add Another Account + View Profile */}
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    onClick={() => {
+                      setShowSwitchAccountMenu(false);
+                      addAccount();
+                    }}
+                    className="dropdown-menu-item"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'var(--bg-card)',
+                      color: 'var(--accent)',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      flex: 1,
+                      justifyContent: 'center'
+                    }}
+                  >
+                    <Plus size={15} />
+                    <span>Add Account</span>
+                  </button>
+                  {openProfileModal && (
+                    <button
+                      onClick={() => {
+                        setShowSwitchAccountMenu(false);
+                        openProfileModal();
+                      }}
+                      className="dropdown-menu-item"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'var(--bg-card)',
+                        color: 'var(--text-main)',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        justifyContent: 'center'
+                      }}
+                      title="View & edit your profile"
+                    >
+                      <User size={14} />
+                      <span>Profile</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
+        </div>
+
+        {/* Topbar Actions: Hub (Mini-Games) + 3-Dot More Menu */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
 
           {/* Topbar Mini-Games (Pulse Zone) Button right next to Switch Account */}
           <button
@@ -4508,6 +4525,31 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </button>
         )}
 
+        {/* Floating Snap Camera Button right above Music Button */}
+        <button
+          type="button"
+          onClick={() => setShowSnapCameraModal(true)}
+          title="Snap Camera & Multi-Face Filters"
+          style={{
+            width: '50px',
+            height: '50px',
+            borderRadius: '50%',
+            background: 'linear-gradient(135deg, #facc15, #f59e0b)',
+            color: '#0b141a',
+            border: '2px solid rgba(255, 255, 255, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 4px 18px rgba(250, 204, 21, 0.45)',
+            cursor: 'pointer',
+            transition: 'transform 0.16s ease'
+          }}
+          onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
+          onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+        >
+          <Camera size={23} strokeWidth={2.4} />
+        </button>
+
         <button
           className="bottom-round-vibe-btn"
           onClick={() => setShowMusicPickerModal(true)}
@@ -4585,6 +4627,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         setShowReferEarnModal(false);
         setShowVibeSelector(false);
         setShowMusicPickerModal(false);
+        setShowSnapCameraModal(false);
+        setPendingSnapToSend(null);
         setShowLockPinModal(false);
       }}>
       <React.Suspense fallback={null}>
@@ -4717,6 +4761,146 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             setShowMusicPickerModal(false);
           }}
         />
+      )}
+
+      {showSnapCameraModal && (
+        <SnapCameraModal
+          isOpen={showSnapCameraModal}
+          onClose={() => setShowSnapCameraModal(false)}
+          partnerName={activeChat?.displayName || activeChat?.username || ''}
+          onSendSnap={(snapPayload) => {
+            setShowSnapCameraModal(false);
+            if (activeChat?.id) {
+              if (typeof window !== 'undefined') window.__pulsechat_pending_snap = snapPayload;
+              window.dispatchEvent(new CustomEvent('pulsechat_send_captured_snap', { detail: snapPayload }));
+            } else {
+              setSnapTargetSearch('');
+              setPendingSnapToSend(snapPayload);
+            }
+          }}
+        />
+      )}
+
+      {pendingSnapToSend && (
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 100002, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}
+          onClick={() => setPendingSnapToSend(null)}
+        >
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '380px',
+              background: 'var(--bg-card, #18181b)',
+              border: '1px solid var(--border, rgba(255,255,255,0.14))',
+              borderRadius: '20px',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              maxHeight: '78vh'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--text-main)' }}>
+                Send Snap To...
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingSnapToSend(null)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={snapTargetSearch}
+              onChange={(e) => setSnapTargetSearch(e.target.value)}
+              placeholder="Search friend or group..."
+              style={{
+                width: '100%',
+                padding: '9px 12px',
+                borderRadius: '12px',
+                border: '1px solid var(--border)',
+                background: 'var(--bg-sidebar)',
+                color: 'var(--text-main)',
+                fontSize: '0.86rem',
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {[...(recentChats || []), ...(allUsers || []).filter(u => friendIdsSet.has(u.id) && !(recentChats || []).some(r => r.id === u.id)), ...(groups || [])]
+                .filter((c) => {
+                  const q = snapTargetSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (c.displayName || c.name || c.username || '').toLowerCase().includes(q);
+                })
+                .slice(0, 25)
+                .map((target) => {
+                  const isGrp = Boolean(target.isGroup || target.members);
+                  const title = target.displayName || target.name || target.username || 'User';
+                  return (
+                    <button
+                      key={`${isGrp ? 'g_' : 'u_'}${target.id || target._id}`}
+                      type="button"
+                      onClick={() => {
+                        const snap = pendingSnapToSend;
+                        setPendingSnapToSend(null);
+                        if (typeof window !== 'undefined') window.__pulsechat_pending_snap = snap;
+                        if (isGrp) {
+                          handleSelectGroup({ ...target, isGroup: true });
+                        } else {
+                          handleSelectUser(target);
+                        }
+                        setTimeout(() => {
+                          window.dispatchEvent(new CustomEvent('pulsechat_send_captured_snap', { detail: snap }));
+                        }, 80);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        padding: '8px 10px',
+                        borderRadius: '12px',
+                        border: '1px solid var(--border)',
+                        background: 'rgba(255,255,255,0.03)',
+                        color: 'var(--text-main)',
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                        <img
+                          src={target.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(title)}`}
+                          alt={title}
+                          style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                        />
+                        <span style={{ fontWeight: 600, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {title}
+                        </span>
+                      </div>
+                      <span style={{
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                        background: '#facc15',
+                        color: '#000',
+                        padding: '4px 10px',
+                        borderRadius: '14px',
+                        flexShrink: 0
+                      }}>
+                        Send
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
       )}
 
       {showLockPinModal && (

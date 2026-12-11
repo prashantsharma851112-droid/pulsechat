@@ -1749,7 +1749,7 @@ function MessageItem({
       style={{
         alignSelf: isMine ? 'flex-end' : 'flex-start',
         maxWidth: '78%',
-        minWidth: '160px',
+        minWidth: message.pollData ? '230px' : '68px',
         position: 'relative',
         cursor: (isMultiSelectMode || isInActionSelectionMode) ? 'pointer' : 'default',
         touchAction: isInActionSelectionMode ? 'auto' : 'pan-y',
@@ -1855,17 +1855,33 @@ function MessageItem({
           background: (message.type === 'gift' || message.type === '3d_text')
             ? ((isSelected || isSelectedForAction) ? 'rgba(99, 102, 241, 0.25)' : 'transparent')
             : message.status === 'pending'
-              ? (isMine ? 'linear-gradient(135deg, rgba(75, 85, 99, 0.78), rgba(55, 65, 81, 0.78))' : 'rgba(55, 65, 81, 0.7)')
-              : ((isSelected || isSelectedForAction) ? 'rgba(99, 102, 241, 0.28)' : (isMine ? 'var(--bubble-sent)' : 'var(--bubble-received)')),
+              ? (isMine ? 'linear-gradient(145deg, rgba(75, 85, 99, 0.8), rgba(55, 65, 81, 0.8))' : 'rgba(55, 65, 81, 0.72)')
+              : ((isSelected || isSelectedForAction)
+                ? 'rgba(99, 102, 241, 0.28)'
+                : (isMine
+                  ? 'linear-gradient(145deg, color-mix(in srgb, var(--bubble-sent) 82%, var(--accent) 18%), var(--bubble-sent))'
+                  : 'var(--bubble-received)')),
           color: isMine ? '#ffffff' : 'var(--text-main)',
-          padding: isPureMedia ? '3px' : ((message.type === 'gift' || message.type === '3d_text') ? '2px 4px' : '0.75rem 1rem'),
-          borderRadius: isMine ? '16px 16px 2px 16px' : '16px 16px 16px 2px',
+          padding: isPureMedia ? '3px' : ((message.type === 'gift' || message.type === '3d_text') ? '2px 4px' : '9px 15px'),
+          borderRadius: isPureMedia
+            ? '18px'
+            : (isMine ? '22px 22px 12px 22px' : '22px 22px 22px 12px'),
           boxShadow: isSelectedForAction
             ? '0 0 22px rgba(99, 102, 241, 0.55), 0 4px 14px rgba(0,0,0,0.3)'
-            : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia) ? 'none' : '0 2px 6px rgba(0,0,0,0.08)'),
+            : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
+              ? '0 4px 14px rgba(0,0,0,0.22)'
+              : (isMine
+                ? '0 4px 16px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.16)'
+                : '0 4px 14px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08)')),
           border: isSelectedForAction
             ? '1.5px solid var(--accent)'
-            : (isSelected ? '1.5px solid var(--accent)' : (message.status === 'pending' ? '1px dashed rgba(156, 163, 175, 0.4)' : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia) ? 'none' : '1px solid transparent'))),
+            : (isSelected
+              ? '1.5px solid var(--accent)'
+              : (message.status === 'pending'
+                ? '1px dashed rgba(156, 163, 175, 0.45)'
+                : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
+                  ? 'none'
+                  : (isMine ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(255, 255, 255, 0.09)')))),
           transform: `translateX(${dragX}px)`,
           transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), background 0.15s ease',
           userSelect: isDragging ? 'none' : 'auto',

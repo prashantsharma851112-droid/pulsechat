@@ -6024,6 +6024,26 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     })();
   };
 
+  // Consume Snap captured from Sidebar's floating Snap Camera button
+  const handleSendMediaLatestRef = useRef(null);
+  handleSendMediaLatestRef.current = handleSendMedia;
+  useEffect(() => {
+    const flushPendingSnap = (payload) => {
+      if (!payload || !chatId) return;
+      if (typeof window !== 'undefined') window.__pulsechat_pending_snap = null;
+      handleSendMediaLatestRef.current?.(payload);
+    };
+    if (typeof window !== 'undefined' && window.__pulsechat_pending_snap && chatId) {
+      const p = window.__pulsechat_pending_snap;
+      flushPendingSnap(p);
+    }
+    const onSnapEvent = (e) => {
+      if (e.detail) flushPendingSnap(e.detail);
+    };
+    window.addEventListener('pulsechat_send_captured_snap', onSnapEvent);
+    return () => window.removeEventListener('pulsechat_send_captured_snap', onSnapEvent);
+  }, [chatId]);
+
   const handleDeleteLocalMessage = useCallback((msgId) => {
     if (!msgId) return;
     const targetId = String(msgId).trim();
