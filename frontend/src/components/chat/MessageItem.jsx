@@ -648,52 +648,83 @@ function StoryReplyCard({ message, isMine, onOpenStory, onOpenSparksWallet }) {
 function RichLinkPreview({ url, isMine }) {
   let hostname = '';
   try {
-    hostname = new URL(url).hostname.replace(/^www\./, '');
+    hostname = new URL(url).hostname.replace(/^www\./, '').toLowerCase();
   } catch (e) {
     return null;
   }
   if (!hostname) return null;
 
+  const isYouTubeLink = hostname === 'youtube.com' || hostname === 'm.youtube.com' || hostname === 'youtu.be' || hostname === 'music.youtube.com';
   const faviconUrl = `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`;
 
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={e => e.stopPropagation()}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '10px',
-        padding: '8px 12px',
-        borderRadius: '12px',
-        background: isMine ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.08)',
-        border: `1px solid ${isMine ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.12)'}`,
-        marginTop: '6px',
-        textDecoration: 'none',
-        color: 'inherit',
-        maxWidth: '100%',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-        transition: 'background 0.15s ease'
-      }}
-    >
-      <img
-        src={faviconUrl}
-        alt=""
-        onError={(e) => { e.target.style.display = 'none'; }}
-        style={{ width: '22px', height: '22px', borderRadius: '6px', flexShrink: 0 }}
-      />
-      <div style={{ overflow: 'hidden', flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {hostname}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '6px', maxWidth: '100%' }}>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={e => e.stopPropagation()}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          padding: '8px 12px',
+          borderRadius: '12px',
+          background: isMine ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.08)',
+          border: `1px solid ${isMine ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.12)'}`,
+          textDecoration: 'none',
+          color: 'inherit',
+          maxWidth: '100%',
+          boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+          transition: 'background 0.15s ease'
+        }}
+      >
+        <img
+          src={faviconUrl}
+          alt=""
+          onError={(e) => { e.target.style.display = 'none'; }}
+          style={{ width: '22px', height: '22px', borderRadius: '6px', flexShrink: 0 }}
+        />
+        <div style={{ overflow: 'hidden', flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {hostname}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: isMine ? 'rgba(255,255,255,0.7)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {url}
+          </div>
         </div>
-        <div style={{ fontSize: '0.72rem', color: isMine ? 'rgba(255,255,255,0.7)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {url}
-        </div>
-      </div>
-      <ExternalLink size={14} style={{ opacity: 0.7, flexShrink: 0 }} />
-    </a>
+        <ExternalLink size={14} style={{ opacity: 0.7, flexShrink: 0 }} />
+      </a>
+      {isYouTubeLink && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('pulsechat_open_watch_party', { detail: { url } }));
+            }
+          }}
+          style={{
+            alignSelf: 'flex-start',
+            padding: '5px 11px',
+            borderRadius: '12px',
+            border: '1px solid rgba(244, 63, 94, 0.55)',
+            background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.28), rgba(168, 85, 247, 0.25))',
+            color: '#fff',
+            fontSize: '0.74rem',
+            fontWeight: 800,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px'
+          }}
+        >
+          <span>🍿</span>
+          <span>Watch Together</span>
+        </button>
+      )}
+    </div>
   );
 }
 

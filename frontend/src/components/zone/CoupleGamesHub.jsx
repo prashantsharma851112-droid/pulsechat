@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Heart, Sparkles, ShieldCheck, Play, Users, Compass, Flame, Key, Radio } from 'lucide-react';
+import { Heart, Sparkles, ShieldCheck, Play, Users, Compass, Flame, Key, Radio, Tv } from 'lucide-react';
+import { lazyWithRetry } from '../../utils/lazyRetry';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
+
+const WatchPartyModal = lazyWithRetry(() => import('../chat/WatchPartyModal'));
 
 export default function CoupleGamesHub({ onGameActiveChange }) {
   const [selectedGame, setSelectedGame] = useState(null); // 'island' | 'maze' | 'hearts'
@@ -23,7 +26,9 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       const code = String(window.__pendingCoupleRoomCode).trim().toUpperCase();
       window.__pendingCoupleRoomCode = null;
       if (code) {
-        if (code.startsWith('MAZE')) {
+        if (code.startsWith('WATCH') || code.startsWith('CHAT_')) {
+          launchGame('watch', 'partner', code);
+        } else if (code.startsWith('MAZE')) {
           launchGame('maze', 'partner', code);
         } else if (code.startsWith('HEART')) {
           launchGame('hearts', 'partner', code);
@@ -35,20 +40,24 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   }, []);
 
   const launchGame = (gameId, asRole = 'host', customCode = '') => {
-    // Trigger automatic fullscreen & landscape lock on user touch gesture
-    try {
-      if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
-      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
-        screen.orientation.lock('landscape').catch(() => {});
-      }
-    } catch (_) {}
+    if (gameId !== 'watch') {
+      // Trigger automatic fullscreen & landscape lock on user touch gesture
+      try {
+        if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+        if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(() => {});
+        }
+      } catch (_) {}
+    }
 
     setSelectedGame(gameId);
     setRole(asRole);
     if (customCode) {
       setRoomCode(customCode);
+    } else if (gameId === 'watch') {
+      setRoomCode('WATCH-' + Math.floor(1000 + Math.random() * 9000));
     } else {
       setRoomCode('LOVE-' + Math.floor(1000 + Math.random() * 9000));
     }
@@ -57,7 +66,9 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   const handleJoinWithCode = () => {
     if (!inputCode.trim()) return;
     const cleanCode = inputCode.trim().toUpperCase();
-    if (cleanCode.startsWith('MAZE')) {
+    if (cleanCode.startsWith('WATCH') || cleanCode.startsWith('CHAT_')) {
+      launchGame('watch', 'partner', cleanCode);
+    } else if (cleanCode.startsWith('MAZE')) {
       launchGame('maze', 'partner', cleanCode);
     } else if (cleanCode.startsWith('HEART')) {
       launchGame('hearts', 'partner', cleanCode);
@@ -93,6 +104,18 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
         role={role}
         onBack={() => setSelectedGame(null)}
       />
+    );
+  }
+
+  if (selectedGame === 'watch') {
+    return (
+      <React.Suspense fallback={null}>
+        <WatchPartyModal
+          isOpen={true}
+          roomId={roomCode}
+          onClose={() => setSelectedGame(null)}
+        />
+      </React.Suspense>
     );
   }
 
@@ -381,6 +404,70 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
             }}
           >
             <Play size={14} fill="#fff" /> PLAY
+          </button>
+        </div>
+
+        {/* Theater Mode: Pulse Watch Party (YouTube Synced Mini-Theater + Voice + AR Reactions) */}
+        <div
+          onClick={() => launchGame('watch')}
+          className="interactive-tap cursor-pointer"
+          style={{
+            background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.2) 0%, rgba(244, 63, 94, 0.16) 100%)',
+            border: '1.5px solid rgba(168, 85, 247, 0.5)',
+            borderRadius: '18px',
+            padding: '14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            boxShadow: '0 6px 20px rgba(168, 85, 247, 0.16)',
+            cursor: 'pointer'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+            <div style={{
+              width: '48px',
+              height: '48px',
+              borderRadius: '14px',
+              background: 'linear-gradient(135deg, #a855f7, #f43f5e)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1.65rem',
+              boxShadow: '0 4px 14px rgba(168, 85, 247, 0.4)',
+              flexShrink: 0
+            }}>
+              🍿
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: '0.96rem', fontWeight: 900, color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                Pulse Watch Party
+                <span style={{ fontSize: '0.62rem', background: '#a855f7', color: '#fff', padding: '1px 6px', borderRadius: '6px', fontWeight: 900 }}>SYNCED TV</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#cbd5e1', marginTop: '2px', lineHeight: 1.3 }}>
+                Paste any YouTube link to watch in millisecond sync with live voice audio & AR reaction snaps.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            style={{
+              background: 'linear-gradient(135deg, #a855f7, #f43f5e)',
+              border: 'none',
+              borderRadius: '12px',
+              padding: '8px 14px',
+              color: '#fff',
+              fontWeight: 900,
+              fontSize: '0.82rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              flexShrink: 0,
+              boxShadow: '0 4px 12px rgba(168, 85, 247, 0.4)'
+            }}
+          >
+            <Tv size={14} /> WATCH
           </button>
         </div>
       </div>

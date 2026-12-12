@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { BACKEND_URL } from '../../utils/config';
 import { Send, Shuffle, Sparkles, Shield, CheckCircle, ArrowRight, Lock, MessageSquare } from 'lucide-react';
 import VibeAuraRing from '../common/VibeAuraRing';
+import { evaluateAnonymousToxicity } from '../../utils/toxicityFilter';
 
 const PROMPT_SUGGESTIONS = [
   "Send me anonymous messages! 🤫",
@@ -47,6 +48,12 @@ export default function AnonymousAskView({ targetUsername }) {
   const handleSend = async (e) => {
     if (e) e.preventDefault();
     if (!content.trim() || submitting) return;
+
+    const safety = evaluateAnonymousToxicity(content);
+    if (safety.isToxic) {
+      setErrorMsg(`🛡️ ${safety.reason}`);
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg('');
@@ -281,10 +288,38 @@ export default function AnonymousAskView({ targetUsername }) {
             </div>
 
             {errorMsg && (
-              <div style={{ fontSize: '0.75rem', color: '#f43f5e', textAlign: 'center', fontWeight: 600 }}>
+              <div style={{
+                fontSize: '0.75rem',
+                color: '#fecdd3',
+                background: 'rgba(244, 63, 94, 0.16)',
+                border: '1px solid rgba(244, 63, 94, 0.45)',
+                borderRadius: '12px',
+                padding: '8px 10px',
+                textAlign: 'center',
+                fontWeight: 600,
+                lineHeight: 1.35
+              }}>
                 {errorMsg}
               </div>
             )}
+
+            {/* Safety Shield Active Notice */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              fontSize: '0.7rem',
+              color: '#86efac',
+              background: 'rgba(16, 185, 129, 0.1)',
+              border: '1px solid rgba(16, 185, 129, 0.28)',
+              borderRadius: '10px',
+              padding: '5px 10px',
+              fontWeight: 700
+            }}>
+              <Shield size={12} color="#34d399" />
+              <span>Pulse Safety Shield: Harassment, slurs & spam auto-blocked</span>
+            </div>
 
             {/* Send Button */}
             <button

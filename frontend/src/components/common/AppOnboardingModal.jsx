@@ -90,6 +90,17 @@ const ONBOARDING_STEPS = [
     location: '📍 Header / Settings > Crown Badge',
     description: 'Enjoy 500 MB file attachments, a Golden VIP profile badge, custom 3D typography, premium wallpapers, and zero ads.',
     tip: 'Tap your Crown badge anytime to manage your VIP perks!'
+  },
+  {
+    step: 9,
+    title: 'On-Device AI Smart Helper ✨',
+    subtitle: 'Privacy-First Opt-In Replies & Polish',
+    icon: Sparkles,
+    iconBg: 'linear-gradient(135deg, #0ea5e9 0%, #a855f7 100%)',
+    iconColor: '#fff',
+    location: '📍 Inside Chat > Sparkle (✨) Button',
+    description: 'Opt in anytime for Icebreaker, Flirty & Funny reply ideas, Hinglish-to-English Smart Polish, and Voice-to-Text TL;DR—computed 100% locally on your phone.',
+    tip: 'Zero E2EE messages ever leave your device unless you send a reply.'
   }
 ];
 

@@ -144,6 +144,7 @@ app.set('io', io);
 const jwt = require('jsonwebtoken');
 const { registerChatSocket } = require('./chat/registerChatSocket');
 const { registerQrSyncSocket } = require('./chat/registerQrSyncSocket');
+const { registerWatchPartySocket } = require('./chat/watchPartySocket');
 
 io.use(async (socket, next) => {
   const token = socket.handshake.auth?.token || socket.handshake.query?.token;
@@ -613,6 +614,7 @@ setInterval(() => {
 io.on('connection', (socket) => {
   console.log('⚡ Socket Connected:', socket.id);
   registerQrSyncSocket(io, socket);
+  registerWatchPartySocket(io, socket);
 
   // User explicitly signals going offline (data turned off / app hidden)
   socket.on('user_offline', (userId) => {

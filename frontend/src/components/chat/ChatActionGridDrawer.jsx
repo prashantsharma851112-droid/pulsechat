@@ -1,5 +1,5 @@
 import React from 'react';
-import { Paperclip, Crown, Zap, CloudRain, BarChart2, Clock, Globe } from 'lucide-react';
+import { Paperclip, Crown, Zap, CloudRain, BarChart2, Clock, Globe, Tv } from 'lucide-react';
 
 /**
  * 1. Atomic Button: Media & Files Action
@@ -462,6 +462,52 @@ export const ChatTranslateActionButton = React.memo(function ChatTranslateAction
   );
 });
 
+export const ChatWatchPartyActionButton = React.memo(function ChatWatchPartyActionButton({ onClose, onOpenWatchParty }) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClose?.();
+        onOpenWatchParty?.();
+      }}
+      className="action-grid-item"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '6px',
+        background: 'transparent',
+        border: 'none',
+        cursor: 'pointer',
+        padding: '8px 4px',
+        borderRadius: '12px',
+        willChange: 'transform',
+        transform: 'translateZ(0)',
+        transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
+      }}
+    >
+      <div style={{
+        width: '46px',
+        height: '46px',
+        borderRadius: '14px',
+        background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: '#fff',
+        boxShadow: '0 4px 12px rgba(244, 63, 94, 0.4)',
+        willChange: 'transform',
+        transform: 'translateZ(0)'
+      }}>
+        <Tv size={20} />
+      </div>
+      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#fb7185' }}>
+        Watch Party
+      </span>
+    </button>
+  );
+});
+
 /**
  * ChatActionGridDrawer - Isolated Container composed of Atomic Memoized Buttons
  */
@@ -477,6 +523,7 @@ const ChatActionGridDrawer = React.memo(React.forwardRef(function ChatActionGrid
   onOpenCreatePoll,
   onOpenScheduleModal,
   onToggleTranslateBar,
+  onOpenWatchParty,
   isAutoTranslateActive
 }, ref) {
   if (!isOpen) return null;
@@ -518,6 +565,7 @@ const ChatActionGridDrawer = React.memo(React.forwardRef(function ChatActionGrid
         onToggleTranslateBar={onToggleTranslateBar}
         isAutoTranslateActive={isAutoTranslateActive}
       />
+      <ChatWatchPartyActionButton onClose={onClose} onOpenWatchParty={onOpenWatchParty} />
     </div>
   );
 }));

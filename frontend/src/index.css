@@ -2905,6 +2905,25 @@ input, textarea {
   left: -6px;
 }
 
+@keyframes watchReactionFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    transform: translate3d(-6px, -22px, 0) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(10px, -170px, 0) scale(0.95);
+    opacity: 0;
+  }
+}
+.watch-party-float-reaction {
+  animation: watchReactionFloat 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @keyframes liquidCircleSlowFill {
   0% {
     transform: translateY(105%);

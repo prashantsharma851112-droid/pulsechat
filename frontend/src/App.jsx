@@ -588,7 +588,7 @@ export default function App() {
     const openChat = urlParams.get('openChat');
     const senderId = urlParams.get('senderId');
     const isGroup = urlParams.get('isGroup') === '1' || urlParams.get('isGroup') === 'true';
-    const coupleRoom = urlParams.get('coupleRoom') || urlParams.get('joinGame') || urlParams.get('room');
+    const coupleRoom = urlParams.get('coupleRoom') || urlParams.get('watchRoom') || urlParams.get('joinGame') || urlParams.get('room');
 
     if (coupleRoom) {
       window.__pendingCoupleRoomCode = coupleRoom.trim().toUpperCase();

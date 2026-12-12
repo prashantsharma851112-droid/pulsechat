@@ -854,6 +854,16 @@ router.post('/anonymous', async (req, res) => {
       return res.status(400).json({ error: 'targetUsername and message content are required' });
     }
 
+    const { evaluateAnonymousToxicity } = require('../utils/toxicityFilter');
+    const safetyCheck = evaluateAnonymousToxicity(content);
+    if (safetyCheck.isToxic) {
+      return res.status(422).json({
+        error: safetyCheck.reason,
+        blockedBySafety: true,
+        category: safetyCheck.category
+      });
+    }
+
     const cleanUsername = String(targetUsername).trim().toLowerCase().replace(/^@/, '');
     const mongoose = require('mongoose');
     const isObjectId = mongoose.Types.ObjectId.isValid(cleanUsername);

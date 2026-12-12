@@ -40,6 +40,7 @@ import { lazyWithRetry, scheduleIdlePreload } from '../../utils/lazyRetry';
 
 // Code-Splitting: Lazy load heavy modals with automatic retry & reload resilience
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
+const WatchPartyModal = lazyWithRetry(() => import('./WatchPartyModal'));
 const WhiteboardModal = lazyWithRetry(() => import('./WhiteboardModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
@@ -447,6 +448,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   useEffect(() => {
     scheduleIdlePreload([
       SnapCameraModal,
+      WatchPartyModal,
       WhiteboardModal,
       UserProfileModal,
       GroupProfileModal,
@@ -1374,6 +1376,20 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
+  const lastPartnerText = useMemo(() => {
+    if (!Array.isArray(messages) || messages.length === 0) return '';
+    const myId = String(user?.id || user?._id || '');
+    for (let i = messages.length - 1; i >= Math.max(0, messages.length - 15); i--) {
+      const m = messages[i];
+      if (!m || m.isDeleted || m.type !== 'text') continue;
+      const sid = String(m.senderId || m.sender || '');
+      if (sid && sid !== myId && typeof m.content === 'string' && m.content.trim()) {
+        return m.content.trim();
+      }
+    }
+    return '';
+  }, [messages, user?.id, user?._id]);
+
   const [isNetConnected, setIsNetConnected] = useState(() => isDeviceOnline());
 
   // Forwarding helper for inputCapsuleRef (isolated typing state avoids ChatWindow re-renders)
@@ -1415,6 +1431,23 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const [chatLockPinMode, setChatLockPinMode] = useState('verify');
   const [pendingMedia, setPendingMedia] = useState(null);
   const [showSnapCamera, setShowSnapCamera] = useState(false);
+  const [showWatchParty, setShowWatchParty] = useState(false);
+  const [watchPartyInitialUrl, setWatchPartyInitialUrl] = useState('');
+  const [incomingWatchInvite, setIncomingWatchInvite] = useState(null);
+
+  useEffect(() => {
+    setIncomingWatchInvite(null);
+  }, [chatId]);
+
+  useEffect(() => {
+    const handleOpenWatchFromLink = (e) => {
+      const url = e.detail?.url || '';
+      setWatchPartyInitialUrl(url);
+      setShowWatchParty(true);
+    };
+    window.addEventListener('pulsechat_open_watch_party', handleOpenWatchFromLink);
+    return () => window.removeEventListener('pulsechat_open_watch_party', handleOpenWatchFromLink);
+  }, []);
 
   useEffect(() => {
     setIsChatLockedState(isChatLocked(chatId));
@@ -1534,6 +1567,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   useBackHandler(() => handleCloseChess(true), showChessModal);
   useBackHandler(() => setShowEmojiBurstPicker(false), showEmojiBurstPicker);
   useBackHandler(() => setShowProModal(false), showProModal);
+  useBackHandler(() => setShowWatchParty(false), showWatchParty);
   const [groupMembersMap, setGroupMembersMap] = useState({});
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
@@ -3410,12 +3444,22 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         setShowChessModal(false);
       }
     };
+    const handleWatchPartyInvite = (data) => {
+      if (isMatchingChat(data) && String(data.senderId) !== String(user?.id || user?._id)) {
+        setIncomingWatchInvite({
+          roomId: data.roomId || `chat_${chatId}`,
+          videoId: data.videoId || '',
+          senderName: data.senderName || activeChat?.displayName || 'Friend'
+        });
+      }
+    };
 
     socket.on('auto_open_arrow_game', handleAutoOpenGame);
     socket.on('auto_open_whiteboard', handleAutoOpenWhiteboard);
     socket.on('auto_open_tictactoe', handleAutoOpenTicTacToe);
     socket.on('auto_open_chess', handleAutoOpenChess);
     socket.on('auto_open_music', handleAutoOpenMusic);
+    socket.on('watch_party_invite', handleWatchPartyInvite);
 
     socket.on('auto_close_arrow_game', handleAutoCloseGame);
     socket.on('auto_close_whiteboard', handleAutoCloseWhiteboard);
@@ -3428,6 +3472,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       socket.off('auto_open_tictactoe', handleAutoOpenTicTacToe);
       socket.off('auto_open_chess', handleAutoOpenChess);
       socket.off('auto_open_music', handleAutoOpenMusic);
+      socket.off('watch_party_invite', handleWatchPartyInvite);
 
       socket.off('auto_close_arrow_game', handleAutoCloseGame);
       socket.off('auto_close_whiteboard', handleAutoCloseWhiteboard);
@@ -7820,6 +7865,54 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           </div>
         )}
 
+        {incomingWatchInvite && !showWatchParty && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            margin: '4px 8px 6px 8px',
+            padding: '8px 12px',
+            borderRadius: '14px',
+            background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(168, 85, 247, 0.18))',
+            border: '1px solid rgba(244, 63, 94, 0.45)',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            color: 'var(--text-main)'
+          }}>
+            <span>🍿 {incomingWatchInvite.senderName} started a Watch Party!</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setWatchPartyInitialUrl(incomingWatchInvite.videoId ? `https://www.youtube.com/watch?v=${incomingWatchInvite.videoId}` : '');
+                  setShowWatchParty(true);
+                  setIncomingWatchInvite(null);
+                }}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
+                  color: '#fff',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                Join Together
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncomingWatchInvite(null)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem' }}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         {!isAnonymousBot && (
           <ChatE2eeNotice
             isGroup={isGroup}
@@ -8426,6 +8519,10 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             onOpenCreatePoll={() => setShowCreatePoll(true)}
             onOpenScheduleModal={() => setShowScheduleModal(true)}
             onToggleTranslateBar={() => setShowTranslateBar(prev => !prev)}
+            onOpenWatchParty={() => {
+              setWatchPartyInitialUrl('');
+              setShowWatchParty(true);
+            }}
             isAutoTranslateActive={isAutoTranslateActive}
           />
 
@@ -8657,6 +8754,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               setShowActionGrid={setShowActionGrid}
               setShowRecorder={setShowRecorder}
               setActionToast={setActionToast}
+              lastIncomingText={lastPartnerText}
             />
           )}
         </div>
@@ -8683,6 +8781,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         setShowStoryCardModal(false);
         setShowChatLockPinModal(false);
         setShowSnapCamera(false);
+        setShowWatchParty(false);
       }}>
       <React.Suspense fallback={null}>
       {pendingMedia && (
@@ -8702,6 +8801,25 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           onSendSnap={(snapPayload) => {
             setShowSnapCamera(false);
             handleSendMedia(snapPayload);
+          }}
+        />
+      )}
+
+      {showWatchParty && (
+        <WatchPartyModal
+          isOpen={showWatchParty}
+          onClose={() => {
+            setShowWatchParty(false);
+            setWatchPartyInitialUrl('');
+          }}
+          roomId={`chat_${chatId}`}
+          chatId={chatId}
+          partnerId={!isGroup ? (activeChat?.id || activeChat?._id || null) : null}
+          partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || 'Friend'}
+          initialUrl={watchPartyInitialUrl}
+          notifyChat={true}
+          onShareLinkToChat={(shareUrl) => {
+            handleSendText?.(`🍿 Join my Pulse Watch Party: ${shareUrl}`);
           }}
         />
       )}

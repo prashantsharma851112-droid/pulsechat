@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useImperativeHandle } from 'react';
-import { Smile, Globe, Mic, Send } from 'lucide-react';
+import { Smile, Globe, Mic, Send, Sparkles } from 'lucide-react';
 import { executeTranslation } from '../../utils/translator';
+
+const SmartCompanionPopover = React.lazy(() => import('./SmartCompanionPopover'));
 
 /**
  * Ultra-optimized, zero-latency Chat Input Capsule (Standalone Component)
@@ -22,7 +24,8 @@ const ChatInputCapsule = React.memo(React.forwardRef(function ChatInputCapsule({
   setShowEmoji,
   setShowActionGrid,
   setShowRecorder,
-  setActionToast
+  setActionToast,
+  lastIncomingText = ''
 }, ref) {
   const [text, setText] = useState(() => {
     try {
@@ -33,6 +36,7 @@ const ChatInputCapsule = React.memo(React.forwardRef(function ChatInputCapsule({
   });
 
   const [isTranslatingDraft, setIsTranslatingDraft] = useState(false);
+  const [showAiHelper, setShowAiHelper] = useState(false);
   const draftSaveTimeoutRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const lastTypingEmitRef = useRef(0);
@@ -245,6 +249,32 @@ const ChatInputCapsule = React.memo(React.forwardRef(function ChatInputCapsule({
           }}
         />
 
+        <button
+          type="button"
+          onClick={() => {
+            setShowAiHelper(prev => !prev);
+            setShowEmoji(false);
+            setShowActionGrid(false);
+          }}
+          className="icon-btn-ghost interactive-action"
+          title="AI Smart Companion (On-Device Opt-In)"
+          style={{
+            background: showAiHelper ? 'rgba(168, 85, 247, 0.22)' : 'transparent',
+            border: 'none',
+            color: showAiHelper ? '#c084fc' : 'var(--text-muted, #8696a0)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '4px',
+            borderRadius: '50%',
+            cursor: 'pointer',
+            flexShrink: 0,
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <Sparkles size={18} />
+        </button>
+
         {text.trim().length > 0 && (
           <button
             type="button"
@@ -336,6 +366,23 @@ const ChatInputCapsule = React.memo(React.forwardRef(function ChatInputCapsule({
         >
           <Send size={18} style={{ marginLeft: '2px' }} />
         </button>
+      )}
+
+      {showAiHelper && (
+        <React.Suspense fallback={null}>
+          <SmartCompanionPopover
+            isOpen={showAiHelper}
+            onClose={() => setShowAiHelper(false)}
+            draftText={text}
+            lastIncomingText={lastIncomingText}
+            onApplyText={(nextStr) => {
+              setText(nextStr);
+              try {
+                if (chatId) localStorage.setItem(`pulsechat_draft_${chatId}`, nextStr);
+              } catch {}
+            }}
+          />
+        </React.Suspense>
       )}
     </form>
   );
