@@ -11,13 +11,25 @@ const IDLE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 const ephemeralWatchRooms = new Map();
 
 function sanitizeRoomId(raw) {
-  const clean = String(raw || '').trim();
-  if (!clean || clean.length > 80) return '';
-  const safe = clean.replace(/[^A-Za-z0-9_:-]/g, '');
+  let clean = String(raw || '').trim();
+  if (!clean || clean.length > 260) return '';
+  const queryMatch = clean.match(/[?&]watchRoom=([^&#\s]+)/i);
+  if (queryMatch && queryMatch[1]) {
+    try { clean = decodeURIComponent(queryMatch[1]); } catch (_) { clean = queryMatch[1]; }
+  }
+  const safe = clean.replace(/[^A-Za-z0-9_:\s-]/g, '').trim();
   if (!safe) return '';
   const lower = safe.toLowerCase();
-  if (lower.startsWith('chat_')) {
-    const body = lower.slice(5);
+  if (/^\d{4,6}$/.test(lower)) {
+    return `watch-${lower}`;
+  }
+  const watchMatch = lower.match(/^watch[\s_-]*([a-z0-9]+)$/);
+  if (watchMatch && watchMatch[1]) {
+    return `watch-${watchMatch[1]}`;
+  }
+  const compact = lower.replace(/\s+/g, '');
+  if (compact.startsWith('chat_')) {
+    const body = compact.slice(5);
     if (!body.startsWith('group_')) {
       const parts = body.split('_').filter(Boolean);
       if (parts.length === 2) {
@@ -25,7 +37,7 @@ function sanitizeRoomId(raw) {
       }
     }
   }
-  return lower;
+  return compact.slice(0, 80);
 }
 
 function isValidYouTubeId(id) {
@@ -58,7 +70,9 @@ function buildPublicRoomState(room, extra = {}) {
     userId: p.userId,
     name: p.name,
     avatar: p.avatar,
-    socketId: p.socketId
+    socketId: p.socketId,
+    micOn: Boolean(p.micOn),
+    camOn: Boolean(p.camOn)
   }));
   return {
     roomId: room.roomId,
@@ -189,7 +203,9 @@ function registerWatchPartySocket(io, socket) {
         socketId: socket.id,
         userId: actorId,
         name: actorName,
-        avatar: actorAvatar
+        avatar: actorAvatar,
+        micOn: Boolean(payload.micOn),
+        camOn: Boolean(payload.camOn)
       });
       room.updatedAt = Date.now();
 
@@ -337,6 +353,77 @@ function registerWatchPartySocket(io, socket) {
       };
 
       io.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_reaction_burst', reactionEvent);
+    } catch (_) {}
+  });
+
+  // Live WebRTC AV (Audio + Corner Camera) Peer Signaling scoped strictly to Watch Party room
+  socket.on('watch_party_rtc_signal', (payload = {}) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) return;
+      const room = ephemeralWatchRooms.get(roomId);
+      if (!room || !room.participants.has(socket.id)) return;
+
+      const sender = room.participants.get(socket.id);
+      const toSocketId = payload.toSocketId ? String(payload.toSocketId).trim() : '';
+      const signalMsg = {
+        roomId,
+        fromSocketId: socket.id,
+        fromUserId: sender?.userId || '',
+        fromName: sender?.name || 'Partner',
+        type: String(payload.type || ''),
+        signal: payload.signal
+      };
+
+      if (toSocketId && room.participants.has(toSocketId)) {
+        io.to(toSocketId).emit('watch_party_rtc_signal', signalMsg);
+      } else {
+        socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_rtc_signal', signalMsg);
+      }
+    } catch (_) {}
+  });
+
+  socket.on('watch_party_media_state', (payload = {}) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) return;
+      const room = ephemeralWatchRooms.get(roomId);
+      const participant = room?.participants.get(socket.id);
+      if (!participant) return;
+
+      if (typeof payload.micOn === 'boolean') participant.micOn = payload.micOn;
+      if (typeof payload.camOn === 'boolean') participant.camOn = payload.camOn;
+      room.updatedAt = Date.now();
+
+      io.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_participants', {
+        roomId,
+        participantCount: room.participants.size,
+        participants: Array.from(room.participants.values())
+      });
+    } catch (_) {}
+  });
+
+  // Zero-DB ephemeral corner cam frame fallback when strict CGNAT blocks WebRTC video UDP
+  socket.on('watch_party_cam_frame', (payload = {}) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) return;
+      const room = ephemeralWatchRooms.get(roomId);
+      if (!room || !room.participants.has(socket.id)) return;
+      if (
+        typeof payload.frameDataUrl !== 'string' ||
+        !/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(payload.frameDataUrl) ||
+        payload.frameDataUrl.length > 28000
+      ) {
+        return;
+      }
+      const sender = room.participants.get(socket.id);
+      socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_cam_frame', {
+        roomId,
+        fromSocketId: socket.id,
+        fromName: sender?.name || 'Partner',
+        frameDataUrl: payload.frameDataUrl
+      });
     } catch (_) {}
   });
 

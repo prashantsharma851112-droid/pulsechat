@@ -15,22 +15,80 @@ import {
   RefreshCw,
   Check,
   Tv,
-  Sparkles
+  Sparkles,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
-import GameVoiceChat from './GameVoiceChat';
+
+const WATCH_RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelay',
+      credential: 'openrelay'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelay',
+      credential: 'openrelay'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelay',
+      credential: 'openrelay'
+    }
+  ],
+  iceCandidatePoolSize: 8
+};
+
+function RemotePeerAudio({ stream, muted, onAutoplayBlocked }) {
+  const audioRef = useRef(null);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    el.muted = Boolean(muted);
+    el.volume = 1.0;
+    const p = el.play?.();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => onAutoplayBlocked?.());
+    }
+  }, [stream, muted, onAutoplayBlocked]);
+
+  return <audio ref={audioRef} autoPlay playsInline muted={Boolean(muted)} style={{ display: 'none' }} />;
+}
 
 /**
- * Canonicalize Watch Party room IDs so chat_<id1>_<id2> and WATCH-xxxx match regardless of casing or ID order.
+ * Canonicalize Watch Party room IDs so WATCH-3856, 3856, watch 3856, ?watchRoom=..., and chat_<id1>_<id2> match identically.
  */
 export function canonicalWatchRoomId(raw) {
-  const clean = String(raw || '').trim().replace(/[^A-Za-z0-9_:-]/g, '');
+  let clean = String(raw || '').trim();
   if (!clean) return '';
-  const lower = clean.toLowerCase();
-  if (lower.startsWith('chat_')) {
-    const body = lower.slice(5);
+  const queryMatch = clean.match(/[?&]watchRoom=([^&#\s]+)/i);
+  if (queryMatch && queryMatch[1]) {
+    try { clean = decodeURIComponent(queryMatch[1]); } catch (_) { clean = queryMatch[1]; }
+  }
+  const safe = clean.replace(/[^A-Za-z0-9_:\s-]/g, '').trim();
+  if (!safe) return '';
+  const lower = safe.toLowerCase();
+  if (/^\d{4,6}$/.test(lower)) {
+    return `watch-${lower}`;
+  }
+  const watchMatch = lower.match(/^watch[\s_-]*([a-z0-9]+)$/);
+  if (watchMatch && watchMatch[1]) {
+    return `watch-${watchMatch[1]}`;
+  }
+  const compact = lower.replace(/\s+/g, '');
+  if (compact.startsWith('chat_')) {
+    const body = compact.slice(5);
     if (!body.startsWith('group_')) {
       const parts = body.split('_').filter(Boolean);
       if (parts.length === 2) {
@@ -38,7 +96,7 @@ export function canonicalWatchRoomId(raw) {
       }
     }
   }
-  return lower;
+  return compact;
 }
 
 /**
@@ -216,11 +274,15 @@ export default function WatchPartyModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const [isSeeking, setIsSeeking] = useState(false);
 
-  // Floating AR Snap Reaction States (100% Ephemeral over video corner)
+  // Floating AR Snap Reaction + Live Voice & Camera WebRTC States (100% Ephemeral)
   const [reactions, setReactions] = useState([]); // { id, emoji, arBadge, snapDataUrl, senderName, xPct }
   const [activeArSnapBubble, setActiveArSnapBubble] = useState(null);
   const [selectedArIdx, setSelectedArIdx] = useState(0);
   const [cornerCamActive, setCornerCamActive] = useState(false);
+  const [isMicOn, setIsMicOn] = useState(false);
+  const [isDeafened, setIsDeafened] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [remotePeers, setRemotePeers] = useState({}); // { [socketId]: { socketId, name, stream, hasVideoTrack, fallbackFrameUrl, micOn, camOn, connected } }
 
   const playerMountRef = useRef(null);
   const playerRef = useRef(null);
@@ -230,6 +292,13 @@ export default function WatchPartyModal({
   const lastRemoteStateRef = useRef(null);
   const cornerVideoRef = useRef(null);
   const cornerStreamRef = useRef(null);
+  const localMicStreamRef = useRef(null);
+  const isMicOnRef = useRef(false);
+  const cornerCamActiveRef = useRef(false);
+  const isDeafenedRef = useRef(false);
+  const rtcPeersRef = useRef(new Map());
+  const pendingIceRef = useRef(new Map());
+  const camFrameTimerRef = useRef(null);
   const arBubbleTimerRef = useRef(null);
   const autoplayCheckTimerRef = useRef(null);
   const isPlayingRef = useRef(false);
@@ -239,8 +308,41 @@ export default function WatchPartyModal({
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { currentSecRef.current = currentSec; }, [currentSec]);
   useEffect(() => { playbackRateRef.current = playbackRate; }, [playbackRate]);
+  useEffect(() => { isMicOnRef.current = isMicOn; }, [isMicOn]);
+  useEffect(() => { cornerCamActiveRef.current = cornerCamActive; }, [cornerCamActive]);
+  useEffect(() => { isDeafenedRef.current = isDeafened; }, [isDeafened]);
+
+  const closeAllRtcPeers = useCallback(() => {
+    for (const pc of rtcPeersRef.current.values()) {
+      try { pc.close(); } catch (_) {}
+    }
+    rtcPeersRef.current.clear();
+    pendingIceRef.current.clear();
+    setRemotePeers({});
+  }, []);
+
+  const stopMicStream = useCallback(() => {
+    if (localMicStreamRef.current) {
+      try {
+        localMicStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      localMicStreamRef.current = null;
+    }
+    for (const pc of rtcPeersRef.current.values()) {
+      try {
+        const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio' || s.dtmf);
+        audioSender?.replaceTrack(null).catch(() => {});
+      } catch (_) {}
+    }
+    setIsMicOn(false);
+    isMicOnRef.current = false;
+  }, []);
 
   const stopCornerCam = useCallback(() => {
+    if (camFrameTimerRef.current) {
+      clearInterval(camFrameTimerRef.current);
+      camFrameTimerRef.current = null;
+    }
     if (cornerStreamRef.current) {
       try {
         cornerStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -250,11 +352,23 @@ export default function WatchPartyModal({
     if (cornerVideoRef.current) {
       try { cornerVideoRef.current.srcObject = null; } catch (_) {}
     }
+    for (const pc of rtcPeersRef.current.values()) {
+      try {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        videoSender?.replaceTrack(null).catch(() => {});
+      } catch (_) {}
+    }
     setCornerCamActive(false);
-  }, []);
+    cornerCamActiveRef.current = false;
+    if (socket?.connected && normalizedRoomId) {
+      socket.emit('watch_party_media_state', { roomId: normalizedRoomId, camOn: false });
+    }
+  }, [socket, normalizedRoomId]);
 
   const handleCloseModal = useCallback(() => {
     stopCornerCam();
+    stopMicStream();
+    closeAllRtcPeers();
     if (arBubbleTimerRef.current) {
       clearTimeout(arBubbleTimerRef.current);
       arBubbleTimerRef.current = null;
@@ -267,7 +381,7 @@ export default function WatchPartyModal({
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
     onClose?.();
-  }, [stopCornerCam, socket, normalizedRoomId, onClose]);
+  }, [stopCornerCam, stopMicStream, closeAllRtcPeers, socket, normalizedRoomId, onClose]);
 
   useBackHandler(handleCloseModal, isOpen);
 
@@ -395,7 +509,165 @@ export default function WatchPartyModal({
     }
   }, [socket, normalizedRoomId, videoId]);
 
-  // 1. Join Ephemeral Socket.IO Watch Room + Clock Calibration + Auto Rejoin on Reconnect
+  const bindLocalTracksToPeer = useCallback(async (pc) => {
+    if (!pc || pc.signalingState === 'closed') return;
+    const audioTrack = localMicStreamRef.current?.getAudioTracks?.()[0] || null;
+    const videoTrack = cornerStreamRef.current?.getVideoTracks?.()[0] || null;
+    const transceivers = pc.getTransceivers?.() || [];
+    for (const t of transceivers) {
+      const kind = t.receiver?.track?.kind || t.sender?.track?.kind;
+      if (kind === 'audio' && t.sender) {
+        try { t.direction = 'sendrecv'; } catch (_) {}
+        if (t.sender.track !== audioTrack) {
+          await t.sender.replaceTrack(audioTrack).catch(() => {});
+        }
+      } else if (kind === 'video' && t.sender) {
+        try { t.direction = 'sendrecv'; } catch (_) {}
+        if (t.sender.track !== videoTrack) {
+          await t.sender.replaceTrack(videoTrack).catch(() => {});
+        }
+      }
+    }
+  }, []);
+
+  const sendRtcOfferToPeer = useCallback(async (pc, remoteSocketId) => {
+    if (!pc || !socket?.connected || !normalizedRoomId || !remoteSocketId) return;
+    if (pc.signalingState !== 'stable') return;
+    try {
+      await bindLocalTracksToPeer(pc);
+      const offer = await pc.createOffer();
+      if (pc.signalingState !== 'stable') return;
+      await pc.setLocalDescription(offer);
+      socket.emit('watch_party_rtc_signal', {
+        roomId: normalizedRoomId,
+        toSocketId: remoteSocketId,
+        type: 'offer',
+        signal: pc.localDescription
+      });
+    } catch (_) {}
+  }, [socket, normalizedRoomId, bindLocalTracksToPeer]);
+
+  const ensureRtcPeer = useCallback((remoteSocketId, remoteName = 'Partner', isOfferer = false) => {
+    if (!remoteSocketId || !socket) return null;
+    if (rtcPeersRef.current.has(remoteSocketId)) {
+      return rtcPeersRef.current.get(remoteSocketId);
+    }
+
+    const pc = new RTCPeerConnection(WATCH_RTC_CONFIG);
+    rtcPeersRef.current.set(remoteSocketId, pc);
+    pendingIceRef.current.set(remoteSocketId, []);
+
+    if (isOfferer) {
+      try {
+        pc.addTransceiver('audio', { direction: 'sendrecv' });
+        pc.addTransceiver('video', { direction: 'sendrecv' });
+      } catch (_) {}
+      bindLocalTracksToPeer(pc).catch(() => {});
+    }
+
+    pc.onicecandidate = (evt) => {
+      if (evt.candidate && socket?.connected && normalizedRoomId) {
+        socket.emit('watch_party_rtc_signal', {
+          roomId: normalizedRoomId,
+          toSocketId: remoteSocketId,
+          type: 'candidate',
+          signal: evt.candidate
+        });
+      }
+    };
+
+    pc.ontrack = (evt) => {
+      const track = evt.track;
+      const updateStreamState = () => {
+        setRemotePeers((prev) => {
+          const cur = prev[remoteSocketId] || {
+            socketId: remoteSocketId,
+            name: remoteName,
+            stream: new MediaStream(),
+            hasVideoTrack: false,
+            fallbackFrameUrl: '',
+            micOn: false,
+            camOn: false,
+            connected: false
+          };
+          const existingTracks = cur.stream ? cur.stream.getTracks() : [];
+          const merged = existingTracks.some((t) => t.id === track.id)
+            ? existingTracks
+            : [...existingTracks, track];
+          const nextStream = new MediaStream(merged);
+          const hasVideoTrack = nextStream.getVideoTracks().some((t) => t.readyState === 'live');
+          return {
+            ...prev,
+            [remoteSocketId]: { ...cur, stream: nextStream, hasVideoTrack }
+          };
+        });
+      };
+      updateStreamState();
+      track.onunmute = updateStreamState;
+    };
+
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      setRemotePeers((prev) => {
+        const cur = prev[remoteSocketId];
+        if (!cur) return prev;
+        return { ...prev, [remoteSocketId]: { ...cur, connected: st === 'connected' } };
+      });
+      if (st === 'failed') {
+        try { pc.restartIce?.(); } catch (_) {}
+      }
+    };
+
+    return pc;
+  }, [socket, normalizedRoomId, bindLocalTracksToPeer]);
+
+  const reconcileRtcPeers = useCallback((participantsList) => {
+    const mySid = socket?.id;
+    if (!mySid || !Array.isArray(participantsList)) return;
+
+    const remoteList = participantsList.filter((p) => p?.socketId && p.socketId !== mySid);
+    const activeSet = new Set(remoteList.map((p) => p.socketId));
+
+    for (const [sid, pc] of rtcPeersRef.current.entries()) {
+      if (!activeSet.has(sid)) {
+        try { pc.close(); } catch (_) {}
+        rtcPeersRef.current.delete(sid);
+        pendingIceRef.current.delete(sid);
+      }
+    }
+
+    setRemotePeers((prev) => {
+      const next = {};
+      for (const p of remoteList) {
+        const existing = prev[p.socketId] || {
+          socketId: p.socketId,
+          stream: new MediaStream(),
+          hasVideoTrack: false,
+          fallbackFrameUrl: '',
+          connected: false
+        };
+        next[p.socketId] = {
+          ...existing,
+          name: p.name || existing.name || 'Partner',
+          micOn: Boolean(p.micOn),
+          camOn: Boolean(p.camOn),
+          fallbackFrameUrl: p.camOn ? existing.fallbackFrameUrl : ''
+        };
+      }
+      return next;
+    });
+
+    for (const p of remoteList) {
+      const alreadyHad = rtcPeersRef.current.has(p.socketId);
+      const isOfferer = String(mySid) < String(p.socketId);
+      const pc = ensureRtcPeer(p.socketId, p.name, isOfferer);
+      if (pc && !alreadyHad && isOfferer) {
+        sendRtcOfferToPeer(pc, p.socketId);
+      }
+    }
+  }, [socket?.id, ensureRtcPeer, sendRtcOfferToPeer]);
+
+  // 1. Join Ephemeral Socket.IO Watch Room + Clock Calibration + Live AV Signaling + Auto Rejoin on Reconnect
   useEffect(() => {
     if (!isOpen || !normalizedRoomId) return;
     if (!socket) {
@@ -421,6 +693,8 @@ export default function WatchPartyModal({
         chatId,
         partnerId,
         notifyChat: Boolean(notifyChat),
+        micOn: isMicOnRef.current,
+        camOn: cornerCamActiveRef.current,
         user: {
           id: user?.id || user?._id,
           displayName: user?.displayName || user?.username || 'Viewer',
@@ -428,11 +702,15 @@ export default function WatchPartyModal({
         }
       }, (res) => {
         if (res?.success && res.state) {
-          setParticipants(res.state.participants || []);
+          const list = res.state.participants || [];
+          setParticipants(list);
+          reconcileRtcPeers(list);
           if (res.state.videoId) {
             applyRemoteState(res.state, true);
           } else {
-            setSyncBanner('Paste any YouTube link to start watching together');
+            setSyncBanner(list.length > 1
+              ? `${list.length} watching in ${normalizedRoomId.toUpperCase()}`
+              : `Room ${normalizedRoomId.toUpperCase()} ready • Paste YouTube link`);
           }
         }
       });
@@ -451,13 +729,102 @@ export default function WatchPartyModal({
 
     const onRoomState = (state) => {
       if (!state || canonicalWatchRoomId(state.roomId) !== normalizedRoomId) return;
-      if (state.participants) setParticipants(state.participants);
+      if (state.participants) {
+        setParticipants(state.participants);
+        reconcileRtcPeers(state.participants);
+      }
       applyRemoteState(state, false);
     };
 
     const onParticipants = (data) => {
       if (!data || canonicalWatchRoomId(data.roomId) !== normalizedRoomId) return;
-      setParticipants(data.participants || []);
+      const list = data.participants || [];
+      setParticipants(list);
+      reconcileRtcPeers(list);
+    };
+
+    const onRtcSignal = async ({ roomId: sigRoom, fromSocketId, fromName, type, signal }) => {
+      if (!sigRoom || canonicalWatchRoomId(sigRoom) !== normalizedRoomId) return;
+      if (!fromSocketId || fromSocketId === socket.id || !signal) return;
+      try {
+        const isOfferer = String(socket.id) < String(fromSocketId);
+        let pc = ensureRtcPeer(fromSocketId, fromName || 'Partner', isOfferer);
+        if (!pc) return;
+        const isPolite = !isOfferer;
+
+        if (type === 'offer') {
+          if (pc.signalingState !== 'stable') {
+            if (!isPolite) return;
+            try {
+              await Promise.all([
+                pc.setLocalDescription({ type: 'rollback' }),
+                pc.setRemoteDescription(new RTCSessionDescription(signal))
+              ]);
+            } catch (_) {
+              try { pc.close(); } catch (_) {}
+              rtcPeersRef.current.delete(fromSocketId);
+              pc = ensureRtcPeer(fromSocketId, fromName || 'Partner', false);
+              await pc.setRemoteDescription(new RTCSessionDescription(signal));
+            }
+          } else {
+            await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          }
+
+          await bindLocalTracksToPeer(pc);
+
+          const q = pendingIceRef.current.get(fromSocketId) || [];
+          while (q.length > 0) {
+            const cand = q.shift();
+            try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+          }
+
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('watch_party_rtc_signal', {
+            roomId: normalizedRoomId,
+            toSocketId: fromSocketId,
+            type: 'answer',
+            signal: pc.localDescription
+          });
+        } else if (type === 'answer') {
+          if (pc.signalingState === 'have-local-offer' || pc.signalingState === 'have-remote-pranswer') {
+            await pc.setRemoteDescription(new RTCSessionDescription(signal));
+            const q = pendingIceRef.current.get(fromSocketId) || [];
+            while (q.length > 0) {
+              const cand = q.shift();
+              try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+            }
+          }
+        } else if (type === 'candidate') {
+          if (pc.remoteDescription && pc.remoteDescription.type) {
+            try { await pc.addIceCandidate(new RTCIceCandidate(signal)); } catch (_) {}
+          } else {
+            const q = pendingIceRef.current.get(fromSocketId) || [];
+            q.push(signal);
+            pendingIceRef.current.set(fromSocketId, q);
+          }
+        }
+      } catch (_) {}
+    };
+
+    const onCamFrame = ({ roomId: fRoom, fromSocketId, fromName, frameDataUrl }) => {
+      if (!fRoom || canonicalWatchRoomId(fRoom) !== normalizedRoomId) return;
+      if (!fromSocketId || fromSocketId === socket.id || !frameDataUrl) return;
+      setRemotePeers((prev) => {
+        const cur = prev[fromSocketId] || {
+          socketId: fromSocketId,
+          name: fromName || 'Partner',
+          stream: new MediaStream(),
+          hasVideoTrack: false,
+          micOn: false,
+          camOn: true,
+          connected: false
+        };
+        return {
+          ...prev,
+          [fromSocketId]: { ...cur, name: fromName || cur.name, camOn: true, fallbackFrameUrl: frameDataUrl }
+        };
+      });
     };
 
     const onReactionBurst = (evt) => {
@@ -484,6 +851,8 @@ export default function WatchPartyModal({
     socket.on('disconnect', onDisconnect);
     socket.on('watch_party_state', onRoomState);
     socket.on('watch_party_participants', onParticipants);
+    socket.on('watch_party_rtc_signal', onRtcSignal);
+    socket.on('watch_party_cam_frame', onCamFrame);
     socket.on('watch_party_reaction_burst', onReactionBurst);
 
     return () => {
@@ -491,10 +860,13 @@ export default function WatchPartyModal({
       socket.off('disconnect', onDisconnect);
       socket.off('watch_party_state', onRoomState);
       socket.off('watch_party_participants', onParticipants);
+      socket.off('watch_party_rtc_signal', onRtcSignal);
+      socket.off('watch_party_cam_frame', onCamFrame);
       socket.off('watch_party_reaction_burst', onReactionBurst);
+      closeAllRtcPeers();
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     };
-  }, [isOpen, socket, normalizedRoomId]);
+  }, [isOpen, socket, normalizedRoomId, ensureRtcPeer, reconcileRtcPeers, closeAllRtcPeers]);
 
   // 2. Initialize YouTube IFrame Player lazily when a videoId is set
   useEffect(() => {
@@ -651,10 +1023,71 @@ export default function WatchPartyModal({
     return () => clearInterval(timer);
   }, [isOpen, videoId, ytReady, isSeeking]);
 
-  // Cleanup corner cam & timers on unmount
+  const syncTracksWithAllPeers = useCallback(async () => {
+    for (const [sid, pc] of rtcPeersRef.current.entries()) {
+      try {
+        await bindLocalTracksToPeer(pc);
+        if (String(socket?.id || '') < String(sid) && pc.signalingState === 'stable') {
+          await sendRtcOfferToPeer(pc, sid);
+        }
+      } catch (_) {}
+    }
+  }, [bindLocalTracksToPeer, sendRtcOfferToPeer, socket?.id]);
+
+  // Fallback ephemeral corner camera frames (3 FPS tiny JPEG) if strict carrier/NAT delays WebRTC video
+  useEffect(() => {
+    if (camFrameTimerRef.current) {
+      clearInterval(camFrameTimerRef.current);
+      camFrameTimerRef.current = null;
+    }
+    if (!isOpen || !cornerCamActive || !socket?.connected || !normalizedRoomId) return;
+
+    const mySid = socket.id;
+    const hasOthers = participants.some((p) => p?.socketId && p.socketId !== mySid);
+    if (!hasOthers) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+
+    camFrameTimerRef.current = setInterval(() => {
+      try {
+        const vidEl = cornerVideoRef.current;
+        if (!vidEl || vidEl.readyState < 2 || vidEl.videoWidth === 0 || !ctx) return;
+        const allConnected = Array.from(rtcPeersRef.current.values()).length > 0 &&
+          Array.from(rtcPeersRef.current.values()).every((pc) => pc.connectionState === 'connected');
+        if (allConnected) return;
+
+        ctx.save();
+        ctx.translate(96, 0);
+        ctx.scale(-1, 1);
+        const size = Math.min(vidEl.videoWidth, vidEl.videoHeight);
+        const sx = (vidEl.videoWidth - size) / 2;
+        const sy = (vidEl.videoHeight - size) / 2;
+        ctx.drawImage(vidEl, sx, sy, size, size, 0, 0, 96, 96);
+        ctx.restore();
+        const frameDataUrl = canvas.toDataURL('image/jpeg', 0.52);
+        if (frameDataUrl.length <= 28000) {
+          socket.emit('watch_party_cam_frame', { roomId: normalizedRoomId, frameDataUrl });
+        }
+      } catch (_) {}
+    }, 340);
+
+    return () => {
+      if (camFrameTimerRef.current) {
+        clearInterval(camFrameTimerRef.current);
+        camFrameTimerRef.current = null;
+      }
+    };
+  }, [isOpen, cornerCamActive, socket, normalizedRoomId, participants]);
+
+  // Cleanup corner cam, mic, WebRTC peers & timers on unmount
   useEffect(() => {
     return () => {
       stopCornerCam();
+      stopMicStream();
+      closeAllRtcPeers();
       if (arBubbleTimerRef.current) clearTimeout(arBubbleTimerRef.current);
       if (autoplayCheckTimerRef.current) clearTimeout(autoplayCheckTimerRef.current);
       if (playerRef.current) {
@@ -662,7 +1095,7 @@ export default function WatchPartyModal({
         playerRef.current = null;
       }
     };
-  }, [stopCornerCam]);
+  }, [stopCornerCam, stopMicStream, closeAllRtcPeers]);
 
   const handleLoadUrl = (rawUrl) => {
     const target = typeof rawUrl === 'string' ? rawUrl : urlInput;
@@ -729,15 +1162,66 @@ export default function WatchPartyModal({
     if (socket?.connected && normalizedRoomId && normalizedRoomId !== cleaned) {
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
+    closeAllRtcPeers();
+    lastRemoteStateRef.current = null;
+    setParticipants([]);
+    setVideoId('');
+    setUrlInput('');
+    setIsPlaying(false);
+    setCurrentSec(0);
+    setYtEmbedError('');
     setActiveRoomId(cleaned);
     setJoinCodeInput('');
     setShowJoinRoomInput(false);
     setSyncBanner(`Joining room ${cleaned.toUpperCase()}...`);
   };
 
+  const handleToggleMic = async () => {
+    setAudioBlocked(false);
+    if (isMicOn) {
+      stopMicStream();
+      if (socket?.connected && normalizedRoomId) {
+        socket.emit('watch_party_media_state', { roomId: normalizedRoomId, micOn: false });
+      }
+      await syncTracksWithAllPeers();
+      return;
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
+      localMicStreamRef.current = stream;
+      setIsMicOn(true);
+      isMicOnRef.current = true;
+      if (socket?.connected && normalizedRoomId) {
+        socket.emit('watch_party_media_state', { roomId: normalizedRoomId, micOn: true });
+      }
+      await syncTracksWithAllPeers();
+    } catch (_) {
+      setIsMicOn(false);
+      isMicOnRef.current = false;
+    }
+  };
+
+  const handleToggleDeafen = () => {
+    const next = !isDeafened;
+    setIsDeafened(next);
+    isDeafenedRef.current = next;
+    setAudioBlocked(false);
+  };
+
   const handleToggleCornerCam = async () => {
     if (cornerCamActive) {
       stopCornerCam();
+      await syncTracksWithAllPeers();
       return;
     }
     try {
@@ -753,8 +1237,14 @@ export default function WatchPartyModal({
       }
       cornerStreamRef.current = stream;
       setCornerCamActive(true);
+      cornerCamActiveRef.current = true;
+      if (socket?.connected && normalizedRoomId) {
+        socket.emit('watch_party_media_state', { roomId: normalizedRoomId, camOn: true });
+      }
+      await syncTracksWithAllPeers();
     } catch (_) {
       setCornerCamActive(false);
+      cornerCamActiveRef.current = false;
     }
   };
 
@@ -868,44 +1358,42 @@ export default function WatchPartyModal({
         overflow: 'hidden'
       }}
     >
-      {/* Top Theater HUD with Floating Live Voice Audio (GameVoiceChat) */}
+      {/* Sleek Single-Row Theater Topbar */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '8px',
-          padding: 'calc(10px + env(safe-area-inset-top, 0px)) 14px 10px 14px',
-          borderBottom: '1px solid rgba(255,255,255,0.09)',
-          background: 'rgba(12, 16, 28, 0.9)',
+          padding: 'calc(8px + env(safe-area-inset-top, 0px)) 14px 8px 14px',
+          borderBottom: '1px solid rgba(255,255,255,0.07)',
+          background: 'rgba(10, 14, 24, 0.86)',
           flexShrink: 0,
           flexWrap: 'wrap'
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <div style={{
-            width: '34px',
-            height: '34px',
-            borderRadius: '11px',
+            width: '30px',
+            height: '30px',
+            borderRadius: '10px',
             background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 4px 12px rgba(244, 63, 94, 0.4)',
             flexShrink: 0
           }}>
-            <Tv size={18} color="#fff" />
+            <Tv size={16} color="#fff" />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '0.9rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '0.86rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span>Watch Party</span>
               <span style={{
-                fontSize: '0.66rem',
-                padding: '2px 7px',
-                borderRadius: '10px',
-                background: socketConnected ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                fontSize: '0.64rem',
+                padding: '1px 6px',
+                borderRadius: '8px',
+                background: socketConnected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
                 color: socketConnected ? '#34d399' : '#fbbf24',
-                border: socketConnected ? '1px solid rgba(52, 211, 153, 0.35)' : '1px solid rgba(251, 191, 36, 0.35)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '3px'
@@ -922,27 +1410,27 @@ export default function WatchPartyModal({
                 title="Copy Room Code"
                 style={{
                   fontSize: '0.62rem',
-                  fontWeight: 800,
+                  fontWeight: 700,
                   padding: '2px 7px',
                   borderRadius: '8px',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  background: copiedRoomCode ? 'rgba(16,185,129,0.24)' : 'rgba(255,255,255,0.08)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  background: copiedRoomCode ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.06)',
                   color: copiedRoomCode ? '#6ee7b7' : '#cbd5e1',
                   cursor: 'pointer'
                 }}
               >
-                {copiedRoomCode ? 'Code Copied' : normalizedRoomId.toUpperCase()}
+                {copiedRoomCode ? 'Copied' : normalizedRoomId.toUpperCase()}
               </button>
               <button
                 type="button"
                 onClick={() => setShowJoinRoomInput((v) => !v)}
                 style={{
                   fontSize: '0.62rem',
-                  fontWeight: 800,
+                  fontWeight: 700,
                   padding: '2px 7px',
                   borderRadius: '8px',
-                  border: '1px solid rgba(168,85,247,0.4)',
-                  background: showJoinRoomInput ? 'rgba(168,85,247,0.28)' : 'rgba(168,85,247,0.14)',
+                  border: '1px solid rgba(168,85,247,0.3)',
+                  background: showJoinRoomInput ? 'rgba(168,85,247,0.24)' : 'transparent',
                   color: '#d8b4fe',
                   cursor: 'pointer'
                 }}
@@ -950,21 +1438,88 @@ export default function WatchPartyModal({
                 {showJoinRoomInput ? 'Hide' : 'Join Code'}
               </button>
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '220px' }}>
+            <div style={{ fontSize: '0.64rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '220px' }}>
               {syncBanner}
             </div>
           </div>
         </div>
 
-        {/* Right Controls: Live GameVoiceChat + Invite + Close */}
+        {/* Right Controls: Live Watch Party Voice (Mic & Speaker) + Invite + Close */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <GameVoiceChat
-            chatId={`couple_watch_${normalizedRoomId}`}
-            partnerName={partnerName}
-            partnerId={partnerId}
-            compact
-            iconOnly
-          />
+          {Object.values(remotePeers).map((peer) => (
+            <RemotePeerAudio
+              key={peer.socketId}
+              stream={peer.stream}
+              muted={isDeafened}
+              onAutoplayBlocked={() => setAudioBlocked(true)}
+            />
+          ))}
+
+          {audioBlocked && (
+            <button
+              type="button"
+              onClick={() => {
+                setAudioBlocked(false);
+                document.querySelectorAll('audio').forEach((a) => {
+                  try { a.muted = isDeafened; a.play?.().catch(() => {}); } catch (_) {}
+                });
+              }}
+              style={{
+                height: '32px',
+                padding: '0 10px',
+                borderRadius: '16px',
+                border: '1px solid rgba(250, 204, 21, 0.5)',
+                background: 'rgba(245, 158, 11, 0.25)',
+                color: '#fde047',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              🔊 Tap for Voice
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleMic}
+            title={isMicOn ? 'Mute Mic' : 'Turn On Mic'}
+            style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '50%',
+              border: isMicOn ? '1.5px solid #22c55e' : '1px solid rgba(239, 68, 68, 0.55)',
+              background: isMicOn ? 'rgba(34, 197, 94, 0.24)' : 'rgba(239, 68, 68, 0.16)',
+              color: isMicOn ? '#86efac' : '#fca5a5',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: isMicOn ? '0 0 12px rgba(34, 197, 94, 0.4)' : 'none'
+            }}
+          >
+            {isMicOn ? <Mic size={16} /> : <MicOff size={16} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleDeafen}
+            title={isDeafened ? 'Unmute Partner Audio' : 'Mute Partner Audio'}
+            style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '50%',
+              border: isDeafened ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(56, 189, 248, 0.45)',
+              background: isDeafened ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.16)',
+              color: isDeafened ? '#fca5a5' : '#7dd3fc',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer'
+            }}
+          >
+            {isDeafened ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
 
           <button
             type="button"
@@ -1011,36 +1566,36 @@ export default function WatchPartyModal({
         </div>
       </div>
 
-      {/* Main Scrollable Body (Video Stage + URL Bar + Sync Controls + AR Reactions) */}
-      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', padding: '10px 14px calc(14px + env(safe-area-inset-bottom, 0px)) 14px', maxWidth: '960px', width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
+      {/* Main Streamlined Body (Link Bar + Cinema Stage + Unified Sleek Dock) */}
+      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px 14px calc(12px + env(safe-area-inset-bottom, 0px)) 14px', maxWidth: '940px', width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
         {showJoinRoomInput && (
-          <form onSubmit={handleJoinRoomCode} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <form onSubmit={handleJoinRoomCode} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
             <input
               type="text"
               value={joinCodeInput}
               onChange={(e) => setJoinCodeInput(e.target.value)}
-              placeholder="Enter partner Watch Room code (e.g. WATCH-1234)..."
+              placeholder="Enter partner code (WATCH-3856 or 3856) or invite link..."
               style={{
                 flex: 1,
-                padding: '8px 12px',
-                borderRadius: '12px',
-                border: '1px solid rgba(168, 85, 247, 0.45)',
-                background: 'rgba(168, 85, 247, 0.12)',
+                padding: '7px 12px',
+                borderRadius: '11px',
+                border: '1px solid rgba(168, 85, 247, 0.35)',
+                background: 'rgba(168, 85, 247, 0.08)',
                 color: '#fff',
-                fontSize: '0.8rem',
+                fontSize: '0.78rem',
                 outline: 'none'
               }}
             />
             <button
               type="submit"
               style={{
-                padding: '8px 14px',
-                borderRadius: '12px',
+                padding: '7px 13px',
+                borderRadius: '11px',
                 border: 'none',
                 background: 'linear-gradient(135deg, #a855f7, #6366f1)',
                 color: '#fff',
-                fontSize: '0.78rem',
-                fontWeight: 800,
+                fontSize: '0.76rem',
+                fontWeight: 700,
                 cursor: 'pointer'
               }}
             >
@@ -1049,16 +1604,16 @@ export default function WatchPartyModal({
           </form>
         )}
 
-        {/* Paste YouTube Link Input Bar */}
+        {/* Slim YouTube Link Input Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleLoadUrl();
           }}
-          style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+          style={{ display: 'flex', gap: '6px', alignItems: 'center' }}
         >
           <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <Link2 size={15} color="#94a3b8" style={{ position: 'absolute', left: '11px', pointerEvents: 'none' }} />
+            <Link2 size={14} color="#64748b" style={{ position: 'absolute', left: '11px', pointerEvents: 'none' }} />
             <input
               type="text"
               value={urlInput}
@@ -1069,12 +1624,12 @@ export default function WatchPartyModal({
               placeholder="Paste any YouTube link (watch, shorts, youtu.be)..."
               style={{
                 width: '100%',
-                padding: '9px 12px 9px 32px',
-                borderRadius: '14px',
-                border: '1px solid rgba(255,255,255,0.15)',
-                background: 'rgba(255,255,255,0.07)',
+                padding: '7px 12px 7px 31px',
+                borderRadius: '12px',
+                border: '1px solid rgba(255,255,255,0.09)',
+                background: 'rgba(255,255,255,0.04)',
                 color: '#fff',
-                fontSize: '0.82rem',
+                fontSize: '0.8rem',
                 outline: 'none'
               }}
             />
@@ -1082,49 +1637,22 @@ export default function WatchPartyModal({
           <button
             type="submit"
             style={{
-              padding: '9px 14px',
-              borderRadius: '14px',
+              padding: '7px 14px',
+              borderRadius: '12px',
               border: 'none',
               background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
               color: '#fff',
-              fontSize: '0.8rem',
+              fontSize: '0.76rem',
               fontWeight: 800,
               cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 4px 12px rgba(244, 63, 94, 0.35)'
+              whiteSpace: 'nowrap'
             }}
           >
             Load & Sync
           </button>
         </form>
         {urlError && (
-          <div style={{ fontSize: '0.74rem', color: '#fca5a5', paddingLeft: '4px' }}>{urlError}</div>
-        )}
-
-        {/* Quick Picks Row (shown when no video loaded or easily switchable) */}
-        {!videoId && (
-          <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-            {QUICK_STARTER_VIDEOS.map((item) => (
-              <button
-                key={item.url}
-                type="button"
-                onClick={() => handleLoadUrl(item.url)}
-                style={{
-                  flexShrink: 0,
-                  padding: '6px 12px',
-                  borderRadius: '14px',
-                  border: '1px solid rgba(255,255,255,0.15)',
-                  background: 'rgba(255,255,255,0.06)',
-                  color: '#e2e8f0',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <div style={{ fontSize: '0.72rem', color: '#fca5a5', paddingLeft: '4px' }}>{urlError}</div>
         )}
 
         {/* Synchronized Video Theater Stage + Floating Corner Overlays */}
@@ -1133,11 +1661,11 @@ export default function WatchPartyModal({
             position: 'relative',
             width: '100%',
             aspectRatio: '16 / 9',
-            maxHeight: '56vh',
-            background: '#02040a',
-            borderRadius: '18px',
+            maxHeight: '61vh',
+            background: '#03050c',
+            borderRadius: '16px',
             overflow: 'hidden',
-            border: '1px solid rgba(255,255,255,0.12)',
+            border: '1px solid rgba(255,255,255,0.08)',
             boxShadow: '0 14px 40px rgba(0,0,0,0.65)',
             display: 'flex',
             alignItems: 'center',
@@ -1210,14 +1738,104 @@ export default function WatchPartyModal({
               )}
             </>
           ) : (
-            <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8' }}>
-              <Tv size={38} color="#f43f5e" style={{ margin: '0 auto 8px' }} />
-              <div style={{ fontSize: '0.94rem', fontWeight: 800, color: '#fff' }}>Mini-Theater Ready</div>
-              <div style={{ fontSize: '0.76rem', marginTop: '4px' }}>
-                Paste any YouTube link above or pick a quick stream to watch in real-time sync with voice & AR reactions.
+            <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+              <Tv size={34} color="#f43f5e" />
+              <div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#fff' }}>Mini-Theater Ready</div>
+                <div style={{ fontSize: '0.74rem', marginTop: '3px', color: '#64748b' }}>
+                  Paste a YouTube link above or pick a quick stream below
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '2px' }}>
+                {QUICK_STARTER_VIDEOS.map((item) => (
+                  <button
+                    key={item.url}
+                    type="button"
+                    onClick={() => handleLoadUrl(item.url)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '14px',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: 'rgba(255,255,255,0.05)',
+                      color: '#e2e8f0',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
           )}
+
+          {/* OVER VIDEO CORNER: Partner Live Corner Camera Bubble(s) */}
+          {Object.values(remotePeers)
+            .filter((p) => p.camOn || p.fallbackFrameUrl)
+            .slice(0, 2)
+            .map((peer, idx) => (
+              <div
+                key={peer.socketId}
+                style={{
+                  position: 'absolute',
+                  bottom: `${12 + idx * 86}px`,
+                  left: '12px',
+                  width: '76px',
+                  height: '76px',
+                  borderRadius: '50%',
+                  overflow: 'hidden',
+                  border: '2.5px solid #ec4899',
+                  background: '#0f172a',
+                  boxShadow: '0 6px 22px rgba(236, 72, 153, 0.55)',
+                  zIndex: 18,
+                  pointerEvents: 'none'
+                }}
+              >
+                {peer.hasVideoTrack ? (
+                  <video
+                    ref={(el) => {
+                      if (el && peer.stream && el.srcObject !== peer.stream) {
+                        el.srcObject = peer.stream;
+                        el.play().catch(() => {});
+                      }
+                    }}
+                    muted
+                    playsInline
+                    autoPlay
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : peer.fallbackFrameUrl ? (
+                  <img
+                    src={peer.fallbackFrameUrl}
+                    alt={`${peer.name} live cam`}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.7rem', color: '#cbd5e1' }}>
+                    Cam...
+                  </div>
+                )}
+                <span style={{
+                  position: 'absolute',
+                  bottom: '2px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  fontSize: '0.56rem',
+                  fontWeight: 800,
+                  background: 'rgba(0,0,0,0.72)',
+                  color: '#fff',
+                  padding: '1px 5px',
+                  borderRadius: '6px',
+                  whiteSpace: 'nowrap',
+                  maxWidth: '68px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}>
+                  {peer.name || 'Partner'}
+                </span>
+              </div>
+            ))}
 
           {/* OVER VIDEO CORNER: Local Live Corner Self-Cam Bubble */}
           {cornerCamActive && (
@@ -1331,13 +1949,13 @@ export default function WatchPartyModal({
           </div>
         </div>
 
-        {/* Synchronized Playback Controls Bar */}
+        {/* Unified Minimal Theater Control & Reaction Dock */}
         <div
           style={{
-            background: 'rgba(255,255,255,0.05)',
-            border: '1px solid rgba(255,255,255,0.09)',
+            background: 'rgba(15, 20, 32, 0.72)',
+            border: '1px solid rgba(255,255,255,0.07)',
             borderRadius: '16px',
-            padding: '10px 12px',
+            padding: '8px 12px',
             display: 'flex',
             flexDirection: 'column',
             gap: '8px'
@@ -1345,7 +1963,7 @@ export default function WatchPartyModal({
         >
           {/* Scrubber Slider */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '0.72rem', fontFamily: 'monospace', color: '#cbd5e1', minWidth: '38px' }}>
+            <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#94a3b8', minWidth: '34px' }}>
               {formatClock(currentSec)}
             </span>
             <input
@@ -1368,23 +1986,23 @@ export default function WatchPartyModal({
                 try { playerRef.current?.seekTo?.(val, true); } catch (_) {}
                 emitWatchCommand('seek', { positionSec: val, isPlaying });
               }}
-              style={{ flex: 1, accentColor: '#f43f5e', cursor: 'pointer' }}
+              style={{ flex: 1, accentColor: '#f43f5e', cursor: 'pointer', height: '4px' }}
             />
-            <span style={{ fontSize: '0.72rem', fontFamily: 'monospace', color: '#94a3b8', minWidth: '38px', textAlign: 'right' }}>
+            <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#64748b', minWidth: '34px', textAlign: 'right' }}>
               {formatClock(durationSec)}
             </span>
           </div>
 
-          {/* Transport + Speed + Resync */}
+          {/* Transport + Single Speed Pill + Resync */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <button
                 type="button"
                 onClick={() => handleSeekBy(-10)}
                 title="Back 10s"
-                style={{ width: '36px', height: '36px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.07)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                style={{ width: '32px', height: '32px', borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.06)', color: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
               >
-                <RotateCcw size={15} />
+                <RotateCcw size={14} />
               </button>
 
               <button
@@ -1392,21 +2010,21 @@ export default function WatchPartyModal({
                 onClick={handleTogglePlayPause}
                 title={isPlaying ? 'Pause for Everyone' : 'Play for Everyone'}
                 style={{
-                  height: '38px',
-                  padding: '0 16px',
-                  borderRadius: '19px',
+                  height: '34px',
+                  padding: '0 15px',
+                  borderRadius: '17px',
                   border: 'none',
                   background: isPlaying ? '#f43f5e' : '#10b981',
                   color: '#fff',
                   fontWeight: 800,
-                  fontSize: '0.8rem',
+                  fontSize: '0.78rem',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  gap: '5px',
                   cursor: 'pointer'
                 }}
               >
-                {isPlaying ? <Pause size={15} fill="#fff" /> : <Play size={15} fill="#fff" />}
+                {isPlaying ? <Pause size={14} fill="#fff" /> : <Play size={14} fill="#fff" />}
                 <span>{isPlaying ? 'Pause' : 'Play'}</span>
               </button>
 
@@ -1414,36 +2032,38 @@ export default function WatchPartyModal({
                 type="button"
                 onClick={() => handleSeekBy(10)}
                 title="Forward 10s"
-                style={{ width: '36px', height: '36px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.07)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                style={{ width: '32px', height: '32px', borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.06)', color: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
               >
-                <RotateCw size={15} />
+                <RotateCw size={14} />
               </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {[1, 1.25, 1.5, 2].map((rate) => (
-                <button
-                  key={rate}
-                  type="button"
-                  onClick={() => {
-                    setPlaybackRate(rate);
-                    try { playerRef.current?.setPlaybackRate?.(rate); } catch (_) {}
-                    emitWatchCommand('rate', { playbackRate: rate });
-                  }}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: '10px',
-                    border: playbackRate === rate ? '1px solid #f43f5e' : '1px solid rgba(255,255,255,0.12)',
-                    background: playbackRate === rate ? 'rgba(244, 63, 94, 0.25)' : 'rgba(255,255,255,0.05)',
-                    color: playbackRate === rate ? '#fda4af' : '#cbd5e1',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {rate}x
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const rates = [1, 1.25, 1.5, 2];
+                  const idx = rates.indexOf(playbackRate);
+                  const nextRate = rates[(idx + 1) % rates.length];
+                  setPlaybackRate(nextRate);
+                  try { playerRef.current?.setPlaybackRate?.(nextRate); } catch (_) {}
+                  emitWatchCommand('rate', { playbackRate: nextRate });
+                }}
+                title="Playback Speed"
+                style={{
+                  height: '30px',
+                  padding: '0 10px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(255,255,255,0.09)',
+                  background: playbackRate !== 1 ? 'rgba(244, 63, 94, 0.2)' : 'rgba(255,255,255,0.05)',
+                  color: playbackRate !== 1 ? '#fda4af' : '#cbd5e1',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                {playbackRate}x
+              </button>
 
               <button
                 type="button"
@@ -1452,11 +2072,11 @@ export default function WatchPartyModal({
                 })}
                 title="Re-sync timestamp with room"
                 style={{
-                  width: '32px',
-                  height: '32px',
+                  width: '30px',
+                  height: '30px',
                   borderRadius: '10px',
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.09)',
+                  background: 'rgba(255,255,255,0.05)',
                   color: '#38bdf8',
                   display: 'flex',
                   alignItems: 'center',
@@ -1464,120 +2084,108 @@ export default function WatchPartyModal({
                   cursor: 'pointer'
                 }}
               >
-                <RefreshCw size={14} />
+                <RefreshCw size={13} />
               </button>
             </div>
           </div>
-        </div>
 
-        {/* Live Floating Emoji & AR Snap Reaction Controls */}
-        <div
-          style={{
-            background: 'rgba(255,255,255,0.04)',
-            border: '1px solid rgba(255,255,255,0.09)',
-            borderRadius: '16px',
-            padding: '10px 12px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            flexWrap: 'wrap'
-          }}
-        >
-          {/* Quick Floating Reaction Emojis */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-            {QUICK_REACTION_EMOJIS.map((em) => (
+          <div style={{ height: '1px', background: 'rgba(255,255,255,0.06)' }} />
+
+          {/* Clean Reactions + AR Camera Bar */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+              {QUICK_REACTION_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => sendFloatingReaction(em, false)}
+                  title={`Send ${em} reaction`}
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: 'rgba(255,255,255,0.05)',
+                    fontSize: '1.08rem',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <button
-                key={em}
                 type="button"
-                onClick={() => sendFloatingReaction(em, false)}
-                title={`Send ${em} reaction`}
+                onClick={() => setSelectedArIdx((i) => (i + 1) % AR_BADGES.length)}
+                title="Cycle AR Filter Badge"
                 style={{
-                  width: '36px',
-                  height: '36px',
+                  height: '32px',
+                  padding: '0 9px',
+                  borderRadius: '16px',
+                  border: '1px solid rgba(250, 204, 21, 0.35)',
+                  background: 'rgba(250, 204, 21, 0.1)',
+                  color: '#fde047',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  cursor: 'pointer'
+                }}
+              >
+                <span>{activeArItem.badge}</span>
+                <Sparkles size={11} />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleCornerCam}
+                title={cornerCamActive ? 'Turn Off Corner Cam' : 'Live Mini Corner Cam'}
+                style={{
+                  width: '32px',
+                  height: '32px',
                   borderRadius: '50%',
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'rgba(255,255,255,0.07)',
-                  fontSize: '1.15rem',
-                  cursor: 'pointer',
+                  border: cornerCamActive ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.12)',
+                  background: cornerCamActive ? 'rgba(34, 197, 94, 0.22)' : 'rgba(255,255,255,0.05)',
+                  color: cornerCamActive ? '#86efac' : '#e2e8f0',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  flexShrink: 0
+                  cursor: 'pointer'
                 }}
               >
-                {em}
+                {cornerCamActive ? <Video size={15} /> : <VideoOff size={15} />}
               </button>
-            ))}
-          </div>
 
-          {/* Live AR Snap Corner Reaction Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button
-              type="button"
-              onClick={() => setSelectedArIdx((i) => (i + 1) % AR_BADGES.length)}
-              title="Cycle AR Filter Badge"
-              style={{
-                height: '36px',
-                padding: '0 10px',
-                borderRadius: '18px',
-                border: '1px solid rgba(250, 204, 21, 0.45)',
-                background: 'rgba(250, 204, 21, 0.14)',
-                color: '#fde047',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                cursor: 'pointer'
-              }}
-            >
-              <span>{activeArItem.badge}</span>
-              <Sparkles size={12} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleCornerCam}
-              title={cornerCamActive ? 'Turn Off Corner Cam' : 'Live Mini Corner Cam'}
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                border: cornerCamActive ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.16)',
-                background: cornerCamActive ? 'rgba(34, 197, 94, 0.22)' : 'rgba(255,255,255,0.07)',
-                color: cornerCamActive ? '#86efac' : '#e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer'
-              }}
-            >
-              {cornerCamActive ? <Video size={16} /> : <VideoOff size={16} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendFloatingReaction(activeArItem.badge, true)}
-              title="Flash AR Snap Reaction in Video Corner"
-              style={{
-                height: '36px',
-                padding: '0 12px',
-                borderRadius: '18px',
-                border: 'none',
-                background: 'linear-gradient(135deg, #facc15, #f59e0b)',
-                color: '#000',
-                fontSize: '0.76rem',
-                fontWeight: 900,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                cursor: 'pointer'
-              }}
-            >
-              <Camera size={14} />
-              <span>AR Snap</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => sendFloatingReaction(activeArItem.badge, true)}
+                title="Flash AR Snap Reaction in Video Corner"
+                style={{
+                  height: '32px',
+                  padding: '0 11px',
+                  borderRadius: '16px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #facc15, #f59e0b)',
+                  color: '#000',
+                  fontSize: '0.74rem',
+                  fontWeight: 900,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  cursor: 'pointer'
+                }}
+              >
+                <Camera size={13} />
+                <span>AR Snap</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

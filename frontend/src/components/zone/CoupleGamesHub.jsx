@@ -63,9 +63,15 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
 
   const handleJoinWithCode = () => {
     if (!inputCode.trim()) return;
-    const cleanCode = inputCode.trim().toUpperCase();
-    if (cleanCode.startsWith('WATCH') || cleanCode.startsWith('CHAT_')) {
-      launchGame('watch', 'partner', cleanCode);
+    let raw = inputCode.trim();
+    const watchParam = raw.match(/[?&]watchRoom=([^&#\s]+)/i);
+    if (watchParam && watchParam[1]) {
+      try { raw = decodeURIComponent(watchParam[1]); } catch (_) { raw = watchParam[1]; }
+    }
+    const cleanCode = raw.trim().toUpperCase().replace(/\s+/g, '-');
+    if (/^WATCH[\s_-]*[A-Z0-9]+$/.test(cleanCode) || cleanCode.startsWith('CHAT_') || /^\d{4,6}$/.test(cleanCode)) {
+      const normalizedWatch = /^\d{4,6}$/.test(cleanCode) ? `WATCH-${cleanCode}` : cleanCode.replace(/^WATCH[\s_-]*/, 'WATCH-');
+      launchGame('watch', 'partner', normalizedWatch);
     } else if (cleanCode.startsWith('MAZE')) {
       launchGame('maze', 'partner', cleanCode);
     } else if (cleanCode.startsWith('HEART')) {
@@ -178,7 +184,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
         }}>
           <input
             type="text"
-            placeholder="Enter Partner's Room Code (e.g. LOVE-1234)..."
+            placeholder="Enter Code (LOVE-1234 or WATCH-1234)..."
             value={inputCode}
             onChange={(e) => setInputCode(e.target.value.toUpperCase())}
             style={{
