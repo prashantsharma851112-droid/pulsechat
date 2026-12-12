@@ -266,16 +266,13 @@ export const ZoneLeaderboardRow = React.memo(function ZoneLeaderboardRow({
   );
 });
 
-const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, initialTab = null }) {
+const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
   useBackHandler(onClose, true);
   const { user, token, updateUserProfile } = useContext(AuthContext);
   const { socket } = useContext(SocketContext);
   const [activeTab, setActiveTab] = useState(() => {
     if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) {
       return 'couples';
-    }
-    if (initialTab === 'couples' || initialTab === 'games' || initialTab === 'leaderboard') {
-      return initialTab;
     }
     return 'games';
   });

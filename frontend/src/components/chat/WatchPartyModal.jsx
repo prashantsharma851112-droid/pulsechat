@@ -23,15 +23,37 @@ import { useBackHandler } from '../../utils/backNavigation';
 import GameVoiceChat from './GameVoiceChat';
 
 /**
- * Extract 11-character YouTube Video ID from watch, youtu.be, shorts, live, or embed URLs.
+ * Canonicalize Watch Party room IDs so chat_<id1>_<id2> and WATCH-xxxx match regardless of casing or ID order.
+ */
+export function canonicalWatchRoomId(raw) {
+  const clean = String(raw || '').trim().replace(/[^A-Za-z0-9_:-]/g, '');
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower.startsWith('chat_')) {
+    const body = lower.slice(5);
+    if (!body.startsWith('group_')) {
+      const parts = body.split('_').filter(Boolean);
+      if (parts.length === 2) {
+        return `chat_${parts.sort().join('_')}`;
+      }
+    }
+  }
+  return lower;
+}
+
+/**
+ * Extract 11-character YouTube Video ID from watch, youtu.be, shorts, live, embed URLs, or pasted share text.
  */
 export function extractYouTubeId(input) {
   if (!input || typeof input !== 'string') return '';
   const trimmed = input.trim();
   if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
 
+  const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
+  const target = urlMatch ? urlMatch[0] : trimmed;
+
   try {
-    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const withProto = /^https?:\/\//i.test(target) ? target : `https://${target}`;
     const u = new URL(withProto);
     const host = u.hostname.replace(/^www\./, '').toLowerCase();
 
@@ -55,10 +77,10 @@ export function extractYouTubeId(input) {
         return /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : '';
       }
     }
-  } catch (_) {
-    const regexMatch = trimmed.match(/(?:v=|\/shorts\/|\/live\/|\/embed\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-    if (regexMatch && regexMatch[1]) return regexMatch[1];
-  }
+  } catch (_) {}
+
+  const regexMatch = target.match(/(?:v=|\/shorts\/|\/live\/|\/embed\/|\/v\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  if (regexMatch && regexMatch[1]) return regexMatch[1];
   return '';
 }
 
@@ -84,13 +106,28 @@ function loadYouTubeIframeApi() {
   if (ytApiPromise) return ytApiPromise;
 
   ytApiPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const finishOk = (yt) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      resolve(yt);
+    };
+    const finishErr = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      ytApiPromise = null;
+      reject(err);
+    };
+
     const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
       if (typeof prevReady === 'function') {
         try { prevReady(); } catch (_) {}
       }
       if (window.YT && window.YT.Player) {
-        resolve(window.YT);
+        finishOk(window.YT);
       }
     };
 
@@ -99,13 +136,25 @@ function loadYouTubeIframeApi() {
       const tag = document.createElement('script');
       tag.src = 'https://www.youtube.com/iframe_api';
       tag.async = true;
-      tag.onerror = () => reject(new Error('YouTube API blocked/offline'));
+      tag.onerror = () => finishErr(new Error('YouTube API blocked/offline'));
       document.head.appendChild(tag);
     }
 
-    setTimeout(() => {
-      if (window.YT && window.YT.Player) resolve(window.YT);
-    }, 5000);
+    const pollInterval = setInterval(() => {
+      if (window.YT && window.YT.Player) {
+        clearInterval(pollInterval);
+        finishOk(window.YT);
+      }
+    }, 120);
+
+    const timeoutId = setTimeout(() => {
+      clearInterval(pollInterval);
+      if (window.YT && window.YT.Player) {
+        finishOk(window.YT);
+      } else {
+        finishErr(new Error('YouTube IFrame API timeout'));
+      }
+    }, 8000);
   });
 
   return ytApiPromise;
@@ -136,7 +185,22 @@ export default function WatchPartyModal({
   const { socket } = useContext(SocketContext);
   const { user } = useContext(AuthContext);
 
-  const normalizedRoomId = String(roomId || (chatId ? `chat_${chatId}` : `WATCH-${Math.floor(1000 + Math.random() * 9000)}`)).trim();
+  const fallbackRoomRef = useRef(`watch-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [activeRoomId, setActiveRoomId] = useState(() =>
+    canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current))
+  );
+  useEffect(() => {
+    const next = canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current));
+    if (next) setActiveRoomId(next);
+  }, [roomId, chatId]);
+
+  const normalizedRoomId = activeRoomId;
+  const [showJoinRoomInput, setShowJoinRoomInput] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(() => Boolean(socket?.connected));
+  const [autoplayMuted, setAutoplayMuted] = useState(false);
+  const [ytEmbedError, setYtEmbedError] = useState('');
 
   const [urlInput, setUrlInput] = useState(initialUrl || '');
   const [urlError, setUrlError] = useState('');
@@ -162,10 +226,12 @@ export default function WatchPartyModal({
   const playerRef = useRef(null);
   const clockOffsetMsRef = useRef(0);
   const remoteSyncBlockUntilRef = useRef(0);
+  const lastLoadTsRef = useRef(0);
   const lastRemoteStateRef = useRef(null);
   const cornerVideoRef = useRef(null);
   const cornerStreamRef = useRef(null);
   const arBubbleTimerRef = useRef(null);
+  const autoplayCheckTimerRef = useRef(null);
   const isPlayingRef = useRef(false);
   const currentSecRef = useRef(0);
   const playbackRateRef = useRef(1);
@@ -193,6 +259,10 @@ export default function WatchPartyModal({
       clearTimeout(arBubbleTimerRef.current);
       arBubbleTimerRef.current = null;
     }
+    if (autoplayCheckTimerRef.current) {
+      clearTimeout(autoplayCheckTimerRef.current);
+      autoplayCheckTimerRef.current = null;
+    }
     if (socket) {
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
@@ -206,7 +276,10 @@ export default function WatchPartyModal({
     if (initialUrl) {
       setUrlInput(initialUrl);
       const vid = extractYouTubeId(initialUrl);
-      if (vid) setVideoId(vid);
+      if (vid) {
+        setVideoId(vid);
+        setIsPlaying(true);
+      }
     }
   }, [initialUrl]);
 
@@ -250,11 +323,13 @@ export default function WatchPartyModal({
     const player = playerRef.current;
     if (!player || typeof player.getPlayerState !== 'function') return;
 
-    remoteSyncBlockUntilRef.current = Date.now() + 800;
+    remoteSyncBlockUntilRef.current = Date.now() + 1500;
 
     try {
       const loadedId = player.getVideoData?.()?.video_id;
       if (state.videoId && loadedId !== state.videoId) {
+        lastLoadTsRef.current = Date.now();
+        setYtEmbedError('');
         if (state.isPlaying && typeof player.loadVideoById === 'function') {
           player.loadVideoById({ videoId: state.videoId, startSeconds: expectedSec });
         } else if (typeof player.cueVideoById === 'function') {
@@ -276,6 +351,19 @@ export default function WatchPartyModal({
       const ytState = player.getPlayerState();
       if (state.isPlaying && ytState !== 1 && ytState !== 3) {
         player.playVideo?.();
+        if (autoplayCheckTimerRef.current) clearTimeout(autoplayCheckTimerRef.current);
+        autoplayCheckTimerRef.current = setTimeout(() => {
+          try {
+            const p = playerRef.current;
+            if (!p || !isPlayingRef.current || typeof p.getPlayerState !== 'function') return;
+            const st = p.getPlayerState();
+            if (st === -1 || st === 2 || st === 5) {
+              p.mute?.();
+              p.playVideo?.();
+              setAutoplayMuted(true);
+            }
+          } catch (_) {}
+        }, 700);
       } else if (!state.isPlaying && ytState === 1) {
         player.pauseVideo?.();
       }
@@ -283,7 +371,7 @@ export default function WatchPartyModal({
   }, [socket?.id, videoId]);
 
   const emitWatchCommand = useCallback((action, overrides = {}) => {
-    if (!socket || !normalizedRoomId) return;
+    if (!normalizedRoomId) return;
     const player = playerRef.current;
     const livePos = (player && typeof player.getCurrentTime === 'function')
       ? Number(player.getCurrentTime() || 0)
@@ -298,56 +386,82 @@ export default function WatchPartyModal({
       playbackRate: overrides.playbackRate ?? playbackRateRef.current,
       commandId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     };
-    socket.emit('watch_party_command', payload);
+    lastRemoteStateRef.current = {
+      ...payload,
+      serverNowMs: Date.now() + clockOffsetMsRef.current
+    };
+    if (socket?.connected) {
+      socket.emit('watch_party_command', payload);
+    }
   }, [socket, normalizedRoomId, videoId]);
 
-  // 1. Join Ephemeral Socket.IO Watch Room + Clock Calibration
+  // 1. Join Ephemeral Socket.IO Watch Room + Clock Calibration + Auto Rejoin on Reconnect
   useEffect(() => {
-    if (!isOpen || !socket || !normalizedRoomId) return;
+    if (!isOpen || !normalizedRoomId) return;
+    if (!socket) {
+      setSocketConnected(false);
+      setSyncBanner('Local theater mode (Sign in / connect to sync)');
+      return;
+    }
 
-    const pingSent = Date.now();
-    socket.emit('watch_party_ping', pingSent, (pong) => {
-      if (pong && pong.serverNowMs) {
-        const rtt = Math.max(0, Date.now() - pingSent);
-        clockOffsetMsRef.current = pong.serverNowMs - (pingSent + rtt / 2);
-      }
-    });
-
-    socket.emit('watch_party_join', {
-      roomId: normalizedRoomId,
-      initialVideoId: extractYouTubeId(initialUrl),
-      chatId,
-      partnerId,
-      notifyChat: Boolean(notifyChat),
-      user: {
-        id: user?.id || user?._id,
-        displayName: user?.displayName || user?.username || 'Viewer',
-        avatar: user?.avatar || ''
-      }
-    }, (res) => {
-      if (res?.success && res.state) {
-        setParticipants(res.state.participants || []);
-        if (res.state.videoId) {
-          applyRemoteState(res.state, true);
-        } else {
-          setSyncBanner('Paste any YouTube link to start watching together');
+    const joinWatchRoom = () => {
+      setSocketConnected(Boolean(socket.connected));
+      const pingSent = Date.now();
+      socket.emit('watch_party_ping', pingSent, (pong) => {
+        if (pong && pong.serverNowMs) {
+          const rtt = Math.max(0, Date.now() - pingSent);
+          clockOffsetMsRef.current = pong.serverNowMs - (pingSent + rtt / 2);
         }
-      }
-    });
+      });
+
+      socket.emit('watch_party_join', {
+        roomId: normalizedRoomId,
+        initialVideoId: extractYouTubeId(initialUrl),
+        autoPlay: Boolean(extractYouTubeId(initialUrl)),
+        chatId,
+        partnerId,
+        notifyChat: Boolean(notifyChat),
+        user: {
+          id: user?.id || user?._id,
+          displayName: user?.displayName || user?.username || 'Viewer',
+          avatar: user?.avatar || ''
+        }
+      }, (res) => {
+        if (res?.success && res.state) {
+          setParticipants(res.state.participants || []);
+          if (res.state.videoId) {
+            applyRemoteState(res.state, true);
+          } else {
+            setSyncBanner('Paste any YouTube link to start watching together');
+          }
+        }
+      });
+    };
+
+    if (socket.connected) {
+      joinWatchRoom();
+    } else {
+      setSyncBanner('Connecting sync socket...');
+    }
+
+    const onDisconnect = () => {
+      setSocketConnected(false);
+      setSyncBanner('Reconnecting room sync...');
+    };
 
     const onRoomState = (state) => {
-      if (!state || state.roomId !== normalizedRoomId) return;
+      if (!state || canonicalWatchRoomId(state.roomId) !== normalizedRoomId) return;
       if (state.participants) setParticipants(state.participants);
       applyRemoteState(state, false);
     };
 
     const onParticipants = (data) => {
-      if (!data || data.roomId !== normalizedRoomId) return;
+      if (!data || canonicalWatchRoomId(data.roomId) !== normalizedRoomId) return;
       setParticipants(data.participants || []);
     };
 
     const onReactionBurst = (evt) => {
-      if (!evt || evt.roomId !== normalizedRoomId) return;
+      if (!evt || canonicalWatchRoomId(evt.roomId) !== normalizedRoomId) return;
       const item = {
         ...evt,
         xPct: 62 + Math.round(Math.random() * 28)
@@ -366,11 +480,15 @@ export default function WatchPartyModal({
       }
     };
 
+    socket.on('connect', joinWatchRoom);
+    socket.on('disconnect', onDisconnect);
     socket.on('watch_party_state', onRoomState);
     socket.on('watch_party_participants', onParticipants);
     socket.on('watch_party_reaction_burst', onReactionBurst);
 
     return () => {
+      socket.off('connect', joinWatchRoom);
+      socket.off('disconnect', onDisconnect);
       socket.off('watch_party_state', onRoomState);
       socket.off('watch_party_participants', onParticipants);
       socket.off('watch_party_reaction_burst', onReactionBurst);
@@ -383,16 +501,19 @@ export default function WatchPartyModal({
     if (!isOpen || !videoId) return;
 
     let cancelled = false;
+    setYtEmbedError('');
+    lastLoadTsRef.current = Date.now();
+
     loadYouTubeIframeApi()
       .then((YT) => {
         if (cancelled || !playerMountRef.current) return;
 
         if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
-          remoteSyncBlockUntilRef.current = Date.now() + 750;
+          remoteSyncBlockUntilRef.current = Date.now() + 1400;
           const targetSec = lastRemoteStateRef.current?.videoId === videoId
             ? Number(lastRemoteStateRef.current.positionSec || 0)
             : 0;
-          if (lastRemoteStateRef.current?.isPlaying) {
+          if (lastRemoteStateRef.current?.isPlaying || isPlayingRef.current) {
             playerRef.current.loadVideoById({ videoId, startSeconds: targetSec });
           } else {
             playerRef.current.cueVideoById({ videoId, startSeconds: targetSec });
@@ -411,7 +532,7 @@ export default function WatchPartyModal({
           height: '100%',
           videoId,
           playerVars: {
-            autoplay: 0,
+            autoplay: isPlayingRef.current ? 1 : 0,
             playsinline: 1,
             rel: 0,
             modestbranding: 1,
@@ -423,12 +544,16 @@ export default function WatchPartyModal({
               if (cancelled) return;
               setYtReady(true);
               setYtUnavailable(false);
+              setYtEmbedError('');
               try {
                 const dur = evt.target.getDuration?.() || 0;
                 if (dur > 0) setDurationSec(dur);
               } catch (_) {}
               if (lastRemoteStateRef.current) {
                 applyRemoteState(lastRemoteStateRef.current, true);
+              } else if (isPlayingRef.current) {
+                remoteSyncBlockUntilRef.current = Date.now() + 1200;
+                evt.target.playVideo?.();
               }
             },
             onStateChange: (evt) => {
@@ -438,10 +563,19 @@ export default function WatchPartyModal({
                 if (dur > 0) setDurationSec(dur);
               } catch (_) {}
 
-              if (Date.now() < remoteSyncBlockUntilRef.current) return;
-
               const st = evt.data;
               const nowPos = evt.target.getCurrentTime?.() || 0;
+              if (st === 1) {
+                setYtEmbedError('');
+                try {
+                  if (!evt.target.isMuted?.()) setAutoplayMuted(false);
+                } catch (_) {}
+              }
+
+              if (Date.now() < remoteSyncBlockUntilRef.current) return;
+              // Ignore initial cue/load transient pause artifacts before playback actually runs
+              if (st === 2 && nowPos < 0.25 && Date.now() - lastLoadTsRef.current < 2200) return;
+
               if (st === 1) {
                 setIsPlaying(true);
                 emitWatchCommand('play', { isPlaying: true, positionSec: nowPos });
@@ -455,6 +589,17 @@ export default function WatchPartyModal({
               const r = evt.data || 1;
               setPlaybackRate(r);
               emitWatchCommand('rate', { playbackRate: r });
+            },
+            onError: (evt) => {
+              if (cancelled) return;
+              const code = Number(evt?.data || 0);
+              if (code === 101 || code === 150 || code === 153) {
+                setYtEmbedError('This video owner disabled embedded playback (YouTube Error ' + code + '). Try another video link or open directly on YouTube.');
+              } else if (code === 2 || code === 100) {
+                setYtEmbedError('YouTube video unavailable or private (Error ' + code + '). Please check the link.');
+              } else {
+                setYtEmbedError('Video failed to play inside embed (Error ' + code + '). Try another link or tap Open in YouTube.');
+              }
             }
           }
         });
@@ -506,11 +651,12 @@ export default function WatchPartyModal({
     return () => clearInterval(timer);
   }, [isOpen, videoId, ytReady, isSeeking]);
 
-  // Cleanup corner cam on unmount
+  // Cleanup corner cam & timers on unmount
   useEffect(() => {
     return () => {
       stopCornerCam();
       if (arBubbleTimerRef.current) clearTimeout(arBubbleTimerRef.current);
+      if (autoplayCheckTimerRef.current) clearTimeout(autoplayCheckTimerRef.current);
       if (playerRef.current) {
         try { playerRef.current.destroy?.(); } catch (_) {}
         playerRef.current = null;
@@ -526,7 +672,19 @@ export default function WatchPartyModal({
       return;
     }
     setUrlError('');
+    setYtEmbedError('');
+    setYtUnavailable(false);
+    setAutoplayMuted(false);
     setUrlInput(target);
+    lastLoadTsRef.current = Date.now();
+    remoteSyncBlockUntilRef.current = Date.now() + 1400;
+
+    if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
+      try {
+        playerRef.current.loadVideoById({ videoId: vid, startSeconds: 0 });
+      } catch (_) {}
+    }
+
     setVideoId(vid);
     setCurrentSec(0);
     setIsPlaying(true);
@@ -538,10 +696,17 @@ export default function WatchPartyModal({
     const nextPlay = !isPlaying;
     const player = playerRef.current;
     const pos = player?.getCurrentTime?.() ?? currentSec;
-    remoteSyncBlockUntilRef.current = Date.now() + 650;
+    remoteSyncBlockUntilRef.current = Date.now() + 1200;
     try {
-      if (nextPlay) player?.playVideo?.();
-      else player?.pauseVideo?.();
+      if (nextPlay) {
+        if (player?.isMuted?.()) {
+          player.unMute?.();
+          setAutoplayMuted(false);
+        }
+        player?.playVideo?.();
+      } else {
+        player?.pauseVideo?.();
+      }
     } catch (_) {}
     setIsPlaying(nextPlay);
     emitWatchCommand(nextPlay ? 'play' : 'pause', { isPlaying: nextPlay, positionSec: pos });
@@ -551,10 +716,23 @@ export default function WatchPartyModal({
     const player = playerRef.current;
     const base = player?.getCurrentTime?.() ?? currentSec;
     const nextPos = Math.max(0, durationSec > 0 ? Math.min(durationSec, base + deltaSec) : base + deltaSec);
-    remoteSyncBlockUntilRef.current = Date.now() + 650;
+    remoteSyncBlockUntilRef.current = Date.now() + 1200;
     try { player?.seekTo?.(nextPos, true); } catch (_) {}
     setCurrentSec(nextPos);
     emitWatchCommand('seek', { positionSec: nextPos, isPlaying });
+  };
+
+  const handleJoinRoomCode = (e) => {
+    e?.preventDefault?.();
+    const cleaned = canonicalWatchRoomId(joinCodeInput);
+    if (!cleaned) return;
+    if (socket?.connected && normalizedRoomId && normalizedRoomId !== cleaned) {
+      socket.emit('watch_party_leave', { roomId: normalizedRoomId });
+    }
+    setActiveRoomId(cleaned);
+    setJoinCodeInput('');
+    setShowJoinRoomInput(false);
+    setSyncBanner(`Joining room ${cleaned.toUpperCase()}...`);
   };
 
   const handleToggleCornerCam = async () => {
@@ -675,6 +853,7 @@ export default function WatchPartyModal({
 
   return createPortal(
     <div
+      onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
         inset: 0,
@@ -718,23 +897,60 @@ export default function WatchPartyModal({
             <Tv size={18} color="#fff" />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '0.9rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ fontSize: '0.9rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span>Watch Party</span>
               <span style={{
                 fontSize: '0.66rem',
                 padding: '2px 7px',
                 borderRadius: '10px',
-                background: 'rgba(16, 185, 129, 0.2)',
-                color: '#34d399',
-                border: '1px solid rgba(52, 211, 153, 0.35)',
+                background: socketConnected ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                color: socketConnected ? '#34d399' : '#fbbf24',
+                border: socketConnected ? '1px solid rgba(52, 211, 153, 0.35)' : '1px solid rgba(251, 191, 36, 0.35)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '3px'
               }}>
                 <Users size={10} /> {Math.max(1, participants.length)}
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  try { navigator.clipboard?.writeText(normalizedRoomId.toUpperCase()); } catch (_) {}
+                  setCopiedRoomCode(true);
+                  setTimeout(() => setCopiedRoomCode(false), 1800);
+                }}
+                title="Copy Room Code"
+                style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  padding: '2px 7px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  background: copiedRoomCode ? 'rgba(16,185,129,0.24)' : 'rgba(255,255,255,0.08)',
+                  color: copiedRoomCode ? '#6ee7b7' : '#cbd5e1',
+                  cursor: 'pointer'
+                }}
+              >
+                {copiedRoomCode ? 'Code Copied' : normalizedRoomId.toUpperCase()}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowJoinRoomInput((v) => !v)}
+                style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  padding: '2px 7px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(168,85,247,0.4)',
+                  background: showJoinRoomInput ? 'rgba(168,85,247,0.28)' : 'rgba(168,85,247,0.14)',
+                  color: '#d8b4fe',
+                  cursor: 'pointer'
+                }}
+              >
+                {showJoinRoomInput ? 'Hide' : 'Join Code'}
+              </button>
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '180px' }}>
+            <div style={{ fontSize: '0.68rem', color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '220px' }}>
               {syncBanner}
             </div>
           </div>
@@ -797,6 +1013,42 @@ export default function WatchPartyModal({
 
       {/* Main Scrollable Body (Video Stage + URL Bar + Sync Controls + AR Reactions) */}
       <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', padding: '10px 14px calc(14px + env(safe-area-inset-bottom, 0px)) 14px', maxWidth: '960px', width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
+        {showJoinRoomInput && (
+          <form onSubmit={handleJoinRoomCode} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input
+              type="text"
+              value={joinCodeInput}
+              onChange={(e) => setJoinCodeInput(e.target.value)}
+              placeholder="Enter partner Watch Room code (e.g. WATCH-1234)..."
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                borderRadius: '12px',
+                border: '1px solid rgba(168, 85, 247, 0.45)',
+                background: 'rgba(168, 85, 247, 0.12)',
+                color: '#fff',
+                fontSize: '0.8rem',
+                outline: 'none'
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                padding: '8px 14px',
+                borderRadius: '12px',
+                border: 'none',
+                background: 'linear-gradient(135deg, #a855f7, #6366f1)',
+                color: '#fff',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              Join Room
+            </button>
+          </form>
+        )}
+
         {/* Paste YouTube Link Input Bar */}
         <form
           onSubmit={(e) => {
@@ -894,13 +1146,67 @@ export default function WatchPartyModal({
         >
           {videoId ? (
             <>
-              <div ref={playerMountRef} style={{ width: '100%', height: '100%' }} />
-              {ytUnavailable && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'rgba(10,12,20,0.88)', padding: '16px', textAlign: 'center', gap: '8px', pointerEvents: 'none' }}>
+              <div ref={playerMountRef} style={{ width: '100%', height: '100%', display: ytUnavailable ? 'none' : 'block' }} />
+              {ytUnavailable && !ytEmbedError && (
+                <iframe
+                  title="Pulse Watch Party Player"
+                  src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${isPlaying ? 1 : 0}&playsinline=1&rel=0`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  style={{ width: '100%', height: '100%', border: 'none' }}
+                />
+              )}
+              {ytEmbedError && (
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'rgba(10,12,20,0.92)', padding: '18px', textAlign: 'center', gap: '10px', zIndex: 25 }}>
                   <Tv size={30} color="#f43f5e" />
-                  <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>Video ID: {videoId}</div>
-                  <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>Socket sync active ({isPlaying ? 'Playing' : 'Paused'} · {formatClock(currentSec)})</div>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#fca5a5', maxWidth: '340px' }}>{ytEmbedError}</div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${videoId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ padding: '7px 14px', borderRadius: '12px', background: '#f43f5e', color: '#fff', fontSize: '0.76rem', fontWeight: 800, textDecoration: 'none' }}
+                    >
+                      Open on YouTube ↗
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadUrl(QUICK_STARTER_VIDEOS[0].url)}
+                      style={{ padding: '7px 14px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Try Lofi Stream
+                    </button>
+                  </div>
                 </div>
+              )}
+              {autoplayMuted && !ytEmbedError && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      playerRef.current?.unMute?.();
+                      playerRef.current?.playVideo?.();
+                    } catch (_) {}
+                    setAutoplayMuted(false);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    top: '12px',
+                    left: '12px',
+                    zIndex: 22,
+                    padding: '6px 12px',
+                    borderRadius: '16px',
+                    border: '1px solid rgba(250, 204, 21, 0.6)',
+                    background: 'rgba(0,0,0,0.78)',
+                    color: '#fde047',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.45)'
+                  }}
+                >
+                  🔇 Tap to Unmute Video
+                </button>
               )}
             </>
           ) : (

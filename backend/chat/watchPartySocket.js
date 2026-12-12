@@ -13,7 +13,19 @@ const ephemeralWatchRooms = new Map();
 function sanitizeRoomId(raw) {
   const clean = String(raw || '').trim();
   if (!clean || clean.length > 80) return '';
-  return clean.replace(/[^A-Za-z0-9_:-]/g, '');
+  const safe = clean.replace(/[^A-Za-z0-9_:-]/g, '');
+  if (!safe) return '';
+  const lower = safe.toLowerCase();
+  if (lower.startsWith('chat_')) {
+    const body = lower.slice(5);
+    if (!body.startsWith('group_')) {
+      const parts = body.split('_').filter(Boolean);
+      if (parts.length === 2) {
+        return `chat_${parts.sort().join('_')}`;
+      }
+    }
+  }
+  return lower;
 }
 
 function isValidYouTubeId(id) {
@@ -133,16 +145,21 @@ function registerWatchPartySocket(io, socket) {
       const actorAvatar = typeof userObj.avatar === 'string' && userObj.avatar.length <= 2000 ? userObj.avatar : '';
       const initialVid = isValidYouTubeId(payload.initialVideoId) ? payload.initialVideoId.trim() : '';
 
+      const targetChatId = payload.chatId ? String(payload.chatId).trim() : '';
+      const targetPartnerId = payload.partnerId ? String(payload.partnerId).trim() : '';
+
       if (!room) {
         room = {
           roomId,
           videoId: initialVid,
           videoTitle: String(payload.videoTitle || '').slice(0, 120),
-          isPlaying: false,
+          isPlaying: Boolean(initialVid && payload.autoPlay),
           positionSec: 0,
           playbackRate: 1,
           lastSyncServerMs: Date.now(),
           hostUserId: actorId,
+          chatId: targetChatId,
+          partnerId: targetPartnerId,
           participants: new Map(),
           updatedAt: Date.now()
         };
@@ -150,7 +167,13 @@ function registerWatchPartySocket(io, socket) {
       } else {
         if (!room.videoId && initialVid) {
           room.videoId = initialVid;
+          if (payload.autoPlay) {
+            room.isPlaying = true;
+            room.lastSyncServerMs = Date.now();
+          }
         }
+        if (targetChatId && !room.chatId) room.chatId = targetChatId;
+        if (targetPartnerId && !room.partnerId) room.partnerId = targetPartnerId;
         if (room.participants.size >= MAX_PARTICIPANTS_PER_ROOM && !room.participants.has(socket.id)) {
           if (typeof callback === 'function') callback({ success: false, message: 'Watch room is full' });
           return;
@@ -182,7 +205,6 @@ function registerWatchPartySocket(io, socket) {
       });
 
       // Notify 1:1 or Group chat partners unobtrusively if launched from an active chat
-      const targetChatId = payload.chatId ? String(payload.chatId).trim() : '';
       if (targetChatId && payload.notifyChat) {
         const invitePayload = {
           roomId,
@@ -192,9 +214,8 @@ function registerWatchPartySocket(io, socket) {
           senderName: actorName
         };
         socket.to(targetChatId).emit('watch_party_invite', invitePayload);
-        if (payload.partnerId) {
-          const pid = String(payload.partnerId).trim();
-          socket.to(`user_${pid}`).to(pid).emit('watch_party_invite', invitePayload);
+        if (targetPartnerId) {
+          socket.to(`user_${targetPartnerId}`).to(targetPartnerId).emit('watch_party_invite', invitePayload);
         }
       }
     } catch (err) {
@@ -256,6 +277,20 @@ function registerWatchPartySocket(io, socket) {
       });
 
       io.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_state', state);
+
+      if (action === 'load' && room.chatId && room.participants.size < 2) {
+        const invitePayload = {
+          roomId,
+          chatId: room.chatId,
+          videoId: room.videoId,
+          senderId: participant?.userId || '',
+          senderName: participant?.name || 'Viewer'
+        };
+        socket.to(room.chatId).emit('watch_party_invite', invitePayload);
+        if (room.partnerId) {
+          socket.to(`user_${room.partnerId}`).to(room.partnerId).emit('watch_party_invite', invitePayload);
+        }
+      }
     } catch (_) {}
   });
 

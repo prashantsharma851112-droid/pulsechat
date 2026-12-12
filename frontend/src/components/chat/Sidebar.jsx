@@ -1,12 +1,13 @@
 import React, { useState, useContext, useEffect, useCallback, useMemo, useRef, useDeferredValue, startTransition } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
-import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X, Tv, Shield, Copy, MessageCircle } from 'lucide-react';
+import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X } from 'lucide-react';
 import FriendsTab from './FriendsTab';
 import { useBackHandler } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
 import PulseVibesBar from '../vibes/PulseVibesBar';
 import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/VibeAuraRing';
+import { Gamepad2 } from 'lucide-react';
 import { useAppMusic } from '../../context/AppMusicContext';
 import { playSound } from '../../utils/audio';
 
@@ -29,7 +30,6 @@ const VibeAuraSelectorModal = lazyWithRetry(() => import('./VibeAuraSelectorModa
 const MusicPickerModal = lazyWithRetry(() => import('../vibes/MusicPickerModal'));
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const PinLockModal = lazyWithRetry(() => import('../common/PinLockModal'));
-const ShareableStoryCardModal = lazyWithRetry(() => import('../profile/ShareableStoryCardModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
 import { isChatLocked, isChatMuted, getLockedChats, getMutedChats, isChatHidden, getHiddenLockedChats, isChatArchived, setChatArchived, getArchivedChats, setChatMuted, setChatLocked, getSecurityPin } from '../../utils/securityLock';
@@ -570,14 +570,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   const [allUsers, setAllUsers] = useState(() => getCachedAllUsers(currentUid));
   const [isOnline, setIsOnline] = useState(() => isDeviceOnline());
-  const [activePillar, setActivePillar] = useState(() => {
-    if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) return 'play';
-    return 'chats'; // 'chats' | 'vibes' | 'play'
-  });
-  const [activeTab, setActiveTab] = useState('chats'); // sub-tab inside Chats pillar: 'chats' | 'groups' | 'friends'
-  const [pulseZoneInitialTab, setPulseZoneInitialTab] = useState('games');
-  const [showAskCardModal, setShowAskCardModal] = useState(false);
-  const [copiedAskLink, setCopiedAskLink] = useState(false);
+  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'friends'
   const [friendsSubTab, setFriendsSubTab] = useState('friends');
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [friendIdsSet, setFriendIdsSet] = useState(() => {
@@ -616,11 +609,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) {
-      setPulseZoneInitialTab('couples');
       setShowPulseZone(true);
     }
     const handleOpenCoupleRoom = (e) => {
-      setPulseZoneInitialTab('couples');
       setShowPulseZone(true);
       if (e.detail?.roomCode) {
         window.__pendingCoupleRoomCode = e.detail.roomCode;
@@ -1267,7 +1258,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useBackHandler(() => setShowVibeSelector(false), showVibeSelector);
   useBackHandler(() => setShowFeatureTourModal(false), showFeatureTourModal);
   useBackHandler(() => setShowReferEarnModal(false), showReferEarnModal);
-  useBackHandler(() => setShowAskCardModal(false), showAskCardModal);
   useBackHandler(() => setShowMusicPickerModal(false), showMusicPickerModal);
   useBackHandler(() => setShowTopMenu(false), showTopMenu);
   useBackHandler(() => setShowSwitchAccountMenu(false), showSwitchAccountMenu);
@@ -1299,12 +1289,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useEffect(() => {
     const handleOpenTab = (e) => {
       if (e.detail?.tab) {
-        if (e.detail.tab === 'vibes' || e.detail.tab === 'play') {
-          setActivePillar(e.detail.tab);
-        } else {
-          setActivePillar('chats');
-          setActiveTab(e.detail.tab);
-        }
+        setActiveTab(e.detail.tab);
         if (e.detail.subTab) {
           setFriendsSubTab(e.detail.subTab);
         }
@@ -1317,7 +1302,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useEffect(() => {
     const handleNavHome = () => {
       setActiveChat(null);
-      setActivePillar('chats');
       setActiveTab('chats');
       setShowCreateVibe(false);
     };
@@ -3542,8 +3526,34 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </div>
         </div>
 
-        {/* Topbar Actions: 3-Dot More Menu (Play Space moved cleanly to 3-Pillar Nav) */}
+        {/* Topbar Actions: Hub (Mini-Games) + 3-Dot More Menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+
+          {/* Topbar Mini-Games (Pulse Zone) Button right next to Switch Account */}
+          <button
+            onClick={() => setShowPulseZone(true)}
+            title="Pulse Zone (Mini-Games & Leaderboard)"
+            className="icon-btn-ghost"
+            style={{
+              width: '34px',
+              height: '34px',
+              borderRadius: '50%',
+              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(239, 68, 68, 0.18))',
+              border: '1px solid rgba(245, 158, 11, 0.4)',
+              color: '#f59e0b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s ease',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+            onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
+            onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+          >
+            <Gamepad2 size={16} />
+          </button>
+
           {/* Topbar Single 3-Dot More Menu */}
           <div style={{ position: 'relative' }} ref={topMenuRef}>
           <button
@@ -3646,186 +3656,121 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     </div>
     )}
 
-      {/* Clean 3-Pillar Navigation (Hidden in Archived View) */}
+      {/* Pulse Vibes ⚡ 24-Hour Stories Bar */}
       {!isArchivedView && (
-        <div style={{ padding: '8px 12px 6px 12px', background: 'var(--bg-sidebar)', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
-            gap: '6px',
-            background: 'var(--bg-card)',
-            padding: '4px',
-            borderRadius: '16px',
-            border: '1px solid var(--border)'
-          }}>
-            {[
-              {
-                id: 'chats',
-                label: 'Chats',
-                emoji: '💬',
-                badge: recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0) + groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0) + pendingRequestsCount
-              },
-              {
-                id: 'vibes',
-                label: 'Vibes & Ask',
-                emoji: '✨',
-                badge: recentChats.find(c => c.id === 'anonymous_pulse_bot' || c.username === 'anonymous_pulse')?.unreadCount || 0
-              },
-              {
-                id: 'play',
-                label: 'Play Space',
-                emoji: '🎮',
-                badge: 0
-              }
-            ].map((pillar) => {
-              const isActive = activePillar === pillar.id;
-              return (
-                <button
-                  key={pillar.id}
-                  type="button"
-                  onClick={() => setActivePillar(pillar.id)}
-                  style={{
-                    padding: '8px 6px',
-                    borderRadius: '12px',
-                    border: 'none',
-                    background: isActive
-                      ? 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, #ec4899 12%), var(--accent))'
-                      : 'transparent',
-                    color: isActive ? '#ffffff' : 'var(--text-muted)',
-                    fontSize: '0.8rem',
-                    fontWeight: isActive ? 800 : 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '5px',
-                    cursor: 'pointer',
-                    boxShadow: isActive ? '0 4px 12px color-mix(in srgb, var(--accent) 42%, transparent)' : 'none',
-                    transition: 'all 0.16s ease'
-                  }}
-                >
-                  <span>{pillar.emoji}</span>
-                  <span style={{ whiteSpace: 'nowrap' }}>{pillar.label}</span>
-                  {pillar.badge > 0 && (
-                    <span style={{
-                      fontSize: '0.64rem',
-                      fontWeight: 800,
-                      padding: '1px 5px',
-                      borderRadius: '9px',
-                      background: isActive ? 'rgba(255,255,255,0.28)' : 'var(--accent)',
-                      color: '#fff',
-                      lineHeight: 1.25
-                    }}>
-                      {pillar.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        <PulseVibesBar
+          onOpenCreateVibe={() => setShowCreateVibe(true)}
+          onOpenVibeViewer={(group, allGroups) => {
+            setSelectedVibeGroup(group);
+            if (allGroups) setAllVibeGroups(allGroups);
+          }}
+          onOpenVibeSelector={() => setShowVibeSelector(true)}
+          myAura={myAura}
+          recentChats={recentChats}
+        />
+      )}
 
-          {/* Sub-filter Pills inside Chats Pillar (Direct Chats / Groups / Sync) */}
-          {activePillar === 'chats' && (
-            <div
-              className="sidebar-tabs"
-              onTouchStart={handleTouchStart}
-              onTouchMove={handleTouchMove}
-              onTouchEnd={handleTouchEnd}
-              style={{ display: 'flex', gap: '6px', touchAction: 'pan-y' }}
-            >
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'chats' ? 'active' : ''}`}
-                onClick={() => setActiveTab('chats')}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  borderRadius: '10px',
-                  border: activeTab === 'chats' ? '1px solid color-mix(in srgb, var(--accent) 55%, transparent)' : '1px solid var(--border)',
-                  background: activeTab === 'chats' ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent',
-                  color: activeTab === 'chats' ? 'var(--accent)' : 'var(--text-muted)',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px',
-                  cursor: 'pointer'
-                }}
-              >
-                <span>Direct</span>
-                {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0) > 0 && (
-                  <span className="unread-badge" style={{ fontSize: '0.65rem', padding: '0 5px', height: '16px' }}>
-                    {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0)}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'groups' ? 'active' : ''}`}
-                onClick={() => setActiveTab('groups')}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  borderRadius: '10px',
-                  border: activeTab === 'groups' ? '1px solid color-mix(in srgb, var(--accent) 55%, transparent)' : '1px solid var(--border)',
-                  background: activeTab === 'groups' ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent',
-                  color: activeTab === 'groups' ? 'var(--accent)' : 'var(--text-muted)',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px',
-                  cursor: 'pointer'
-                }}
-              >
-                <span>Groups ({groups.length})</span>
-                {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0) > 0 && (
-                  <span className="unread-badge" style={{ fontSize: '0.65rem', padding: '0 5px', height: '16px' }}>
-                    {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0)}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'friends' ? 'active' : ''}`}
-                onClick={() => setActiveTab('friends')}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  borderRadius: '10px',
-                  border: activeTab === 'friends' ? '1px solid color-mix(in srgb, var(--accent) 55%, transparent)' : '1px solid var(--border)',
-                  background: activeTab === 'friends' ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent',
-                  color: activeTab === 'friends' ? 'var(--accent)' : 'var(--text-muted)',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px',
-                  cursor: 'pointer'
-                }}
-              >
-                <span>Sync</span>
-                {pendingRequestsCount > 0 && (
-                  <span style={{
-                    background: '#ef4444',
-                    color: '#fff',
-                    fontSize: '0.65rem',
-                    fontWeight: 700,
-                    padding: '0 5px',
-                    borderRadius: '8px',
-                    lineHeight: 1.35
-                  }}>
-                    {pendingRequestsCount}
-                  </span>
-                )}
-              </button>
-            </div>
+      {/* WhatsApp-Style Navigation Tabs: Chats vs Groups (Hidden in Archived View) */}
+      {!isArchivedView && (
+      <div
+        className="sidebar-tabs"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        style={{ display: 'flex', borderBottom: '2px solid var(--border)', background: 'var(--bg-sidebar)', touchAction: 'pan-y' }}
+      >
+        <button
+          className={`tab-btn ${activeTab === 'chats' ? 'active' : ''}`}
+          onClick={() => setActiveTab('chats')}
+          style={{
+            flex: 1,
+            padding: '0.85rem',
+            background: 'transparent',
+            color: activeTab === 'chats' ? 'var(--accent)' : 'var(--text-muted)',
+            fontSize: '0.95rem',
+            fontWeight: 700,
+            borderBottom: activeTab === 'chats' ? '3px solid var(--accent)' : '3px solid transparent',
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px'
+          }}
+        >
+          <span>CHATS</span>
+          {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0) > 0 && (
+            <span className="unread-badge" style={{ fontSize: '0.72rem', padding: '1px 6px', height: '18px' }}>
+              {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0)}
+            </span>
           )}
-        </div>
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'groups' ? 'active' : ''}`}
+          onClick={() => setActiveTab('groups')}
+          style={{
+            flex: 1,
+            padding: '0.85rem 0.5rem',
+            background: 'transparent',
+            color: activeTab === 'groups' ? 'var(--accent)' : 'var(--text-muted)',
+            fontSize: '0.92rem',
+            fontWeight: 700,
+            borderBottom: activeTab === 'groups' ? '3px solid var(--accent)' : '3px solid transparent',
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px'
+          }}
+        >
+          <span>GROUPS</span>
+          {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0) > 0 ? (
+            <span className="unread-badge" style={{ fontSize: '0.72rem', padding: '1px 6px', height: '18px' }}>
+              {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0)}
+            </span>
+          ) : (
+            <span style={{ fontSize: '0.75rem', background: 'var(--hover-bg)', padding: '2px 7px', borderRadius: '10px', color: 'var(--text-muted)' }}>
+              {groups.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          className={`tab-btn ${activeTab === 'friends' ? 'active' : ''}`}
+          onClick={() => setActiveTab('friends')}
+          style={{
+            flex: 1,
+            padding: '0.85rem 0.5rem',
+            background: 'transparent',
+            color: activeTab === 'friends' ? 'var(--accent)' : 'var(--text-muted)',
+            fontSize: '0.92rem',
+            fontWeight: 700,
+            borderBottom: activeTab === 'friends' ? '3px solid var(--accent)' : '3px solid transparent',
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px'
+          }}
+        >
+          <span>SYNC</span>
+          {pendingRequestsCount > 0 && (
+            <span style={{
+              background: '#ef4444',
+              color: '#fff',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              padding: '1px 6px',
+              borderRadius: '10px',
+              lineHeight: 1.2
+            }}>
+              {pendingRequestsCount}
+            </span>
+          )}
+        </button>
+      </div>
       )}
 
       {/* Offline Indicator Banner — only shows "Offline mode · Waiting for network" */}
@@ -3850,8 +3795,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
       )}
 
-      {/* WhatsApp-Style Search Input (Only in Chats pillar Direct/Groups) */}
-      {(activePillar === 'chats' && activeTab !== 'friends') && (
+      {/* WhatsApp-Style Search Input (Hidden on Friends tab as it has its own search) */}
+      {activeTab !== 'friends' && (
         <div style={{ padding: '0.65rem 1rem', background: 'var(--bg-sidebar)' }}>
           <div style={{ position: 'relative' }}>
             <Search size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -3868,7 +3813,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* WhatsApp-Style Archived Row — positioned right below Search Input */}
-      {activePillar === 'chats' && !isArchivedView && totalArchivedCount > 0 && activeTab !== 'friends' && (
+      {!isArchivedView && totalArchivedCount > 0 && activeTab !== 'friends' && (
         <div
           onClick={() => {
             setSelectedChatIds([]);
@@ -4011,240 +3956,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
 
         {/* SEARCH RESULTS — shown when user types in search box (works offline too) */}
-        {activePillar === 'vibes' && !isArchivedView ? (
-          /* PILLAR 2: VIBES & ASK (24h Vibes + Music Notes + IG /ask Inbox) */
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '4px 6px 84px 6px' }}>
-            <PulseVibesBar
-              onOpenCreateVibe={() => setShowCreateVibe(true)}
-              onOpenVibeViewer={(group, allGroups) => {
-                setSelectedVibeGroup(group);
-                if (allGroups) setAllVibeGroups(allGroups);
-              }}
-              onOpenVibeSelector={() => setShowVibeSelector(true)}
-              myAura={myAura}
-              recentChats={recentChats}
-            />
-
-            {/* IG /ask Secret Link & Safety-Shielded Inbox Card */}
-            <div style={{
-              background: 'linear-gradient(145deg, rgba(168, 85, 247, 0.16), rgba(236, 72, 153, 0.12))',
-              border: '1px solid rgba(168, 85, 247, 0.38)',
-              borderRadius: '18px',
-              padding: '14px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '1.25rem' }}>🤫</span>
-                  <div>
-                    <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-main)' }}>IG /ask Anonymous Inbox</div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                      {typeof window !== 'undefined' ? `${window.location.host}/ask/@${user?.username}` : `/ask/@${user?.username}`}
-                    </div>
-                  </div>
-                </div>
-                <span style={{
-                  fontSize: '0.64rem',
-                  fontWeight: 800,
-                  color: '#34d399',
-                  background: 'rgba(16, 185, 129, 0.14)',
-                  border: '1px solid rgba(52, 211, 153, 0.35)',
-                  borderRadius: '10px',
-                  padding: '2px 7px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '3px'
-                }}>
-                  <Shield size={11} /> Safe
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const askUrl = `${window.location.origin}/ask/@${user?.username}`;
-                    navigator.clipboard?.writeText(askUrl).catch(() => {});
-                    setCopiedAskLink(true);
-                    setTimeout(() => setCopiedAskLink(false), 2000);
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: '8px 10px',
-                    borderRadius: '12px',
-                    border: '1px solid rgba(255,255,255,0.16)',
-                    background: 'rgba(255,255,255,0.08)',
-                    color: 'var(--text-main)',
-                    fontSize: '0.76rem',
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '5px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Copy size={13} />
-                  <span>{copiedAskLink ? 'Copied!' : 'Copy /ask Link'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAskCardModal(true)}
-                  style={{
-                    flex: 1,
-                    padding: '8px 10px',
-                    borderRadius: '12px',
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #ec4899, #a855f7)',
-                    color: '#fff',
-                    fontSize: '0.76rem',
-                    fontWeight: 800,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '5px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Sparkles size={13} />
-                  <span>Story Card</span>
-                </button>
-              </div>
-
-              {(() => {
-                const anonThread = recentChats.find((c) => c.id === 'anonymous_pulse_bot' || c.username === 'anonymous_pulse');
-                if (anonThread) {
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectUser(anonThread)}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: '12px',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        background: 'var(--bg-card)',
-                        color: 'var(--text-main)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        cursor: 'pointer',
-                        textAlign: 'left'
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>Open Secret Ask Inbox</div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {typeof anonThread.lastMessage === 'string' ? anonThread.lastMessage : (anonThread.lastMessage?.content || 'Tap to read anonymous questions')}
-                        </div>
-                      </div>
-                      {anonThread.unreadCount > 0 && <span className="unread-badge">{anonThread.unreadCount}</span>}
-                    </button>
-                  );
-                }
-                return (
-                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
-                    Share your `/ask` card on Instagram or WhatsApp to collect verified harassment-free asks.
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        ) : activePillar === 'play' && !isArchivedView ? (
-          /* PILLAR 3: PLAY SPACE (3D Couple Island + Games + Live Jam + Watch Party) */
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '6px 8px 88px 8px' }}>
-            {[
-              {
-                title: '3D Couple Island & Quests',
-                desc: 'Explore 3D world together with private room voice (0 DB storage)',
-                emoji: '🏝️',
-                badge: '3D LIVE',
-                grad: 'linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(244, 63, 94, 0.16))',
-                border: 'rgba(56, 189, 248, 0.45)',
-                onClick: () => {
-                  setPulseZoneInitialTab('couples');
-                  setShowPulseZone(true);
-                }
-              },
-              {
-                title: 'Pulse Watch Party',
-                desc: 'Watch YouTube in millisecond sync with voice & AR Snap reactions',
-                emoji: '🍿',
-                badge: 'THEATER',
-                grad: 'linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(244, 63, 94, 0.16))',
-                border: 'rgba(168, 85, 247, 0.48)',
-                onClick: () => {
-                  window.__pendingCoupleRoomCode = 'WATCH-' + Math.floor(1000 + Math.random() * 9000);
-                  setPulseZoneInitialTab('couples');
-                  setShowPulseZone(true);
-                }
-              },
-              {
-                title: appMusicTrack ? `Live Jam: ${appMusicTrack.songTitle}` : 'Live Music Jam & Vibes',
-                desc: appMusicTrack ? (isAppMusicPlaying ? 'Playing soundtrack right now — tap to switch' : 'Paused — tap to pick or resume soundtrack') : 'Stream Spotify-style mood tracks across chats & Play Space',
-                emoji: '🎧',
-                badge: isAppMusicPlaying ? 'LIVE' : 'MUSIC',
-                grad: 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 182, 212, 0.16))',
-                border: 'rgba(16, 185, 129, 0.45)',
-                onClick: () => setShowMusicPickerModal(true)
-              },
-              {
-                title: '6 Arcade Games & Leaderboard',
-                desc: 'Temple Run 3D, Arrow Puzzle, Candy Crush, Chess & Global Ranks',
-                emoji: '🎮',
-                badge: 'ARCADE',
-                grad: 'linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(239, 68, 68, 0.16))',
-                border: 'rgba(245, 158, 11, 0.45)',
-                onClick: () => {
-                  setPulseZoneInitialTab('games');
-                  setShowPulseZone(true);
-                }
-              }
-            ].map((card) => (
-              <div
-                key={card.title}
-                onClick={card.onClick}
-                className="interactive-tap"
-                style={{
-                  background: card.grad,
-                  border: `1.5px solid ${card.border}`,
-                  borderRadius: '18px',
-                  padding: '13px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '12px',
-                  cursor: 'pointer'
-                }}
-              >
-                <div style={{
-                  width: '46px',
-                  height: '46px',
-                  borderRadius: '14px',
-                  background: 'rgba(0,0,0,0.35)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.55rem',
-                  flexShrink: 0
-                }}>
-                  {card.emoji}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-main)' }}>{card.title}</span>
-                    <span style={{ fontSize: '0.58rem', fontWeight: 900, background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '1px 6px', borderRadius: '7px' }}>
-                      {card.badge}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.3 }}>
-                    {card.desc}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : searchQuery.trim().length > 0 ? (
+        {searchQuery.trim().length > 0 ? (
           <div>
             <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', padding: '0.5rem 0.75rem', letterSpacing: '0.03em' }}>
               SEARCH RESULTS
@@ -5035,15 +4747,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
       {showPulseZone && (
         <PulseZoneModal
-          initialTab={pulseZoneInitialTab}
           onClose={() => setShowPulseZone(false)}
-        />
-      )}
-
-      {showAskCardModal && (
-        <ShareableStoryCardModal
-          user={user}
-          onClose={() => setShowAskCardModal(false)}
         />
       )}
 
