@@ -857,7 +857,7 @@ export default function WatchPartyModal({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 99990,
+        zIndex: 100020,
         background: 'rgba(5, 7, 13, 0.96)',
         backdropFilter: 'blur(18px)',
         WebkitBackdropFilter: 'blur(18px)',

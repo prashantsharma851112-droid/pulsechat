@@ -7,7 +7,7 @@ import { useBackHandler } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
 import PulseVibesBar from '../vibes/PulseVibesBar';
 import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/VibeAuraRing';
-import { Gamepad2 } from 'lucide-react';
+import { Gamepad2, Tv } from 'lucide-react';
 import { useAppMusic } from '../../context/AppMusicContext';
 import { playSound } from '../../utils/audio';
 
@@ -29,6 +29,7 @@ const VibeViewerModal = lazyWithRetry(() => import('../vibes/VibeViewerModal'));
 const VibeAuraSelectorModal = lazyWithRetry(() => import('./VibeAuraSelectorModal'));
 const MusicPickerModal = lazyWithRetry(() => import('../vibes/MusicPickerModal'));
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
+const WatchPartyModal = lazyWithRetry(() => import('./WatchPartyModal'));
 const PinLockModal = lazyWithRetry(() => import('../common/PinLockModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
@@ -586,6 +587,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [selectedVibeGroup, setSelectedVibeGroup] = useState(null);
   const [allVibeGroups, setAllVibeGroups] = useState([]);
   const [showPulseZone, setShowPulseZone] = useState(false);
+  const [showWatchPartyModal, setShowWatchPartyModal] = useState(false);
   const [showSparksWallet, setShowSparksWallet] = useState(false);
   const [showVibeSelector, setShowVibeSelector] = useState(false);
   const [showTopMenu, setShowTopMenu] = useState(false);
@@ -693,6 +695,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       VibeAuraSelectorModal,
       MusicPickerModal,
       SnapCameraModal,
+      WatchPartyModal,
       PinLockModal,
       UserProfileModal,
       GroupProfileModal
@@ -3526,8 +3529,34 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </div>
         </div>
 
-        {/* Topbar Actions: Hub (Mini-Games) + 3-Dot More Menu */}
+        {/* Topbar Actions: Watch Party + Hub (Mini-Games) + 3-Dot More Menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+
+          {/* Topbar Watch Party (Synced Mini-Theater) Button next to Game Button */}
+          <button
+            type="button"
+            onClick={() => setShowWatchPartyModal(true)}
+            title="Pulse Watch Party (Watch Together)"
+            className="icon-btn-ghost"
+            style={{
+              width: '34px',
+              height: '34px',
+              borderRadius: '50%',
+              background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(168, 85, 247, 0.2))',
+              border: '1px solid rgba(244, 63, 94, 0.45)',
+              color: '#fb7185',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s ease',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+            onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
+            onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+          >
+            <Tv size={16} />
+          </button>
 
           {/* Topbar Mini-Games (Pulse Zone) Button right next to Switch Account */}
           <button
@@ -4749,6 +4778,23 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         <PulseZoneModal
           onClose={() => setShowPulseZone(false)}
         />
+      )}
+
+      {showWatchPartyModal && (
+        <ModalErrorBoundary key="watch_party_boundary" onReset={() => setShowWatchPartyModal(false)}>
+          <React.Suspense
+            fallback={
+              <div style={{ position: 'fixed', inset: 0, zIndex: 100020, background: 'rgba(5,7,13,0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', color: '#fff' }}>
+                <div style={{ fontSize: '0.92rem', fontWeight: 700 }}>Opening Watch Party...</div>
+              </div>
+            }
+          >
+            <WatchPartyModal
+              isOpen={true}
+              onClose={() => setShowWatchPartyModal(false)}
+            />
+          </React.Suspense>
+        </ModalErrorBoundary>
       )}
 
       {showFeatureTourModal && (

@@ -1,22 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { Heart, Sparkles, ShieldCheck, Play, Users, Compass, Flame, Key, Radio, Tv } from 'lucide-react';
-import { lazyWithRetry } from '../../utils/lazyRetry';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
-
-const WatchPartyModal = lazyWithRetry(() => import('../chat/WatchPartyModal'));
+import WatchPartyModal from '../chat/WatchPartyModal';
 
 export default function CoupleGamesHub({ onGameActiveChange }) {
-  const [selectedGame, setSelectedGame] = useState(null); // 'island' | 'maze' | 'hearts'
+  const [selectedGame, setSelectedGame] = useState(null); // 'island' | 'maze' | 'hearts' | 'watch'
   const [roomCode, setRoomCode] = useState('');
   const [inputCode, setInputCode] = useState('');
   const [role, setRole] = useState('host');
 
-  // Notify parent modal of active game status for edge-to-edge mobile fullscreen
+  // Notify parent modal of active fullscreen 3D game status (Watch Party manages its own top-level portal)
   useEffect(() => {
     if (onGameActiveChange) {
-      onGameActiveChange(Boolean(selectedGame));
+      onGameActiveChange(Boolean(selectedGame && selectedGame !== 'watch'));
     }
   }, [selectedGame, onGameActiveChange]);
 
@@ -109,13 +107,11 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
 
   if (selectedGame === 'watch') {
     return (
-      <React.Suspense fallback={null}>
-        <WatchPartyModal
-          isOpen={true}
-          roomId={roomCode}
-          onClose={() => setSelectedGame(null)}
-        />
-      </React.Suspense>
+      <WatchPartyModal
+        isOpen={true}
+        roomId={roomCode}
+        onClose={() => setSelectedGame(null)}
+      />
     );
   }
 
