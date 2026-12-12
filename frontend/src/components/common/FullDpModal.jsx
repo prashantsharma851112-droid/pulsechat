@@ -150,42 +150,52 @@ export default function FullDpModal({ imageUrl, name, username, onClose }) {
 
         {hasFailed ? (
           <div style={{
-            width: '260px',
-            height: '260px',
-            borderRadius: '50%',
+            width: 'min(340px, 84vw)',
+            height: 'min(340px, 84vw)',
+            aspectRatio: '1 / 1',
+            borderRadius: '28px',
             background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             color: '#fff',
-            fontSize: '4rem',
-            fontWeight: 900
+            fontSize: '4.5rem',
+            fontWeight: 900,
+            border: '2px solid rgba(255, 255, 255, 0.22)',
+            boxShadow: '0 25px 70px rgba(0, 0, 0, 0.8)'
           }}>
             {name ? name.charAt(0).toUpperCase() : <UserIcon size={80} />}
           </div>
         ) : (
-          <img
-            src={imgSrc}
-            alt={name || 'Profile Picture'}
-            onLoad={() => setImgLoading(false)}
-            onError={handleImageError}
-            draggable={false}
+          <div
             style={{
-              width: 'auto',
-              height: 'auto',
-              minWidth: '220px',
-              minHeight: '220px',
-              maxWidth: '85vw',
-              maxHeight: '75vh',
-              borderRadius: '24px',
-              objectFit: 'contain',
+              width: 'min(340px, 84vw)',
+              height: 'min(340px, 84vw)',
+              aspectRatio: '1 / 1',
+              borderRadius: '28px',
+              overflow: 'hidden',
+              background: '#0f172a',
               boxShadow: '0 25px 70px rgba(0, 0, 0, 0.8)',
-              border: '2px solid rgba(255, 255, 255, 0.2)',
-              opacity: imgLoading ? 0.3 : 1,
-              transition: 'opacity 0.2s ease',
-              userSelect: 'none'
+              border: '2px solid rgba(255, 255, 255, 0.22)'
             }}
-          />
+          >
+            <img
+              src={imgSrc}
+              alt={name || 'Profile Picture'}
+              onLoad={() => setImgLoading(false)}
+              onError={handleImageError}
+              draggable={false}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                display: 'block',
+                opacity: imgLoading ? 0.3 : 1,
+                transition: 'opacity 0.2s ease',
+                userSelect: 'none'
+              }}
+            />
+          </div>
         )}
       </div>
 

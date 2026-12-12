@@ -6,6 +6,7 @@ import { BACKEND_URL } from '../../utils/config';
 import { getCachedAllUsers, mergeIntoAllUsersCache, getCachedRecentChats } from '../../utils/offlineStorage';
 import { compressImage, parseSafeJson } from '../../utils/imageCompressor';
 import { useBackHandler } from '../../utils/backNavigation';
+import DpCropModal from '../common/DpCropModal';
 
 const PRESET_AVATARS = [
   'https://api.dicebear.com/7.x/identicon/svg?seed=group1',
@@ -23,6 +24,7 @@ export default function CreateGroupModal({ onClose, onGroupCreated, preloadedUse
   const [groupName, setGroupName] = useState('');
   const [description, setDescription] = useState('');
   const [avatar, setAvatar] = useState(PRESET_AVATARS[0]);
+  const [cropCandidateFile, setCropCandidateFile] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   
   // Instant offline cache + preloaded users preload so members show with 0ms latency
@@ -163,17 +165,16 @@ export default function CreateGroupModal({ onClose, onGroupCreated, preloadedUse
     }
   };
 
-  const handleFileChange = async (e) => {
+  const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      try {
-        const compressed = await compressImage(file, 360, 360, 0.82);
-        setAvatar(compressed);
-      } catch (err) {
-        setError(err.message || 'Failed to process group avatar');
-      } finally {
-        e.target.value = '';
+      if (!file.type.startsWith('image/')) {
+        setError('Please select a valid image file');
+      } else {
+        setError('');
+        setCropCandidateFile(file);
       }
+      e.target.value = '';
     }
   };
 
@@ -397,6 +398,18 @@ export default function CreateGroupModal({ onClose, onGroupCreated, preloadedUse
           </div>
         </form>
       </div>
+
+      <DpCropModal
+        file={cropCandidateFile}
+        isOpen={Boolean(cropCandidateFile)}
+        shape="rounded"
+        title="Crop Group DP (1:1)"
+        onCancel={() => setCropCandidateFile(null)}
+        onConfirm={(cropped) => {
+          setAvatar(cropped);
+          setCropCandidateFile(null);
+        }}
+      />
     </div>
   );
 }

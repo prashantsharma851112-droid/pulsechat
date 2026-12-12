@@ -9,6 +9,7 @@ import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/Vi
 import PulseHandleCardModal from './PulseHandleCardModal';
 import ShareableStoryCardModal from './ShareableStoryCardModal';
 import VipAuraSelectorModal from '../common/VipAuraSelectorModal';
+import DpCropModal from '../common/DpCropModal';
 import { updateUserProfileInStorage } from '../../utils/offlineStorage';
 
 const PRESET_AVATARS = [
@@ -303,23 +304,21 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
   const [profileError, setProfileError] = useState('');
   const [showStoryCardModal, setShowStoryCardModal] = useState(false);
   const [copiedAskToast, setCopiedAskToast] = useState(false);
+  const [cropCandidateFile, setCropCandidateFile] = useState(null);
 
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setProfileError('');
-    setCompressing(true);
-    try {
-      const compressed = await compressImage(file, 360, 360, 0.82);
-      setAvatar(compressed);
-    } catch (err) {
-      console.warn('Image compression failed:', err);
-      setProfileError(err.message || 'Failed to process selected image.');
-    } finally {
-      setCompressing(false);
+    if (file.type && !file.type.startsWith('image/')) {
+      setProfileError('Please choose a valid image file.');
       e.target.value = '';
+      return;
     }
+
+    setProfileError('');
+    setCropCandidateFile(file);
+    e.target.value = '';
   };
 
   const handleSaveProfile = async () => {
@@ -620,6 +619,19 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
       <VipAuraSelectorModal
         isOpen={showAuraModal}
         onClose={() => setShowAuraModal(false)}
+      />
+
+      {/* Interactive 1:1 DP Crop Modal */}
+      <DpCropModal
+        file={cropCandidateFile}
+        isOpen={Boolean(cropCandidateFile)}
+        shape="circle"
+        title="Crop Profile DP (1:1)"
+        onCancel={() => setCropCandidateFile(null)}
+        onConfirm={(croppedDataUrl) => {
+          setAvatar(croppedDataUrl);
+          setCropCandidateFile(null);
+        }}
       />
     </div>
   );

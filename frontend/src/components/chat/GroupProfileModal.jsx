@@ -5,6 +5,7 @@ import { SocketContext } from '../../context/SocketContext';
 import { BACKEND_URL } from '../../utils/config';
 import { compressImage, parseSafeJson } from '../../utils/imageCompressor';
 import { updateGroupInStorage } from '../../utils/offlineStorage';
+import DpCropModal from '../common/DpCropModal';
 
 export const GroupMemberRowItem = React.memo(function GroupMemberRowItem({
   member,
@@ -100,6 +101,7 @@ function GroupProfileModal({ group, onClose, onGroupUpdated, onStartCall, onOpen
   const [editName, setEditName] = useState(group.name || group.displayName || '');
   const [editDesc, setEditDesc] = useState(group.description || '');
   const [editAvatar, setEditAvatar] = useState(group.avatar || '');
+  const [cropCandidateFile, setCropCandidateFile] = useState(null);
 
   // Add Member section
   const [showAddMember, setShowAddMember] = useState(false);
@@ -161,18 +163,15 @@ function GroupProfileModal({ group, onClose, onGroupUpdated, onStartCall, onOpen
     socket.emit('toggle_disappearing', { chatId: group.id, enabled: newVal });
   };
 
-  const handleFileChange = async (e) => {
+  const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      try {
-        const compressed = await compressImage(file, 360, 360, 0.82);
-        setEditAvatar(compressed);
-        if (!isEditing) setIsEditing(true);
-      } catch (err) {
-        alert(err.message || 'Failed to process image');
-      } finally {
-        e.target.value = '';
+      if (!file.type.startsWith('image/')) {
+        alert('Please select a valid image file');
+      } else {
+        setCropCandidateFile(file);
       }
+      e.target.value = '';
     }
   };
 
@@ -566,6 +565,19 @@ function GroupProfileModal({ group, onClose, onGroupUpdated, onStartCall, onOpen
           </div>
         </div>
       </div>
+
+      <DpCropModal
+        file={cropCandidateFile}
+        isOpen={Boolean(cropCandidateFile)}
+        shape="rounded"
+        title="Crop Group DP (1:1)"
+        onCancel={() => setCropCandidateFile(null)}
+        onConfirm={(cropped) => {
+          setEditAvatar(cropped);
+          setCropCandidateFile(null);
+          if (!isEditing) setIsEditing(true);
+        }}
+      />
     </div>
   );
 }
