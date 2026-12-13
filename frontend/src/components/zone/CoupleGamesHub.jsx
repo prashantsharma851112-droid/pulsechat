@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Heart, ShieldCheck, Play, Tv, Copy, Check, Link2, Lock, Unlock, LogOut } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
@@ -32,6 +33,9 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
 
   const lobbyCodeRef = useRef(lobbyCode);
   const roleRef = useRef(role);
+  const userRef = useRef(user);
+  const selectedGameRef = useRef(selectedGame);
+  const activeGameRoomCodeRef = useRef(activeGameRoomCode);
   const inputRef = useRef(null);
 
   useEffect(() => {
@@ -41,6 +45,18 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   useEffect(() => {
     roleRef.current = role;
   }, [role]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    selectedGameRef.current = selectedGame;
+  }, [selectedGame]);
+
+  useEffect(() => {
+    activeGameRoomCodeRef.current = activeGameRoomCode;
+  }, [activeGameRoomCode]);
 
   const showStatus = (type, text) => {
     setStatusMessage({ type, text });
@@ -68,15 +84,18 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   useEffect(() => {
     if (!socket) return;
 
-    const myUser = {
-      id: user?.id || user?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
-      name: user?.displayName || user?.username || 'You',
-      avatar: user?.avatar || '',
-      color: '#38bdf8'
+    const getMyUser = () => {
+      const curUser = userRef.current;
+      return {
+        id: curUser?.id || curUser?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
+        name: curUser?.displayName || curUser?.username || 'You',
+        avatar: curUser?.avatar || '',
+        color: '#38bdf8'
+      };
     };
 
     const ensureHostLobby = (preferredCode = '') => {
-      socket.emit('couple_lobby_create', { roomCode: preferredCode, user: myUser }, (res) => {
+      socket.emit('couple_lobby_create', { roomCode: preferredCode, user: getMyUser() }, (res) => {
         if (res && res.success) {
           setLobbyCode(res.roomCode);
           setRole('host');
@@ -106,13 +125,13 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
         ensureHostLobby();
       } else {
         // Join shared Couple Lobby via LOVE code
-        socket.emit('couple_lobby_join', { roomCode: pending, user: myUser }, (res) => {
+        socket.emit('couple_lobby_join', { roomCode: pending, user: getMyUser() }, (res) => {
           if (res && res.success) {
             setLobbyCode(res.roomCode);
             setRole('partner');
             setPairedPartner(res.lobby?.host || null);
             showStatus('success', `Paired with ${res.lobby?.host?.name || 'Partner'}!`);
-            if (res.lobby?.activeGame) {
+            if (res.lobby?.activeGame && !selectedGameRef.current) {
               openGameView(res.lobby.activeGame.gameId, 'partner', res.lobby.activeGame.gameRoomCode);
             }
           } else {
@@ -137,7 +156,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       playSound('success');
       showStatus('success', `Paired with ${other?.name || 'Partner'}! Pick any game below.`);
 
-      if (data.activeGame?.gameId && data.activeGame?.gameRoomCode) {
+      if (data.activeGame?.gameId && data.activeGame?.gameRoomCode && !selectedGameRef.current) {
         openGameView(data.activeGame.gameId, amHost ? 'host' : 'partner', data.activeGame.gameRoomCode);
       }
     };
@@ -147,17 +166,18 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       const other = amHost ? partner : host;
       if (other) setPairedPartner(other);
       if (lCode) setLobbyCode(lCode);
+      if (selectedGameRef.current === gameId && activeGameRoomCodeRef.current === gameRoomCode) {
+        return;
+      }
       playSound('pop');
       openGameView(gameId, amHost ? 'host' : 'partner', gameRoomCode);
     };
 
     const handlePartnerDisconnected = () => {
+      // NEVER auto-exit a currently running game! Only exit when user explicitly taps Exit/Back.
       setPairedPartner(null);
-      setSelectedGame(null);
-      setActiveGameRoomCode('');
-      showStatus('error', 'Partner disconnected from the couple room. Share your code or re-pair.');
-      // If we were partner and host left, recreate our own host lobby so our code is always live
-      if (roleRef.current === 'partner') {
+      showStatus('error', 'Partner left the couple room. Share your code or re-pair.');
+      if (roleRef.current === 'partner' && !selectedGameRef.current) {
         ensureHostLobby();
       }
     };
@@ -166,12 +186,12 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       if (roleRef.current === 'host') {
         ensureHostLobby(lobbyCodeRef.current);
       } else if (lobbyCodeRef.current) {
-        socket.emit('couple_lobby_join', { roomCode: lobbyCodeRef.current, user: myUser }, (res) => {
+        socket.emit('couple_lobby_join', { roomCode: lobbyCodeRef.current, user: getMyUser() }, (res) => {
           if (res && res.success) {
             setPairedPartner(res.lobby?.host || null);
           } else {
             setPairedPartner(null);
-            ensureHostLobby();
+            if (!selectedGameRef.current) ensureHostLobby();
           }
         });
       }
@@ -188,7 +208,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       socket.off('couple_lobby_partner_disconnected', handlePartnerDisconnected);
       socket.off('connect', handleSocketReconnect);
     };
-  }, [socket, user]);
+  }, [socket]);
 
   // Clean up couple lobby ONLY when leaving the Couples tab itself
   useEffect(() => {
@@ -327,8 +347,38 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
     setActiveGameRoomCode('');
   };
 
+  const renderFullViewportGame = (gameEl) => {
+    const wrapper = (
+      <div
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: '100%',
+          height: '100dvh',
+          zIndex: 99999,
+          background: '#090d16',
+          overflow: 'hidden',
+          boxSizing: 'border-box',
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          paddingLeft: 'env(safe-area-inset-left, 0px)',
+          paddingRight: 'env(safe-area-inset-right, 0px)'
+        }}
+      >
+        {gameEl}
+      </div>
+    );
+    return typeof document !== 'undefined' ? createPortal(wrapper, document.body) : wrapper;
+  };
+
   if (selectedGame === 'island') {
-    return (
+    return renderFullViewportGame(
       <CoupleIsland3DGame
         key={`island-${activeGameRoomCode}`}
         roomCode={activeGameRoomCode}
@@ -340,7 +390,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   }
 
   if (selectedGame === 'maze') {
-    return (
+    return renderFullViewportGame(
       <CoupleMazeQuestGame
         key={`maze-${activeGameRoomCode}`}
         roomCode={activeGameRoomCode}
@@ -352,7 +402,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   }
 
   if (selectedGame === 'hearts') {
-    return (
+    return renderFullViewportGame(
       <CoupleDeepHeartsGame
         key={`hearts-${activeGameRoomCode}`}
         roomCode={activeGameRoomCode}

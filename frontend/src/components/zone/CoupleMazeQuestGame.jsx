@@ -267,6 +267,9 @@ export default function CoupleMazeQuestGame({
 
     const handleActionReceived = ({ actionType, payload }) => {
       if (actionType === 'key_collect') {
+        if (payload?.x !== undefined && payload?.y !== undefined && MAZE[payload.y]) {
+          MAZE[payload.y][payload.x] = 0;
+        }
         setKeysCollected(payload.count);
         playSound('pop');
       } else if (actionType === 'escape_success') {
@@ -349,8 +352,8 @@ export default function CoupleMazeQuestGame({
       if (dx !== 0 || dy !== 0) {
         e.preventDefault();
         const cur = localPosRef.current;
-        const targetX = Math.round(cur.x + dx);
-        const targetY = Math.round(cur.y + dy);
+        const targetX = Math.floor(cur.targetX) + dx;
+        const targetY = Math.floor(cur.targetY) + dy;
 
         if (targetX >= 0 && targetX < 15 && targetY >= 0 && targetY < 15) {
           const cell = MAZE[targetY][targetX];
@@ -367,17 +370,16 @@ export default function CoupleMazeQuestGame({
                   socket.emit('couple_action_sync', {
                     roomCode,
                     actionType: 'key_collect',
-                    payload: { count: next }
+                    payload: { x: targetX, y: targetY, count: next }
                   });
                 }
                 return next;
               });
             }
 
-            // Sync with remote player (Throttled)
-            const now = performance.now();
-            if (socket && roomCode && now - lastSyncRef.current > 40) {
-              lastSyncRef.current = now;
+            // Always sync discrete step target with partner
+            if (socket && roomCode) {
+              lastSyncRef.current = performance.now();
               socket.emit('couple_player_sync', {
                 roomCode,
                 playerState: { x: cur.targetX, y: cur.targetY }
@@ -546,8 +548,8 @@ export default function CoupleMazeQuestGame({
   // Touch Directional Pad Helper
   const handleMoveDir = (dx, dy) => {
     const cur = localPosRef.current;
-    const targetX = Math.round(cur.x + dx);
-    const targetY = Math.round(cur.y + dy);
+    const targetX = Math.floor(cur.targetX) + dx;
+    const targetY = Math.floor(cur.targetY) + dy;
 
     if (targetX >= 0 && targetX < 15 && targetY >= 0 && targetY < 15) {
       if (MAZE[targetY][targetX] !== 1) {
@@ -561,15 +563,14 @@ export default function CoupleMazeQuestGame({
               socket.emit('couple_action_sync', {
                 roomCode,
                 actionType: 'key_collect',
-                payload: { count: next }
+                payload: { x: targetX, y: targetY, count: next }
               });
             }
             return next;
           });
         }
-        const now = performance.now();
-        if (socket && roomCode && now - lastSyncRef.current > 40) {
-          lastSyncRef.current = now;
+        if (socket && roomCode) {
+          lastSyncRef.current = performance.now();
           socket.emit('couple_player_sync', {
             roomCode,
             playerState: { x: cur.targetX, y: cur.targetY }

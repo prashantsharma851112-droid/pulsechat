@@ -141,6 +141,8 @@ export default function CoupleIsland3DGame({
   const roomCodeRef = useRef(roomCode);
   const partnerNameRef = useRef(partner?.name || '');
   const zoomDistRef = useRef(14); // Camera zoom distance
+  const joystickKnobRef = useRef(null);
+  const joystickPointerIdRef = useRef(null);
 
   useEffect(() => {
     roomCodeRef.current = roomCode;
@@ -452,23 +454,26 @@ export default function CoupleIsland3DGame({
     const camera = new THREE.PerspectiveCamera(55, width / height, 0.2, 350);
     camera.position.set(0, 10, 18);
 
-    // 2. High-Performance Renderer (pixelRatio: 1.0 on mobile to guarantee smooth 60fps)
+    // 2. High-Performance Renderer (highp avoids black lighting underflow on Android GPUs)
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobile,
       alpha: false,
       powerPreference: 'high-performance',
-      precision: isMobile ? 'mediump' : 'highp'
+      precision: 'highp'
     });
     renderer.setSize(width, height);
     renderer.setPixelRatio(isMobile ? 1.0 : Math.min(window.devicePixelRatio, 1.25));
     renderer.shadowMap.enabled = false; // Disabled dynamic shadow map for 3x framerate boost
     container.appendChild(renderer.domElement);
 
-    // 3. Lighting (Clean Sunset Lighting without heavy real-time shadows)
+    // 3. Bright Sunset + Ambient Lighting (MeshLambert avoids dark PBR underflow on mobile GPUs)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.55);
+    scene.add(ambientLight);
+
     const hemiLight = new THREE.HemisphereLight(0xffedd5, 0x0284c7, 0.95);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffedd5, 1.3);
+    const sunLight = new THREE.DirectionalLight(0xffedd5, 1.15);
     sunLight.position.set(30, 45, 30);
     scene.add(sunLight);
 
@@ -479,44 +484,39 @@ export default function CoupleIsland3DGame({
     // 4. Low-Poly Optimized Terrain
     // Ocean Plane (16x16 segments)
     const oceanGeo = new THREE.PlaneGeometry(240, 240, 16, 16);
-    const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      roughness: 0.2,
-      metalness: 0.6,
+    const oceanMat = new THREE.MeshLambertMaterial({
+      color: 0x0ea5e9,
       transparent: true,
-      opacity: 0.9
+      opacity: 0.92
     });
     const ocean = new THREE.Mesh(oceanGeo, oceanMat);
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.y = -0.5;
     scene.add(ocean);
 
-    // Island Top (18 radial segments)
-    const islandGeo = new THREE.CylinderGeometry(38, 43, 3.8, 18);
-    const islandMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      roughness: 0.85,
-      flatShading: true
+    // Island Top (18 radial segments, top surface at y = 2.9)
+    const islandGeo = new THREE.CylinderGeometry(36, 41, 3.8, 18);
+    const islandMat = new THREE.MeshLambertMaterial({
+      color: 0x22c55e
     });
     const island = new THREE.Mesh(islandGeo, islandMat);
     island.position.y = 1;
     scene.add(island);
 
-    // Beach Sand Rim
-    const beachGeo = new THREE.RingGeometry(35, 45, 18);
-    const beachMat = new THREE.MeshStandardMaterial({
+    // Beach Sand Rim (sits just above island edge at y = 2.92)
+    const beachGeo = new THREE.RingGeometry(35, 43, 18);
+    const beachMat = new THREE.MeshLambertMaterial({
       color: 0xfef08a,
-      roughness: 0.9,
       side: THREE.DoubleSide
     });
     const beach = new THREE.Mesh(beachGeo, beachMat);
     beach.rotation.x = -Math.PI / 2;
-    beach.position.y = 1.05;
+    beach.position.y = 2.92;
     scene.add(beach);
 
     // Hill Plateau
     const hillGeo = new THREE.CylinderGeometry(12, 16, 6, 12);
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.85, flatShading: true });
+    const hillMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
     const hill = new THREE.Mesh(hillGeo, hillMat);
     hill.position.set(-14, 5, -14);
     scene.add(hill);
@@ -659,14 +659,14 @@ export default function CoupleIsland3DGame({
     };
 
     // A. Create Local Avatar (Cyan/Host or Rose/Partner)
-    const localColor = role === 'host' ? 0x38bdf8 : 0xec4899;
+    const localColor = initialRole === 'host' ? 0x38bdf8 : 0xec4899;
     const localAvatar = createPlayerAvatar(localColor, user?.displayName || user?.username || 'You', false);
-    localAvatar.group.position.set(role === 'host' ? -2 : 2, 3.0, 0);
+    localAvatar.group.position.set(initialRole === 'host' ? -2 : 2, 3.0, 0);
 
     // B. Create Dedicated Partner Avatar (GUARANTEED VISIBILITY IN 3D WORLD)
-    const partnerColor = role === 'host' ? 0xec4899 : 0x38bdf8;
+    const partnerColor = initialRole === 'host' ? 0xec4899 : 0x38bdf8;
     const partnerAvatar = createPlayerAvatar(partnerColor, `💖 ${partnerNameRef.current || 'Partner'}`, true);
-    partnerAvatar.group.position.set(role === 'host' ? 2 : -2, 3.0, 0);
+    partnerAvatar.group.position.set(initialRole === 'host' ? 2 : -2, 3.0, 0);
     // Visible if partner data exists or becomes visible on sync/join
     partnerAvatar.group.visible = Boolean(partner);
     partnerAvatarRef.current = partnerAvatar;
@@ -1089,15 +1089,24 @@ export default function CoupleIsland3DGame({
       if (!container || isDisposed) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      if (w > 0 && h > 0) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
     };
     window.addEventListener('resize', handleResize, { passive: true });
+    let resizeObs = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObs = new ResizeObserver(handleResize);
+      resizeObs.observe(container);
+    }
 
     return () => {
       isDisposed = true;
+      window.__coupleJoystick = null;
       if (animId) cancelAnimationFrame(animId);
+      if (resizeObs) resizeObs.disconnect();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       container.removeEventListener('mousedown', handleMouseDown);
@@ -1123,25 +1132,52 @@ export default function CoupleIsland3DGame({
       }
       renderer.dispose();
     };
-  }, [roomCode, role, user, socket]);
+  }, [roomCode, initialRole, socket]);
 
-  // Touch handlers
-  const handleJoystickMove = (e) => {
-    const touch = e.touches[0];
-    const rect = e.currentTarget.getBoundingClientRect();
+  // Unified Pointer / Touch Virtual Joystick Handlers (multi-touch safe + visual knob feedback)
+  const updateJoystickFromClient = (clientX, clientY, targetEl) => {
+    const rect = targetEl.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const dx = (touch.clientX - cx) / (rect.width / 2);
-    const dy = (touch.clientY - cy) / (rect.height / 2);
-    const len = Math.hypot(dx, dy);
-    window.__coupleJoystick = {
-      x: len > 1 ? dx / len : dx,
-      y: len > 1 ? dy / len : dy
-    };
+    const maxR = rect.width / 2;
+    const rawDx = (clientX - cx) / maxR;
+    const rawDy = (clientY - cy) / maxR;
+    const len = Math.hypot(rawDx, rawDy);
+    const nx = len > 1 ? rawDx / len : rawDx;
+    const ny = len > 1 ? rawDy / len : rawDy;
+    window.__coupleJoystick = { x: nx, y: ny };
+    if (joystickKnobRef.current) {
+      const px = nx * (maxR * 0.55);
+      const py = ny * (maxR * 0.55);
+      joystickKnobRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+    }
   };
 
-  const handleJoystickEnd = () => {
+  const handleJoystickDown = (e) => {
+    e.stopPropagation();
+    joystickPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch (_) {}
+    updateJoystickFromClient(e.clientX, e.clientY, e.currentTarget);
+  };
+
+  const handleJoystickMove = (e) => {
+    if (joystickPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoystickFromClient(e.clientX, e.clientY, e.currentTarget);
+  };
+
+  const handleJoystickEnd = (e) => {
+    if (joystickPointerIdRef.current !== null && e?.pointerId !== undefined && joystickPointerIdRef.current !== e.pointerId) {
+      return;
+    }
+    e?.stopPropagation?.();
+    joystickPointerIdRef.current = null;
     window.__coupleJoystick = null;
+    if (joystickKnobRef.current) {
+      joystickKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
   };
 
   const triggerJump = () => {
@@ -1176,17 +1212,15 @@ export default function CoupleIsland3DGame({
 
   return (
     <div style={{
-      width: '100vw',
-      height: '100dvh',
-      position: 'fixed',
-      inset: 0,
+      width: '100%',
+      height: '100%',
+      position: 'relative',
       background: '#090d16',
       overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
       userSelect: 'none',
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      zIndex: 99999
+      fontFamily: 'system-ui, -apple-system, sans-serif'
     }}>
       {/* 3D WebGL Canvas Container */}
       <div
@@ -1436,28 +1470,36 @@ export default function CoupleIsland3DGame({
       }}>
         {/* Virtual Joystick (Left) */}
         <div
-          onTouchMove={handleJoystickMove}
-          onTouchEnd={handleJoystickEnd}
+          onPointerDown={handleJoystickDown}
+          onPointerMove={handleJoystickMove}
+          onPointerUp={handleJoystickEnd}
+          onPointerCancel={handleJoystickEnd}
           style={{
             width: isPortrait ? '86px' : '96px',
             height: isPortrait ? '86px' : '96px',
             borderRadius: '50%',
-            background: 'rgba(255, 255, 255, 0.08)',
-            border: '2px dashed rgba(255, 255, 255, 0.35)',
+            background: 'rgba(255, 255, 255, 0.1)',
+            border: '2px dashed rgba(255, 255, 255, 0.4)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             pointerEvents: 'auto',
-            touchAction: 'none'
+            touchAction: 'none',
+            userSelect: 'none'
           }}
         >
-          <div style={{
-            width: isPortrait ? '38px' : '42px',
-            height: isPortrait ? '38px' : '42px',
-            borderRadius: '50%',
-            background: 'linear-gradient(135deg, #38bdf8, #0284c7)',
-            boxShadow: '0 0 12px rgba(56, 189, 248, 0.6)'
-          }} />
+          <div
+            ref={joystickKnobRef}
+            style={{
+              width: isPortrait ? '38px' : '42px',
+              height: isPortrait ? '38px' : '42px',
+              borderRadius: '50%',
+              background: 'linear-gradient(135deg, #38bdf8, #0284c7)',
+              boxShadow: '0 0 12px rgba(56, 189, 248, 0.6)',
+              pointerEvents: 'none',
+              willChange: 'transform'
+            }}
+          />
         </div>
 
         {/* Action Buttons: Hold Hands, Emote, Jump (Right) */}

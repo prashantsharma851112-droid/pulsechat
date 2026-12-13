@@ -289,7 +289,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       return;
     }
     onClose?.();
-  }, !inlineMode || Boolean(selectedGame));
+  }, !isCoupleGameActive && (!inlineMode || Boolean(selectedGame)));
 
   // Speed Tapper Game State
   const [tapperState, setTapperState] = useState('idle'); // 'idle' | 'playing' | 'ended'
@@ -555,16 +555,16 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
   return (
     <div
-      className={isInlineContainer ? '' : 'modal-overlay'}
-      onClick={isInlineContainer ? undefined : (selectedGame && inlineMode ? handleBackFromGame : onClose)}
+      className={isCoupleGameActive || isInlineContainer ? '' : 'modal-overlay'}
+      onClick={isCoupleGameActive || isInlineContainer ? undefined : (selectedGame && inlineMode ? handleBackFromGame : onClose)}
       style={isCoupleGameActive ? {
         position: 'fixed',
         inset: 0,
         padding: 0,
         margin: 0,
-        width: '100vw',
+        width: '100%',
         height: '100dvh',
-        zIndex: 99999,
+        zIndex: 99990,
         background: '#090d16',
         overflow: 'hidden'
       } : isInlineContainer ? {
@@ -576,15 +576,15 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       } : { zIndex: 1300 }}
     >
       <div
-        className={isInlineContainer ? '' : 'modal-card modal-responsive'}
+        className={isCoupleGameActive || isInlineContainer ? '' : 'modal-card modal-responsive'}
         onClick={(e) => e.stopPropagation()}
         style={isCoupleGameActive ? {
           position: 'fixed',
           inset: 0,
-          width: '100vw',
+          width: '100%',
           height: '100dvh',
           maxHeight: '100dvh',
-          maxWidth: '100vw',
+          maxWidth: '100%',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 0,
@@ -735,8 +735,8 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           overflowY: isCoupleGameActive ? 'hidden' : 'auto',
           overflowX: 'hidden',
           WebkitOverflowScrolling: 'touch',
-          willChange: 'scroll-position',
-          transform: 'translateZ(0)'
+          willChange: isCoupleGameActive ? 'auto' : 'scroll-position',
+          transform: isCoupleGameActive ? 'none' : 'translateZ(0)'
         }}>
           {/* Daily Task & 7-Day Gaming Streak Card - only when not viewing player profile */}
           {!selectedPlayerId && activeTab !== 'couples' && (
