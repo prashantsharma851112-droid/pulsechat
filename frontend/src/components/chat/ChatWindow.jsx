@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useContext, useCallback, useMemo, useImperativeHandle, useDeferredValue } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
-import { Send, Mic, Phone, Video, Smile, BarChart2, ArrowLeft, Users, Paintbrush, Clock, Sparkles, Image as ImageIcon, Camera, Paperclip, CheckSquare, Trash2, X, Check, MoreVertical, Info, CornerUpLeft, FileText, Ban, ShieldAlert, WifiOff, Palette, UserPlus, Presentation, Music, Flame, Zap, Volume2, VolumeX, Disc, Crown, Gamepad2, Play, Pause, SkipForward, Loader2, Star, Copy, Forward, Pin, PinOff, SlidersHorizontal, Edit3, Ghost, Search, Globe, ChevronUp, ChevronDown, ArrowDown, Lock, Unlock, ChevronLeft, ChevronRight, Bell, BellOff, CloudRain } from 'lucide-react';
+import { Send, Mic, Phone, Video, Smile, BarChart2, ArrowLeft, Users, Paintbrush, Clock, Sparkles, Image as ImageIcon, Camera, Paperclip, CheckSquare, Trash2, X, Check, MoreVertical, Info, CornerUpLeft, FileText, Ban, ShieldAlert, WifiOff, Palette, UserPlus, Presentation, Music, Flame, Zap, Volume2, VolumeX, Disc, Crown, Gamepad2, Play, Pause, SkipForward, Loader2, Star, Copy, Forward, Pin, PinOff, SlidersHorizontal, Edit3, Ghost, Search, Globe, ChevronUp, ChevronDown, ArrowDown, Lock, Unlock, ChevronLeft, ChevronRight, Bell, BellOff, CloudRain, Tv } from 'lucide-react';
 import MessageItem from './MessageItem';
 import ChatInputCapsule from './ChatInputCapsule';
 import ChatMusicPlayerBar from './ChatMusicPlayerBar';
@@ -6961,7 +6961,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 setShowAppsFolderModal(true);
               }}
               className="chat-apps-folder-btn chat-neon-app-folder"
-              title="Apps & Games (Arrow Battle, Drawboard, Music)"
+              title="Apps & Games (Games, Drawboard, Music, Theatre)"
               style={{
                 width: '34px',
                 height: '34px',
@@ -7018,18 +7018,18 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               }}>
                 <Music size={7} color="#fff" />
               </div>
-              {/* Mini App 4: Sparks / Live */}
+              {/* Mini App 4: Theatre */}
               <div style={{
                 width: '11px',
                 height: '11px',
                 borderRadius: '3px',
-                background: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
+                background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 0 5px rgba(139, 92, 246, 0.6)'
+                boxShadow: '0 0 5px rgba(244, 63, 94, 0.6)'
               }}>
-                <Sparkles size={7} color="#fff" />
+                <Tv size={7} color="#fff" />
               </div>
             </button>
 
@@ -8519,10 +8519,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             onOpenCreatePoll={() => setShowCreatePoll(true)}
             onOpenScheduleModal={() => setShowScheduleModal(true)}
             onToggleTranslateBar={() => setShowTranslateBar(prev => !prev)}
-            onOpenWatchParty={() => {
-              setWatchPartyInitialUrl('');
-              setShowWatchParty(true);
-            }}
             isAutoTranslateActive={isAutoTranslateActive}
           />
 
@@ -9064,7 +9060,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             {appsFolderView === 'main' ? (
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
+                gridTemplateColumns: 'repeat(2, 1fr)',
                 gap: '14px 10px',
                 textAlign: 'center'
               }}>
@@ -9198,6 +9194,47 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                   </div>
                   <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-main)', lineHeight: 1.2 }}>
                     Music {!user?.isPro ? '👑' : ''}
+                  </span>
+                </button>
+
+                {/* App 4: Theatre (Watch Party) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAppsFolderModal(false);
+                    setWatchPartyInitialUrl('');
+                    setShowWatchParty(true);
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '6px 4px',
+                    borderRadius: '16px',
+                    transition: 'transform 0.18s ease'
+                  }}
+                  onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-3px)'}
+                  onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
+                >
+                  <div style={{
+                    width: '54px',
+                    height: '54px',
+                    borderRadius: '17px',
+                    background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#fff',
+                    boxShadow: '0 6px 16px rgba(244, 63, 94, 0.42)',
+                    marginBottom: '7px'
+                  }}>
+                    <Tv size={26} />
+                  </div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-main)', lineHeight: 1.2 }}>
+                    Theatre
                   </span>
                 </button>
               </div>

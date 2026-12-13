@@ -1286,6 +1286,83 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useBackHandler(() => setSearchQuery(''), Boolean(searchQuery));
   const topMenuRef = useRef(null);
   const switchAccountMenuRef = useRef(null);
+  const dpTapTimerRef = useRef(null);
+  const dpLastTapRef = useRef(0);
+  const nameTapTimerRef = useRef(null);
+  const nameLastTapRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (dpTapTimerRef.current) clearTimeout(dpTapTimerRef.current);
+      if (nameTapTimerRef.current) clearTimeout(nameTapTimerRef.current);
+    };
+  }, []);
+
+  const handleQuickDoubleTapSwitch = useCallback(() => {
+    const switchable = (savedAccounts || []).filter(a => a && a.token);
+    if (switchable.length > 1) {
+      const currentIdx = switchable.findIndex(
+        a => a.id === user?.id || a.username === user?.username
+      );
+      const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % switchable.length : 0;
+      const candidate = switchable[nextIdx];
+      const fallback = switchable.find(a => a.id !== user?.id && a.username !== user?.username);
+      const target = (candidate && candidate.id !== user?.id && candidate.username !== user?.username)
+        ? candidate
+        : fallback;
+      if (target) {
+        switchAccount(target.id);
+        setShowSwitchAccountMenu(false);
+        setShowTopMenu(false);
+        return;
+      }
+    }
+    setShowSwitchAccountMenu(true);
+    setShowTopMenu(false);
+  }, [savedAccounts, user?.id, user?.username, switchAccount]);
+
+  const handleOwnDpTap = useCallback((e) => {
+    e.stopPropagation();
+    const now = Date.now();
+    if (now - dpLastTapRef.current < 260) {
+      dpLastTapRef.current = 0;
+      if (dpTapTimerRef.current) {
+        clearTimeout(dpTapTimerRef.current);
+        dpTapTimerRef.current = null;
+      }
+      handleQuickDoubleTapSwitch();
+      return;
+    }
+    dpLastTapRef.current = now;
+    if (dpTapTimerRef.current) clearTimeout(dpTapTimerRef.current);
+    dpTapTimerRef.current = setTimeout(() => {
+      dpTapTimerRef.current = null;
+      dpLastTapRef.current = 0;
+      onOpenFullDp && onOpenFullDp(user?.avatar, user?.displayName || user?.username, user?.username);
+    }, 250);
+  }, [handleQuickDoubleTapSwitch, onOpenFullDp, user?.avatar, user?.displayName, user?.username]);
+
+  const handleNameChipTap = useCallback((e) => {
+    e.stopPropagation();
+    const now = Date.now();
+    if (now - nameLastTapRef.current < 260) {
+      nameLastTapRef.current = 0;
+      if (nameTapTimerRef.current) {
+        clearTimeout(nameTapTimerRef.current);
+        nameTapTimerRef.current = null;
+      }
+      handleQuickDoubleTapSwitch();
+      return;
+    }
+    nameLastTapRef.current = now;
+    if (nameTapTimerRef.current) clearTimeout(nameTapTimerRef.current);
+    nameTapTimerRef.current = setTimeout(() => {
+      nameTapTimerRef.current = null;
+      nameLastTapRef.current = 0;
+      setShowSwitchAccountMenu(prev => !prev);
+      setShowTopMenu(false);
+    }, 250);
+  }, [handleQuickDoubleTapSwitch]);
   const activeChatRef = React.useRef(activeChat);
   const lastRevalidateRef = useRef(0);
   useEffect(() => {
@@ -3421,12 +3498,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               <div
                 className={getProAuraRingClass(myAura, user?.isPro)}
                 style={{ position: 'relative', flexShrink: 0 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenFullDp && onOpenFullDp(user?.avatar, user?.displayName || user?.username, user?.username);
-              }}
-              title="Click to view full photo"
-            >
+                onClick={handleOwnDpTap}
+                title="Tap to view photo • Double-tap to switch account"
+              >
               {user?.hasKingCrown ? (
                 <div
                   style={{
@@ -3510,34 +3584,34 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
           <div
             ref={switchAccountMenuRef}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowSwitchAccountMenu(prev => !prev);
-              setShowTopMenu(false);
-            }}
-            title="Switch Account"
+            onClick={(e) => e.stopPropagation()}
             style={{ flex: 1, minWidth: 0, paddingRight: '2px', position: 'relative', cursor: 'pointer' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'nowrap' }}>
-              <h3 style={{ fontSize: '0.95rem', fontWeight: 700, margin: 0, color: 'var(--text-main)', letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {user?.displayName || user?.username || 'PulseChat'}
-              </h3>
-              {user?.isPro && (
-                <PulseVipBadge size={15} showLabel={false} />
-              )}
-              <ChevronDown
-                size={14}
-                style={{
-                  color: 'var(--text-muted)',
-                  flexShrink: 0,
-                  transform: showSwitchAccountMenu ? 'rotate(180deg)' : 'rotate(0deg)',
-                  transition: 'transform 0.16s ease'
-                }}
-              />
+            <div
+              onClick={handleNameChipTap}
+              title="Tap to switch account • Double-tap for quick switch"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'nowrap' }}>
+                <h3 style={{ fontSize: '0.95rem', fontWeight: 700, margin: 0, color: 'var(--text-main)', letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {user?.displayName || user?.username || 'PulseChat'}
+                </h3>
+                {user?.isPro && (
+                  <PulseVipBadge size={15} showLabel={false} />
+                )}
+                <ChevronDown
+                  size={14}
+                  style={{
+                    color: 'var(--text-muted)',
+                    flexShrink: 0,
+                    transform: showSwitchAccountMenu ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.16s ease'
+                  }}
+                />
+              </div>
+              <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <span>@{user?.username}</span>
+              </p>
             </div>
-            <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <span>@{user?.username}</span>
-            </p>
 
             {/* Quick Switch Account Dropdown (Opened from Topbar Name) */}
             {showSwitchAccountMenu && (

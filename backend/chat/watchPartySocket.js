@@ -44,6 +44,23 @@ function isValidYouTubeId(id) {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id.trim());
 }
 
+function sanitizeMediaUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === 'http:' || u.protocol === 'https:') {
+      return u.toString();
+    }
+  } catch (_) {}
+  return '';
+}
+
+function sanitizeSourceKind(kind) {
+  return ['youtube', 'video', 'iframe', 'local'].includes(kind) ? kind : 'youtube';
+}
+
 function clampPosition(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n < 0) return 0;
@@ -76,7 +93,9 @@ function buildPublicRoomState(room, extra = {}) {
   }));
   return {
     roomId: room.roomId,
+    sourceKind: room.sourceKind || (room.videoId ? 'youtube' : ''),
     videoId: room.videoId || '',
+    mediaUrl: room.mediaUrl || '',
     videoTitle: room.videoTitle || '',
     isPlaying: Boolean(room.isPlaying),
     positionSec: Number(computeEffectivePositionSec(room, nowMs).toFixed(3)),
@@ -158,6 +177,10 @@ function registerWatchPartySocket(io, socket) {
       const actorName = String(userObj.displayName || userObj.name || userObj.username || 'Viewer').slice(0, 32);
       const actorAvatar = typeof userObj.avatar === 'string' && userObj.avatar.length <= 2000 ? userObj.avatar : '';
       const initialVid = isValidYouTubeId(payload.initialVideoId) ? payload.initialVideoId.trim() : '';
+      const initialMediaUrl = sanitizeMediaUrl(payload.initialMediaUrl);
+      const initialKind = initialVid
+        ? 'youtube'
+        : (initialMediaUrl ? sanitizeSourceKind(payload.initialSourceKind || 'video') : '');
 
       const targetChatId = payload.chatId ? String(payload.chatId).trim() : '';
       const targetPartnerId = payload.partnerId ? String(payload.partnerId).trim() : '';
@@ -165,9 +188,11 @@ function registerWatchPartySocket(io, socket) {
       if (!room) {
         room = {
           roomId,
+          sourceKind: initialKind,
           videoId: initialVid,
+          mediaUrl: initialVid ? '' : initialMediaUrl,
           videoTitle: String(payload.videoTitle || '').slice(0, 120),
-          isPlaying: Boolean(initialVid && payload.autoPlay),
+          isPlaying: Boolean((initialVid || initialMediaUrl) && payload.autoPlay),
           positionSec: 0,
           playbackRate: 1,
           lastSyncServerMs: Date.now(),
@@ -179,8 +204,10 @@ function registerWatchPartySocket(io, socket) {
         };
         ephemeralWatchRooms.set(roomId, room);
       } else {
-        if (!room.videoId && initialVid) {
+        if (!room.videoId && !room.mediaUrl && (initialVid || initialMediaUrl)) {
+          room.sourceKind = initialKind;
           room.videoId = initialVid;
+          room.mediaUrl = initialVid ? '' : initialMediaUrl;
           if (payload.autoPlay) {
             room.isPlaying = true;
             room.lastSyncServerMs = Date.now();
@@ -251,8 +278,27 @@ function registerWatchPartySocket(io, socket) {
       const participant = room.participants.get(socket.id);
 
       if (action === 'load') {
-        if (!isValidYouTubeId(payload.videoId)) return;
-        room.videoId = payload.videoId.trim();
+        const kind = sanitizeSourceKind(payload.sourceKind);
+        const ytId = isValidYouTubeId(payload.videoId) ? payload.videoId.trim() : '';
+        const safeUrl = sanitizeMediaUrl(payload.mediaUrl);
+
+        if (kind === 'youtube') {
+          if (!ytId) return;
+          room.sourceKind = 'youtube';
+          room.videoId = ytId;
+          room.mediaUrl = '';
+        } else if (kind === 'video' || kind === 'iframe') {
+          if (!safeUrl) return;
+          room.sourceKind = kind;
+          room.videoId = '';
+          room.mediaUrl = safeUrl;
+        } else if (kind === 'local') {
+          room.sourceKind = 'local';
+          room.videoId = '';
+          room.mediaUrl = '';
+        } else {
+          return;
+        }
         room.videoTitle = String(payload.videoTitle || '').slice(0, 120);
         room.positionSec = clampPosition(payload.positionSec || 0);
         room.isPlaying = Boolean(payload.isPlaying);
