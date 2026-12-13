@@ -429,6 +429,45 @@ function registerWatchPartySocket(io, socket) {
     } catch (_) {}
   });
 
+  // Ephemeral chunk relay fallback when mobile CGNAT/firewall blocks WebRTC P2P DataChannel (0 DB/disk storage)
+  socket.on('watch_party_file_relay', (payload = {}, callback) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) {
+        if (typeof callback === 'function') callback({ ok: false });
+        return;
+      }
+      const room = ephemeralWatchRooms.get(roomId);
+      if (!room || !room.participants.has(socket.id)) {
+        if (typeof callback === 'function') callback({ ok: false });
+        return;
+      }
+
+      const toSocketId = payload.toSocketId ? String(payload.toSocketId).trim() : '';
+      const relayMsg = {
+        roomId,
+        fromSocketId: socket.id,
+        kind: String(payload.kind || ''),
+        fileId: String(payload.fileId || ''),
+        name: payload.name ? String(payload.name).slice(0, 120) : undefined,
+        mimeType: payload.mimeType ? String(payload.mimeType).slice(0, 64) : undefined,
+        size: typeof payload.size === 'number' ? payload.size : undefined,
+        totalChunks: typeof payload.totalChunks === 'number' ? payload.totalChunks : undefined,
+        seq: typeof payload.seq === 'number' ? payload.seq : undefined,
+        chunk: payload.chunk
+      };
+
+      if (toSocketId && room.participants.has(toSocketId)) {
+        io.to(toSocketId).emit('watch_party_file_relay', relayMsg);
+      } else {
+        socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_file_relay', relayMsg);
+      }
+      if (typeof callback === 'function') callback({ ok: true });
+    } catch (_) {
+      if (typeof callback === 'function') callback({ ok: false });
+    }
+  });
+
   socket.on('watch_party_media_state', (payload = {}) => {
     try {
       const roomId = sanitizeRoomId(payload.roomId);
