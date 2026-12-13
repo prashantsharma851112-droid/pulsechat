@@ -1781,6 +1781,7 @@ function MessageItem({
         alignSelf: isMine ? 'flex-end' : 'flex-start',
         maxWidth: '78%',
         minWidth: message.pollData ? '230px' : '68px',
+        marginBottom: (message.reactions && Object.values(message.reactions).some(u => Array.isArray(u) && u.length > 0)) ? '14px' : undefined,
         position: 'relative',
         cursor: (isMultiSelectMode || isInActionSelectionMode) ? 'pointer' : 'default',
         touchAction: isInActionSelectionMode ? 'auto' : 'pan-y',
@@ -2967,39 +2968,6 @@ function MessageItem({
         })()}
 
 
-        {/* Emoji Reactions display bar */}
-        {message.reactions && Object.keys(message.reactions).length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px' }}>
-            {Object.entries(message.reactions).map(([emoji, userIds]) => {
-              if (!Array.isArray(userIds) || userIds.length === 0) return null;
-              const hasReacted = userIds.includes(currentUser?.id);
-              return (
-                <button
-                  key={emoji}
-                  onClick={(e) => { e.stopPropagation(); handleReact(emoji); }}
-                  style={{
-                    background: hasReacted ? 'var(--accent)' : 'rgba(0,0,0,0.25)',
-                    color: '#fff',
-                    border: hasReacted ? '1px solid #fff' : '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '12px',
-                    padding: '2px 8px',
-                    fontSize: '0.75rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title={hasReacted ? 'Click to remove reaction' : 'Click to add reaction'}
-                >
-                  <span>{emoji}</span>
-                  <span style={{ fontWeight: 600, fontSize: '0.7rem' }}>{userIds.length}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Timestamp & Ticks (hidden for pure media, gift stickers, and 3D text) */}
         {message.type !== 'gift' && message.type !== '3d_text' && !isPureMedia && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.25rem', marginTop: '0.35rem', fontSize: '0.68rem', opacity: 0.75 }}>
@@ -3052,6 +3020,63 @@ function MessageItem({
           </div>
         )}
       </div>
+
+      {/* Outside Bottom-Corner Floating Emoji Reactions */}
+      {(() => {
+        const reactionEntries = message.reactions
+          ? Object.entries(message.reactions).filter(([, userIds]) => Array.isArray(userIds) && userIds.length > 0)
+          : [];
+        if (reactionEntries.length === 0) return null;
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '-12px',
+              [isMine ? 'right' : 'left']: '8px',
+              display: 'inline-flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '3px',
+              zIndex: 8,
+              transform: `translateX(${dragX}px)`,
+              transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)'
+            }}
+          >
+            {reactionEntries.map(([emoji, userIds]) => {
+              const hasReacted = userIds.includes(currentUser?.id) || userIds.includes(currentUser?._id);
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); handleReact(emoji); }}
+                  style={{
+                    background: hasReacted ? 'var(--accent)' : 'var(--bg-sidebar, #1e293b)',
+                    color: hasReacted ? '#fff' : 'var(--text-main, #f8fafc)',
+                    border: hasReacted ? '1.5px solid var(--bg-chat, #0f172a)' : '1px solid var(--border, rgba(255,255,255,0.18))',
+                    borderRadius: '999px',
+                    padding: '2px 7px',
+                    height: '22px',
+                    fontSize: '0.74rem',
+                    lineHeight: 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.28)',
+                    transition: 'transform 0.12s ease'
+                  }}
+                  title={hasReacted ? 'Click to remove reaction' : 'Click to add reaction'}
+                >
+                  <span>{emoji}</span>
+                  {userIds.length > 1 && (
+                    <span style={{ fontWeight: 700, fontSize: '0.68rem' }}>{userIds.length}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* WhatsApp-Style Floating Quick Reaction Bar above message */}
       {isSelectedForAction && actionSelectedCount <= 1 && (
