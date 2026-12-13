@@ -13,6 +13,11 @@ import {
   Camera
 } from 'lucide-react';
 import { useBackHandler } from '../../utils/backNavigation';
+import {
+  getSnapFaceLandmarker,
+  detectMediaPipeFaces,
+  matchAndSmoothFaces
+} from '../../utils/snapFaceTracker';
 
 /**
  * Color / Mood Lenses (GPU-composited via CSS filter during live preview = 0ms CPU overhead!)
@@ -34,6 +39,8 @@ const COLOR_FILTERS = [
 const FACE_FILTERS = [
   { id: 'none', name: 'Clean', emoji: '📷' },
   { id: 'dog', name: 'Puppy', emoji: '🐶' },
+  { id: 'rainbow', name: 'Rainbow', emoji: '🌈' },
+  { id: 'butterfly', name: 'Butterflies', emoji: '🦋' },
   { id: 'bunny', name: 'Bunny', emoji: '🐰' },
   { id: 'cat', name: 'Kitty', emoji: '🐱' },
   { id: 'crown', name: 'Flower Crown', emoji: '👑' },
@@ -67,106 +74,6 @@ function getEmojiSprite(emoji) {
   return c;
 }
 
-let _cachedSkinBufSize = 0;
-let _cachedSkinMask = null;
-let _cachedSkinVisited = null;
-
-/**
- * Pure-JS fallback YCbCr Multi-Face Detector when window.FaceDetector is unavailable.
- * Reuses pre-allocated typed buffers (~0.6ms CPU time) to avoid GC stutter on mobile.
- */
-function detectFacesSkinHeuristic(ctx, width, height) {
-  try {
-    const imgData = ctx.getImageData(0, 0, width, height);
-    const data = imgData.data;
-    const totalPixels = width * height;
-    if (_cachedSkinBufSize !== totalPixels || !_cachedSkinMask || !_cachedSkinVisited) {
-      _cachedSkinMask = new Uint8Array(totalPixels);
-      _cachedSkinVisited = new Uint8Array(totalPixels);
-      _cachedSkinBufSize = totalPixels;
-    } else {
-      _cachedSkinMask.fill(0);
-      _cachedSkinVisited.fill(0);
-    }
-    const mask = _cachedSkinMask;
-
-    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      const y = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (y > 42 && cb >= 77 && cb <= 129 && cr >= 131 && cr <= 176) {
-        mask[p] = 1;
-      }
-    }
-
-    const visited = _cachedSkinVisited;
-    const boxes = [];
-    const stack = [];
-    const minPixels = Math.max(36, Math.floor(width * height * 0.012));
-
-    for (let py = 2; py < height - 2; py += 2) {
-      for (let px = 2; px < width - 2; px += 2) {
-        const startIdx = py * width + px;
-        if (!mask[startIdx] || visited[startIdx]) continue;
-
-        let minX = px, maxX = px, minY = py, maxY = py, count = 0;
-        stack.push(startIdx);
-        visited[startIdx] = 1;
-
-        while (stack.length > 0) {
-          const idx = stack.pop();
-          const cx = idx % width;
-          const cy = (idx - cx) / width;
-          count++;
-          if (cx < minX) minX = cx;
-          if (cx > maxX) maxX = cx;
-          if (cy < minY) minY = cy;
-          if (cy > maxY) maxY = cy;
-
-          const n0 = cx + 2 < width ? idx + 2 : -1;
-          const n1 = cx - 2 >= 0 ? idx - 2 : -1;
-          const n2 = cy + 2 < height ? idx + width * 2 : -1;
-          const n3 = cy - 2 >= 0 ? idx - width * 2 : -1;
-          if (n0 >= 0 && mask[n0] && !visited[n0]) { visited[n0] = 1; stack.push(n0); }
-          if (n1 >= 0 && mask[n1] && !visited[n1]) { visited[n1] = 1; stack.push(n1); }
-          if (n2 >= 0 && mask[n2] && !visited[n2]) { visited[n2] = 1; stack.push(n2); }
-          if (n3 >= 0 && mask[n3] && !visited[n3]) { visited[n3] = 1; stack.push(n3); }
-        }
-
-        const bw = maxX - minX;
-        const bh = maxY - minY;
-        const aspect = bh / Math.max(1, bw);
-        if (count >= minPixels / 4 && bw >= width * 0.09 && bh >= height * 0.12 && aspect >= 0.7 && aspect <= 2.2) {
-          boxes.push({
-            x: minX / width,
-            y: minY / height,
-            w: bw / width,
-            h: Math.min(bw * 1.25, bh) / height,
-            area: bw * bh
-          });
-        }
-      }
-    }
-
-    boxes.sort((a, b) => b.area - a.area);
-    return boxes.slice(0, 4).map((b) => ({
-      nx: b.x,
-      ny: b.y,
-      nw: b.w,
-      nh: b.h,
-      leftEye: { x: b.x + b.w * 0.32, y: b.y + b.h * 0.38 },
-      rightEye: { x: b.x + b.w * 0.68, y: b.y + b.h * 0.38 },
-      nose: { x: b.x + b.w * 0.5, y: b.y + b.h * 0.56 },
-      mouth: { x: b.x + b.w * 0.5, y: b.y + b.h * 0.76 }
-    }));
-  } catch (_) {
-    return [];
-  }
-}
-
 function drawRoundedRectPath(ctx, rx, ry, rw, rh, radii) {
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(rx, ry, rw, rh, radii);
@@ -185,106 +92,312 @@ function drawRoundedRectPath(ctx, rx, ry, rw, rh, radii) {
   ctx.quadraticCurveTo(rx, ry, rx + tl, ry);
 }
 
+function drawVectorHeart(ctx, hx, hy, size, fill) {
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  const s = size * 0.5;
+  ctx.moveTo(0, s * 0.72);
+  ctx.bezierCurveTo(-s * 1.15, s * 0.05, -s * 1.1, -s * 0.9, 0, -s * 0.35);
+  ctx.bezierCurveTo(s * 1.1, -s * 0.9, s * 1.15, s * 0.05, 0, s * 0.72);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function scaleFaceForZoom(face, zoomLevel) {
+  if (!zoomLevel || zoomLevel === 1) return face;
+  const sp = (pt) => pt ? ({ x: (pt.x - 0.5) * zoomLevel + 0.5, y: (pt.y - 0.5) * zoomLevel + 0.5 }) : pt;
+  return {
+    ...face,
+    nx: (face.nx - 0.5) * zoomLevel + 0.5,
+    ny: (face.ny - 0.5) * zoomLevel + 0.5,
+    nw: face.nw * zoomLevel,
+    nh: face.nh * zoomLevel,
+    forehead: sp(face.forehead),
+    chin: sp(face.chin),
+    leftTemple: sp(face.leftTemple),
+    rightTemple: sp(face.rightTemple),
+    leftCheek: sp(face.leftCheek),
+    rightCheek: sp(face.rightCheek),
+    leftEye: sp(face.leftEye),
+    rightEye: sp(face.rightEye),
+    nose: sp(face.nose),
+    noseBridge: sp(face.noseBridge),
+    upperLip: sp(face.upperLip),
+    lowerLip: sp(face.lowerLip),
+    mouthLeft: sp(face.mouthLeft),
+    mouthRight: sp(face.mouthRight),
+    mouth: sp(face.mouth)
+  };
+}
+
 /**
- * Draw an AR face filter onto the canvas without slow CPU shadowBlur passes.
+ * Compute exact object-fit: cover projection metrics so canvas overlay aligns pixel-for-pixel
+ * with the underlying <video> on any phone screen aspect ratio.
  */
-function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
-  const x = face.nx * canvasW;
-  const y = face.ny * canvasH;
-  const w = face.nw * canvasW;
-  const h = face.nh * canvasH;
-  const cx = x + w * 0.5;
-  const cy = y + h * 0.5;
+function computeCoverBox(vw, vh, cw, ch) {
+  if (!vw || !vh || !cw || !ch) {
+    return { drawW: cw || 1, drawH: ch || 1, offsetX: 0, offsetY: 0 };
+  }
+  const videoAR = vw / vh;
+  const boxAR = cw / ch;
+  if (videoAR > boxAR) {
+    const drawH = ch;
+    const drawW = ch * videoAR;
+    return { drawW, drawH, offsetX: (cw - drawW) * 0.5, offsetY: 0 };
+  }
+  const drawW = cw;
+  const drawH = cw / videoAR;
+  return { drawW, drawH, offsetX: 0, offsetY: (ch - drawH) * 0.5 };
+}
 
-  const leftEye = { x: face.leftEye.x * canvasW, y: face.leftEye.y * canvasH };
-  const rightEye = { x: face.rightEye.x * canvasW, y: face.rightEye.y * canvasH };
-  const nose = { x: face.nose.x * canvasW, y: face.nose.y * canvasH };
-  const mouth = { x: face.mouth.x * canvasW, y: face.mouth.y * canvasH };
+/**
+ * Draw an AR face filter anchored accurately to 478 facial landmarks and scaled proportionally to actual face size.
+ */
+function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec, coverBox = null) {
+  const { drawW, drawH, offsetX, offsetY } = coverBox || { drawW: canvasW, drawH: canvasH, offsetX: 0, offsetY: 0 };
+  const mapX = (nx) => offsetX + nx * drawW;
+  const mapY = (ny) => offsetY + ny * drawH;
+  const mapPt = (pt, fbX, fbY) => pt ? { x: mapX(pt.x), y: mapY(pt.y) } : { x: fbX, y: fbY };
 
-  const eyeDist = Math.max(w * 0.25, Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y));
+  const x = mapX(face.nx);
+  const y = mapY(face.ny);
+  const rawW = face.nw * drawW;
+  const rawH = face.nh * drawH;
+
+  const leftEye = mapPt(face.leftEye, x + rawW * 0.34, y + rawH * 0.38);
+  const rightEye = mapPt(face.rightEye, x + rawW * 0.66, y + rawH * 0.38);
+  const midEye = { x: (leftEye.x + rightEye.x) * 0.5, y: (leftEye.y + rightEye.y) * 0.5 };
+  const nose = mapPt(face.nose, x + rawW * 0.5, y + rawH * 0.56);
+  const noseBridge = mapPt(face.noseBridge, midEye.x, midEye.y);
+  const mouth = mapPt(face.mouth, x + rawW * 0.5, y + rawH * 0.76);
+  const upperLip = mapPt(face.upperLip, mouth.x, mouth.y);
+  const lowerLip = mapPt(face.lowerLip, mouth.x, mouth.y);
+  const mouthLeft = mapPt(face.mouthLeft, mouth.x - rawW * 0.16, mouth.y);
+  const mouthRight = mapPt(face.mouthRight, mouth.x + rawW * 0.16, mouth.y);
+  const forehead = mapPt(face.forehead, x + rawW * 0.5, y);
+  const chin = mapPt(face.chin, x + rawW * 0.5, y + rawH);
+  const leftTemple = mapPt(face.leftTemple, x, midEye.y);
+  const rightTemple = mapPt(face.rightTemple, x + rawW, midEye.y);
+  const leftCheek = mapPt(face.leftCheek, leftEye.x - rawW * 0.08, nose.y + rawH * 0.03);
+  const rightCheek = mapPt(face.rightCheek, rightEye.x + rawW * 0.08, nose.y + rawH * 0.03);
+
+  const eyeDist = Math.max(10, Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y));
+  const templeDist = Math.hypot(rightTemple.x - leftTemple.x, rightTemple.y - leftTemple.y);
+  const h = Math.max(eyeDist * 2.25, Math.hypot(chin.x - forehead.x, chin.y - forehead.y));
+  const w = Math.max(templeDist, eyeDist * 2.02, h * 0.72);
+  const mouthW = Math.max(eyeDist * 0.74, Math.hypot(mouthRight.x - mouthLeft.x, mouthRight.y - mouthLeft.y));
   const angle = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+  const cx = forehead.x;
+  const yaw = face.yaw || 0;
+  const mouthOpen = face.mouthOpen || 0;
+  const smile = face.smile || 0;
 
   ctx.save();
 
   switch (filterId) {
     case 'dog': {
-      ctx.save();
-      ctx.translate(cx, y + h * 0.05);
-      ctx.rotate(angle);
-      const earW = w * 0.28;
-      const earH = h * 0.42;
+      // Soft glowing cheeks
       [-1, 1].forEach((side) => {
-        ctx.save();
-        ctx.translate(side * w * 0.44, 0);
-        ctx.rotate(side * (0.28 + Math.sin(timeSec * 3.2) * 0.05));
-        ctx.fillStyle = '#8B5A2B';
+        const ck = side < 0 ? leftCheek : rightCheek;
+        const g = ctx.createRadialGradient(ck.x, ck.y, 1, ck.x, ck.y, w * 0.13);
+        g.addColorStop(0, 'rgba(251, 146, 160, 0.35)');
+        g.addColorStop(1, 'rgba(251, 146, 160, 0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.ellipse(0, earH * 0.3, earW * 0.52, earH * 0.58, 0, 0, Math.PI * 2);
+        ctx.arc(ck.x, ck.y, w * 0.13, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#D2A679';
+      });
+
+      // Floppy puppy ears pinned tightly at top temples, scaled to face size
+      [-1, 1].forEach((side) => {
+        const temple = side < 0 ? leftTemple : rightTemple;
+        const earAnchorX = temple.x * 0.62 + forehead.x * 0.38;
+        const earAnchorY = temple.y * 0.25 + forehead.y * 0.75;
+        ctx.save();
+        ctx.translate(earAnchorX, earAnchorY);
+        ctx.rotate(angle + side * (0.28 + Math.sin(timeSec * 3.4 + side) * 0.05));
+        const earW = w * 0.24;
+        const earH = h * 0.36;
+        const earGrad = ctx.createLinearGradient(0, 0, 0, earH * 0.8);
+        earGrad.addColorStop(0, '#9a6334');
+        earGrad.addColorStop(1, '#5c3618');
+        ctx.fillStyle = earGrad;
         ctx.beginPath();
-        ctx.ellipse(0, earH * 0.34, earW * 0.28, earH * 0.38, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, earH * 0.25, earW * 0.5, earH * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ddb082';
+        ctx.beginPath();
+        ctx.ellipse(0, earH * 0.3, earW * 0.27, earH * 0.35, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       });
-      ctx.restore();
 
+      // Glossy 3D puppy nose on exact nose tip
       ctx.save();
       ctx.translate(nose.x, nose.y);
       ctx.rotate(angle);
-      ctx.fillStyle = '#2b1b12';
+      const nW = w * 0.12;
+      const nH = w * 0.082;
+      const nGrad = ctx.createRadialGradient(-nW * 0.25, -nH * 0.25, 1, 0, 0, nW * 1.1);
+      nGrad.addColorStop(0, '#4b3022');
+      nGrad.addColorStop(1, '#1a0e08');
+      ctx.fillStyle = nGrad;
       ctx.beginPath();
-      ctx.ellipse(0, 0, w * 0.13, w * 0.09, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, nW, nH, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillStyle = 'rgba(255,255,255,0.68)';
       ctx.beginPath();
-      ctx.ellipse(-w * 0.04, -w * 0.03, w * 0.035, w * 0.02, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(-nW * 0.3, -nH * 0.32, nW * 0.28, nH * 0.22, -0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      const wag = Math.sin(timeSec * 6) * (w * 0.02);
+      // Animated puppy tongue sized cleanly to mouth width — pops out when mouth opens!
+      const tongueExtend = mouthOpen > 0.2 ? Math.min(1, (mouthOpen - 0.12) * 1.45) : 0.42;
+      const wag = Math.sin(timeSec * 8) * (mouthW * 0.04);
       ctx.save();
-      ctx.translate(mouth.x, mouth.y + h * 0.03);
+      ctx.translate(lowerLip.x, lowerLip.y);
       ctx.rotate(angle);
-      ctx.fillStyle = '#fb7185';
+      const tW = mouthW * 0.36;
+      const tLen = h * (0.11 + tongueExtend * 0.13) + Math.abs(wag);
+      const tGrad = ctx.createLinearGradient(0, 0, 0, tLen);
+      tGrad.addColorStop(0, '#fb7185');
+      tGrad.addColorStop(1, '#f43f5e');
+      ctx.fillStyle = tGrad;
       ctx.beginPath();
-      drawRoundedRectPath(ctx, -w * 0.09, 0, w * 0.18, h * 0.19 + Math.abs(wag), [4, 4, w * 0.09, w * 0.09]);
+      drawRoundedRectPath(ctx, -tW * 0.5, 0, tW, tLen, [3, 3, tW * 0.5, tW * 0.5]);
       ctx.fill();
-      ctx.strokeStyle = '#e11d48';
-      ctx.lineWidth = Math.max(1.5, w * 0.01);
+      ctx.strokeStyle = 'rgba(159, 18, 57, 0.55)';
+      ctx.lineWidth = Math.max(1.2, w * 0.008);
       ctx.beginPath();
       ctx.moveTo(0, 2);
-      ctx.lineTo(0, h * 0.13);
+      ctx.lineTo(0, tLen * 0.72);
       ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'rainbow': {
+      // Rosy Snapchat glow cheeks
+      [-1, 1].forEach((side) => {
+        const ck = side < 0 ? leftCheek : rightCheek;
+        const g = ctx.createRadialGradient(ck.x, ck.y, 1, ck.x, ck.y, w * 0.14);
+        g.addColorStop(0, 'rgba(251, 113, 133, 0.42)');
+        g.addColorStop(1, 'rgba(251, 113, 133, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(ck.x, ck.y, w * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Flowing Snapchat Rainbow stream scaled cleanly to mouth width!
+      const isMouthOpen = mouthOpen > 0.2;
+      const intensity = isMouthOpen ? Math.min(1, (mouthOpen - 0.1) * 1.6) : 0.22;
+      const streamH = h * (isMouthOpen ? 0.5 + intensity * 0.34 : 0.11);
+      const streamW = mouthW * 0.88;
+      const stripes = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#a855f7'];
+      ctx.save();
+      ctx.translate(mouth.x, mouth.y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = isMouthOpen ? 0.9 : 0.42;
+      const stripeW = streamW / stripes.length;
+      for (let s = 0; s < stripes.length; s++) {
+        const sx = -streamW * 0.5 + s * stripeW;
+        const wave = Math.sin(timeSec * 9 + s * 0.7) * (w * 0.012);
+        ctx.fillStyle = stripes[s];
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx + stripeW + 0.6, 0);
+        ctx.lineTo(sx + stripeW + 0.6 + wave, streamH);
+        ctx.lineTo(sx + wave, streamH);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#ffffff';
+      [-0.36, 0, 0.36].forEach((ox, idx) => {
+        ctx.beginPath();
+        ctx.arc(ox * streamW, idx === 1 ? 3 : 0, streamW * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+      break;
+    }
+
+    case 'butterfly': {
+      // Soft golden cheek glow
+      [-1, 1].forEach((side) => {
+        const ck = side < 0 ? leftCheek : rightCheek;
+        const g = ctx.createRadialGradient(ck.x, ck.y, 1, ck.x, ck.y, w * 0.14);
+        g.addColorStop(0, 'rgba(251, 191, 36, 0.32)');
+        g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(ck.x, ck.y, w * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      const bSprite = getEmojiSprite('🦋');
+      const gSprite = getEmojiSprite('✨');
+      ctx.save();
+      ctx.translate(forehead.x, forehead.y);
+      ctx.rotate(angle);
+      const pts = [
+        [-0.42, -0.06, 0.2],
+        [-0.22, -0.18, 0.25],
+        [0, -0.22, 0.3],
+        [0.22, -0.18, 0.25],
+        [0.42, -0.06, 0.2]
+      ];
+      pts.forEach(([ox, oy, sz], idx) => {
+        const flap = 0.85 + Math.sin(timeSec * 8 + idx * 1.1) * 0.16;
+        const hover = Math.sin(timeSec * 3.5 + idx) * (h * 0.025);
+        const bw = w * sz;
+        if (bSprite) {
+          ctx.save();
+          ctx.translate(ox * w, oy * h + hover);
+          ctx.scale(flap, 1);
+          ctx.drawImage(bSprite, -bw * 0.5, -bw * 0.5, bw, bw);
+          ctx.restore();
+        }
+        if (gSprite && idx % 2 === 0) {
+          const sw = w * 0.12;
+          ctx.drawImage(gSprite, ox * w * 1.15 - sw * 0.5, oy * h - hover - sw * 0.5, sw, sw);
+        }
+      });
       ctx.restore();
       break;
     }
 
     case 'bunny': {
       ctx.save();
-      ctx.translate(cx, y - h * 0.02);
+      ctx.translate(forehead.x + yaw * w * 0.04, forehead.y - h * 0.03);
       ctx.rotate(angle);
       [-1, 1].forEach((side) => {
         ctx.save();
-        ctx.translate(side * w * 0.25, 0);
+        ctx.translate(side * w * 0.24, 0);
         ctx.rotate(side * (0.14 + Math.sin(timeSec * 3.5 + side) * 0.06));
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.ellipse(0, -h * 0.28, w * 0.12, h * 0.34, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, -h * 0.26, w * 0.115, h * 0.32, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#fda4af';
         ctx.beginPath();
-        ctx.ellipse(0, -h * 0.26, w * 0.065, h * 0.23, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, -h * 0.24, w * 0.062, h * 0.21, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       });
       ctx.restore();
 
-      ctx.fillStyle = 'rgba(251, 113, 133, 0.36)';
-      ctx.beginPath();
-      ctx.ellipse(leftEye.x - eyeDist * 0.22, nose.y + h * 0.02, w * 0.11, w * 0.07, 0, 0, Math.PI * 2);
-      ctx.ellipse(rightEye.x + eyeDist * 0.22, nose.y + h * 0.02, w * 0.11, w * 0.07, 0, 0, Math.PI * 2);
-      ctx.fill();
+      [-1, 1].forEach((side) => {
+        const ck = side < 0 ? leftCheek : rightCheek;
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(ck.x, ck.y, w * 0.11, w * 0.07, angle, 0, Math.PI * 2);
+        ctx.fill();
+      });
 
       ctx.save();
       ctx.translate(nose.x, nose.y);
@@ -293,7 +406,7 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
       ctx.beginPath();
       ctx.ellipse(0, 0, w * 0.075, w * 0.055, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.88)';
       ctx.lineWidth = Math.max(1.5, w * 0.012);
       [-1, 1].forEach((side) => {
         [-0.12, 0.04, 0.2].forEach((dy) => {
@@ -309,16 +422,16 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
     case 'cat': {
       ctx.save();
-      ctx.translate(cx, y + h * 0.03);
+      ctx.translate(forehead.x + yaw * w * 0.04, forehead.y);
       ctx.rotate(angle);
       [-1, 1].forEach((side) => {
         ctx.save();
-        ctx.translate(side * w * 0.33, 0);
+        ctx.translate(side * w * 0.31, 0);
         ctx.rotate(side * 0.25);
         ctx.fillStyle = '#1e293b';
         ctx.beginPath();
         ctx.moveTo(-w * 0.14, 0);
-        ctx.lineTo(0, -h * 0.28);
+        ctx.lineTo(0, -h * 0.27);
         ctx.lineTo(w * 0.14, 0);
         ctx.closePath();
         ctx.fill();
@@ -326,7 +439,7 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
         ctx.fillStyle = '#fb7185';
         ctx.beginPath();
         ctx.moveTo(-w * 0.08, -h * 0.02);
-        ctx.lineTo(0, -h * 0.20);
+        ctx.lineTo(0, -h * 0.19);
         ctx.lineTo(w * 0.08, -h * 0.02);
         ctx.closePath();
         ctx.fill();
@@ -361,13 +474,13 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
     case 'crown': {
       ctx.save();
-      ctx.translate(cx, y + h * 0.02);
+      ctx.translate(forehead.x, forehead.y - h * 0.02);
       ctx.rotate(angle);
       const colors = ['#f472b6', '#fbbf24', '#ec4899', '#a855f7', '#fb7185'];
       for (let i = 0; i < 5; i++) {
         const ratio = (i / 4) - 0.5;
         const px = ratio * w * 0.85;
-        const py = Math.pow(ratio * 2, 2) * (h * 0.08) - h * 0.06 + Math.sin(timeSec * 3 + i) * 3;
+        const py = Math.pow(ratio * 2, 2) * (h * 0.07) - h * 0.04 + Math.sin(timeSec * 3 + i) * 2.5;
         const r = i === 2 ? w * 0.095 : w * 0.075;
         ctx.fillStyle = colors[i];
         for (let p = 0; p < 5; p++) {
@@ -383,30 +496,31 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
       }
       ctx.restore();
 
-      ctx.fillStyle = 'rgba(244, 114, 182, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(leftEye.x - eyeDist * 0.16, nose.y, w * 0.1, w * 0.065, 0, 0, Math.PI * 2);
-      ctx.ellipse(rightEye.x + eyeDist * 0.16, nose.y, w * 0.1, w * 0.065, 0, 0, Math.PI * 2);
-      ctx.fill();
+      [-1, 1].forEach((side) => {
+        const ck = side < 0 ? leftCheek : rightCheek;
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(ck.x, ck.y, w * 0.1, w * 0.065, angle, 0, Math.PI * 2);
+        ctx.fill();
+      });
       break;
     }
 
     case 'shades': {
-      const midX = (leftEye.x + rightEye.x) * 0.5;
-      const midY = (leftEye.y + rightEye.y) * 0.5;
       ctx.save();
-      ctx.translate(midX, midY);
+      ctx.translate(midEye.x, midEye.y);
       ctx.rotate(angle);
 
-      const lensW = eyeDist * 0.85;
-      const lensH = lensW * 0.64;
-      const gap = eyeDist * 0.18;
+      const frameW = Math.min(w * 0.94, eyeDist * 2.02);
+      const gap = frameW * 0.1;
+      const lensW = (frameW - gap) * 0.5;
+      const lensH = lensW * 0.6;
 
       ctx.strokeStyle = '#111827';
-      ctx.lineWidth = Math.max(3, w * 0.025);
+      ctx.lineWidth = Math.max(2.5, w * 0.02);
       ctx.beginPath();
-      ctx.moveTo(-gap * 0.6, -lensH * 0.15);
-      ctx.lineTo(gap * 0.6, -lensH * 0.15);
+      ctx.moveTo(-gap * 0.65, -lensH * 0.15);
+      ctx.lineTo(gap * 0.65, -lensH * 0.15);
       ctx.stroke();
 
       [-1, 1].forEach((side) => {
@@ -417,60 +531,57 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
         grad.addColorStop(1, '#312e81');
         ctx.fillStyle = grad;
         ctx.beginPath();
-        drawRoundedRectPath(ctx, lx - lensW / 2, -lensH / 2, lensW, lensH, [6, 6, lensW * 0.35, lensW * 0.35]);
+        drawRoundedRectPath(ctx, lx - lensW / 2, -lensH / 2, lensW, lensH, [5, 5, lensW * 0.34, lensW * 0.34]);
         ctx.fill();
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = Math.max(2, w * 0.018);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.lineWidth = Math.max(2, w * 0.015);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+        ctx.lineWidth = Math.max(1.5, w * 0.012);
         ctx.beginPath();
         ctx.moveTo(lx - lensW * 0.25, -lensH * 0.25);
         ctx.lineTo(lx + lensW * 0.05, lensH * 0.25);
         ctx.stroke();
-        ctx.strokeStyle = '#111827';
-        ctx.lineWidth = Math.max(3, w * 0.025);
       });
       ctx.restore();
       break;
     }
 
     case 'love': {
-      const pulse = 1 + Math.sin(timeSec * 5) * 0.1;
-      const heartSize = eyeDist * 0.56 * pulse;
-      const heartSprite = getEmojiSprite('❤️');
+      const pulse = 1 + Math.sin(timeSec * 5) * 0.08 + smile * 0.1;
+      const heartSize = eyeDist * 0.48 * pulse;
       [leftEye, rightEye].forEach((pt) => {
         ctx.save();
         ctx.translate(pt.x, pt.y);
         ctx.rotate(angle);
-        if (heartSprite) {
-          ctx.drawImage(heartSprite, -heartSize * 0.5, -heartSize * 0.5, heartSize, heartSize);
-        }
+        drawVectorHeart(ctx, 0, 0, heartSize, '#f43f5e');
+        drawVectorHeart(ctx, -heartSize * 0.12, -heartSize * 0.1, heartSize * 0.3, 'rgba(255,255,255,0.45)');
         ctx.restore();
       });
 
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
-      ctx.beginPath();
-      ctx.ellipse(leftEye.x - eyeDist * 0.15, nose.y + h * 0.02, w * 0.09, w * 0.055, 0, 0, Math.PI * 2);
-      ctx.ellipse(rightEye.x + eyeDist * 0.15, nose.y + h * 0.02, w * 0.09, w * 0.055, 0, 0, Math.PI * 2);
-      ctx.fill();
+      [-1, 1].forEach((side) => {
+        const ck = side < 0 ? leftCheek : rightCheek;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.3)';
+        ctx.beginPath();
+        ctx.ellipse(ck.x, ck.y, w * 0.095, w * 0.058, angle, 0, Math.PI * 2);
+        ctx.fill();
+      });
       break;
     }
 
     case 'cyber_visor': {
-      const midX = (leftEye.x + rightEye.x) * 0.5;
-      const midY = (leftEye.y + rightEye.y) * 0.5;
       ctx.save();
-      ctx.translate(midX, midY);
+      ctx.translate(midEye.x, midEye.y);
       ctx.rotate(angle);
 
-      const vw = eyeDist * 2.15;
-      const vh = eyeDist * 0.55;
+      const vw = Math.min(w * 0.96, eyeDist * 2.04);
+      const vh = eyeDist * 0.52;
       const grad = ctx.createLinearGradient(-vw / 2, 0, vw / 2, 0);
       grad.addColorStop(0, 'rgba(6, 182, 212, 0.72)');
       grad.addColorStop(0.5, 'rgba(168, 85, 247, 0.78)');
       grad.addColorStop(1, 'rgba(236, 72, 153, 0.72)');
 
-      // Lightweight double-stroke outer glow (replaces slow CPU shadowBlur)
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(-vw * 0.5, -vh * 0.45);
@@ -481,11 +592,11 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
       ctx.fill();
 
       ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
-      ctx.lineWidth = Math.max(6, w * 0.03);
+      ctx.lineWidth = Math.max(5, w * 0.026);
       ctx.stroke();
 
       ctx.strokeStyle = '#67e8f9';
-      ctx.lineWidth = Math.max(2, w * 0.014);
+      ctx.lineWidth = Math.max(2, w * 0.013);
       ctx.stroke();
 
       const scanX = Math.sin(timeSec * 4) * (vw * 0.35);
@@ -500,11 +611,10 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
     }
 
     case 'angel': {
-      const hover = Math.sin(timeSec * 3) * (h * 0.025);
+      const hover = Math.sin(timeSec * 3) * (h * 0.02);
       ctx.save();
-      ctx.translate(cx, y - h * 0.14 + hover);
+      ctx.translate(forehead.x, forehead.y - h * 0.16 + hover);
       ctx.rotate(angle);
-      // Fast double-stroke halo glow
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.32)';
       ctx.lineWidth = Math.max(10, w * 0.085);
       ctx.beginPath();
@@ -524,11 +634,11 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
     case 'devil': {
       ctx.save();
-      ctx.translate(cx, y + h * 0.02);
+      ctx.translate(forehead.x, forehead.y);
       ctx.rotate(angle);
       [-1, 1].forEach((side) => {
         ctx.save();
-        ctx.translate(side * w * 0.28, 0);
+        ctx.translate(side * w * 0.26, 0);
         ctx.fillStyle = '#dc2626';
         ctx.beginPath();
         ctx.moveTo(-w * 0.08 * side, 0);
@@ -547,23 +657,24 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
     case 'mustache': {
       ctx.save();
-      ctx.translate(nose.x, (nose.y + mouth.y) * 0.5);
+      ctx.translate(nose.x * 0.42 + upperLip.x * 0.58, nose.y * 0.38 + upperLip.y * 0.62);
       ctx.rotate(angle);
       ctx.fillStyle = '#1f2937';
+      const stacheScale = mouthW * 2.25;
       [-1, 1].forEach((side) => {
         ctx.beginPath();
-        ctx.moveTo(0, -w * 0.02);
-        ctx.bezierCurveTo(side * w * 0.08, -w * 0.09, side * w * 0.22, 0, side * w * 0.24, -w * 0.06);
-        ctx.bezierCurveTo(side * w * 0.22, w * 0.06, side * w * 0.06, w * 0.05, 0, w * 0.02);
+        ctx.moveTo(0, -stacheScale * 0.02);
+        ctx.bezierCurveTo(side * stacheScale * 0.08, -stacheScale * 0.09, side * stacheScale * 0.22, 0, side * stacheScale * 0.24, -stacheScale * 0.06);
+        ctx.bezierCurveTo(side * stacheScale * 0.22, stacheScale * 0.06, side * stacheScale * 0.06, stacheScale * 0.05, 0, stacheScale * 0.02);
         ctx.fill();
       });
       ctx.restore();
 
       ctx.save();
       ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = Math.max(2.5, w * 0.02);
+      ctx.lineWidth = Math.max(2, w * 0.018);
       ctx.beginPath();
-      ctx.arc(rightEye.x, rightEye.y, eyeDist * 0.34, 0, Math.PI * 2);
+      ctx.arc(rightEye.x, rightEye.y, eyeDist * 0.28, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
       break;
@@ -571,7 +682,7 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
     case 'party': {
       ctx.save();
-      ctx.translate(cx, y - h * 0.02);
+      ctx.translate(forehead.x, forehead.y - h * 0.03);
       ctx.rotate(angle + 0.12);
       const hatGrad = ctx.createLinearGradient(0, -h * 0.42, 0, 0);
       hatGrad.addColorStop(0, '#ec4899');
@@ -593,13 +704,13 @@ function drawFaceFilterOverlay(ctx, filterId, face, canvasW, canvasH, timeSec) {
 
       const sparkSprite = getEmojiSprite('✨');
       const partySprite = getEmojiSprite('🎉');
-      const sSize = Math.round(w * 0.16);
-      const sparkOffsets = [[-0.55, -0.2], [0.55, -0.25], [-0.45, 0.35], [0.5, 0.3]];
+      const sSize = Math.round(w * (0.16 + smile * 0.04));
+      const sparkOffsets = [[-0.55, -0.1], [0.55, -0.15], [-0.45, 0.45], [0.5, 0.4]];
       sparkOffsets.forEach(([ox, oy], idx) => {
-        const bounce = Math.sin(timeSec * 4 + idx) * 6;
+        const bounce = Math.sin(timeSec * 4.5 + idx) * 6;
         const spr = idx % 2 === 0 ? sparkSprite : partySprite;
         if (spr) {
-          ctx.drawImage(spr, cx + ox * w - sSize * 0.5, cy + oy * h + bounce - sSize * 0.5, sSize, sSize);
+          ctx.drawImage(spr, cx + ox * w - sSize * 0.5, forehead.y + oy * h + bounce - sSize * 0.5, sSize, sSize);
         }
       });
       break;
@@ -623,7 +734,6 @@ export default function SnapCameraModal({
   const isVibeMode = mode === 'vibe';
   const videoRef = useRef(null);
   const arCanvasRef = useRef(null);
-  const detectCanvasRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const detectorTimerRef = useRef(null);
@@ -644,6 +754,7 @@ export default function SnapCameraModal({
   const [activeFaceFilters, setActiveFaceFilters] = useState(['dog']);
   const activeFaceFiltersRef = useRef(['dog']);
   const [detectedCount, setDetectedCount] = useState(0);
+  const [trackerStatus, setTrackerStatus] = useState('loading');
 
   useEffect(() => {
     flashEnabledRef.current = flashEnabled;
@@ -794,55 +905,87 @@ export default function SnapCameraModal({
 
   const hasActiveAR = activeFaceFilters.some((f) => f !== 'none');
 
-  // Adaptive Multi-Face Detection Loop (ONLY runs when AR filter is active & tab visible)
+  // High-Accuracy Neural Multi-Face Landmark Tracking Loop (MediaPipe FaceLandmarker)
   useEffect(() => {
     if (!isOpen || capturedSnap || cameraError || !hasActiveAR) {
+      smoothedFacesRef.current = [];
       setDetectedCount(0);
       return;
     }
 
     let cancelled = false;
+    let missStreak = 0;
+    let mediaPipeFailed = false;
     let nativeDetector = null;
-    if (typeof window !== 'undefined' && 'FaceDetector' in window) {
-      try {
-        nativeDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 6 });
-      } catch (_) {
-        nativeDetector = null;
-      }
-    }
+    let detectIntervalMs = 34;
 
-    if (!detectCanvasRef.current) {
-      detectCanvasRef.current = document.createElement('canvas');
-    }
+    smoothedFacesRef.current = [];
+    setDetectedCount(0);
+    setTrackerStatus('loading');
+    getSnapFaceLandmarker()
+      .then(() => {
+        if (!cancelled) setTrackerStatus('ready');
+      })
+      .catch(() => {
+        mediaPipeFailed = true;
+        if (typeof window !== 'undefined' && 'FaceDetector' in window) {
+          try {
+            nativeDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 4 });
+            if (!cancelled) setTrackerStatus('ready');
+          } catch (_) {
+            nativeDetector = null;
+            if (!cancelled) setTrackerStatus('error');
+          }
+        } else if (!cancelled) {
+          setTrackerStatus('error');
+        }
+      });
 
-    const scheduleNext = () => {
+    const scheduleNext = (delayMs = detectIntervalMs) => {
       if (cancelled) return;
-      detectorTimerRef.current = setTimeout(runDetection, 150);
+      detectorTimerRef.current = setTimeout(runDetection, delayMs);
     };
 
     const runDetection = async () => {
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
-        scheduleNext();
+        scheduleNext(150);
         return;
       }
 
       const video = videoRef.current;
       if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-        scheduleNext();
+        scheduleNext(80);
         return;
       }
 
+      const tStart = performance.now();
       try {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
+        const isMirror = facingMode === 'user';
         let nextFaces = [];
 
-        let nativeWorked = false;
-        if (nativeDetector) {
+        if (!mediaPipeFailed) {
+          try {
+            nextFaces = await detectMediaPipeFaces(video, {
+              mirror: isMirror,
+              aspectRatio: vw / Math.max(1, vh)
+            });
+            if (!cancelled) setTrackerStatus('ready');
+          } catch (_) {
+            mediaPipeFailed = true;
+            if (typeof window !== 'undefined' && 'FaceDetector' in window) {
+              try {
+                nativeDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 4 });
+              } catch (_) {}
+            }
+          }
+        }
+
+        if (mediaPipeFailed && nativeDetector) {
           try {
             const rawFaces = await nativeDetector.detect(video);
-            nativeWorked = true;
             if (Array.isArray(rawFaces) && rawFaces.length > 0) {
               nextFaces = rawFaces.map((f) => {
                 const bb = f.boundingBox;
@@ -850,9 +993,7 @@ export default function SnapCameraModal({
                 const ny = bb.y / vh;
                 const nw = bb.width / vw;
                 const nh = bb.height / vh;
-                if (facingMode === 'user') {
-                  nx = 1 - (nx + nw);
-                }
+                if (isMirror) nx = 1 - (nx + nw);
 
                 let leftEye = { x: nx + nw * 0.32, y: ny + nh * 0.38 };
                 let rightEye = { x: nx + nw * 0.68, y: ny + nh * 0.38 };
@@ -865,7 +1006,7 @@ export default function SnapCameraModal({
                     if (!lm.locations || !lm.locations[0]) continue;
                     let lx = lm.locations[0].x / vw;
                     const ly = lm.locations[0].y / vh;
-                    if (facingMode === 'user') lx = 1 - lx;
+                    if (isMirror) lx = 1 - lx;
                     if (lm.type === 'eye') eyes.push({ x: lx, y: ly });
                     else if (lm.type === 'nose') nose = { x: lx, y: ly };
                     else if (lm.type === 'mouth') mouth = { x: lx, y: ly };
@@ -876,61 +1017,46 @@ export default function SnapCameraModal({
                     rightEye = eyes[1];
                   }
                 }
-                return { nx, ny, nw, nh, leftEye, rightEye, nose, mouth };
+                return {
+                  nx, ny, nw, nh,
+                  forehead: { x: nx + nw * 0.5, y: ny },
+                  chin: { x: nx + nw * 0.5, y: ny + nh },
+                  leftTemple: { x: nx, y: ny + nh * 0.4 },
+                  rightTemple: { x: nx + nw, y: ny + nh * 0.4 },
+                  leftCheek: { x: nx + nw * 0.25, y: ny + nh * 0.62 },
+                  rightCheek: { x: nx + nw * 0.75, y: ny + nh * 0.62 },
+                  leftEye, rightEye, nose,
+                  noseBridge: { x: (leftEye.x + rightEye.x) * 0.5, y: (leftEye.y + rightEye.y) * 0.5 },
+                  upperLip: mouth, lowerLip: mouth, mouth,
+                  mouthOpen: 0, smile: 0, yaw: 0
+                };
               });
             }
-          } catch (_) {
-            nativeWorked = false;
-          }
-        }
-
-        if (!nativeWorked && nextFaces.length === 0) {
-          const dc = detectCanvasRef.current;
-          const dw = 96;
-          const dh = Math.max(64, Math.round((vh / vw) * dw));
-          dc.width = dw;
-          dc.height = dh;
-          const dctx = dc.getContext('2d', { willReadFrequently: true });
-          if (dctx) {
-            dctx.save();
-            if (facingMode === 'user') {
-              dctx.translate(dw, 0);
-              dctx.scale(-1, 1);
-            }
-            dctx.drawImage(video, 0, 0, dw, dh);
-            dctx.restore();
-            nextFaces = detectFacesSkinHeuristic(dctx, dw, dh);
-          }
+          } catch (_) {}
         }
 
         const prev = smoothedFacesRef.current || [];
         if (nextFaces.length > 0) {
-          const lerp = (a, b, t) => a + (b - a) * t;
-          smoothedFacesRef.current = nextFaces.map((f, idx) => {
-            const p = prev[idx];
-            if (!p) return f;
-            return {
-              nx: lerp(p.nx, f.nx, 0.42),
-              ny: lerp(p.ny, f.ny, 0.42),
-              nw: lerp(p.nw, f.nw, 0.42),
-              nh: lerp(p.nh, f.nh, 0.42),
-              leftEye: { x: lerp(p.leftEye.x, f.leftEye.x, 0.45), y: lerp(p.leftEye.y, f.leftEye.y, 0.45) },
-              rightEye: { x: lerp(p.rightEye.x, f.rightEye.x, 0.45), y: lerp(p.rightEye.y, f.rightEye.y, 0.45) },
-              nose: { x: lerp(p.nose.x, f.nose.x, 0.45), y: lerp(p.nose.y, f.nose.y, 0.45) },
-              mouth: { x: lerp(p.mouth.x, f.mouth.x, 0.45), y: lerp(p.mouth.y, f.mouth.y, 0.45) }
-            };
-          });
+          missStreak = 0;
+          smoothedFacesRef.current = matchAndSmoothFaces(prev, nextFaces);
           setDetectedCount(nextFaces.length);
         } else {
-          smoothedFacesRef.current = [];
-          setDetectedCount(0);
+          missStreak++;
+          // Allow 3 missed frames (~100ms) so fast blinks never flicker, then clear cleanly (zero phantom masks)
+          if (missStreak >= 3) {
+            smoothedFacesRef.current = [];
+            setDetectedCount(0);
+          }
         }
       } finally {
-        scheduleNext();
+        const elapsed = performance.now() - tStart;
+        // Dynamically adapt frame budget for lower-end Android devices
+        detectIntervalMs = elapsed > 28 ? Math.min(68, Math.round(elapsed * 1.4)) : 32;
+        scheduleNext(detectIntervalMs);
       }
     };
 
-    detectorTimerRef.current = setTimeout(runDetection, 80);
+    detectorTimerRef.current = setTimeout(runDetection, 30);
     return () => {
       cancelled = true;
       if (detectorTimerRef.current) {
@@ -965,35 +1091,25 @@ export default function SnapCameraModal({
       const video = videoRef.current;
       const canvas = arCanvasRef.current;
       if (video && canvas && video.readyState >= 2 && video.videoWidth > 0) {
-        // Keep transparent AR canvas light (max 540px wide) so mobile rendering stays smooth
-        const scale = Math.min(1, 540 / Math.max(video.videoWidth, video.videoHeight));
-        const aw = Math.max(240, Math.round(video.videoWidth * scale));
-        const ah = Math.max(240, Math.round(video.videoHeight * scale));
-        if (canvas.width !== aw || canvas.height !== ah) {
-          canvas.width = aw;
-          canvas.height = ah;
+        // Size AR canvas directly to container CSS pixels and map via exact object-fit: cover matrix
+        const cw = Math.max(240, canvas.clientWidth || video.clientWidth || video.videoWidth);
+        const ch = Math.max(240, canvas.clientHeight || video.clientHeight || video.videoHeight);
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw;
+          canvas.height = ch;
         }
 
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.clearRect(0, 0, aw, ah);
-          const facesToRender = smoothedFacesRef.current.length > 0
-            ? smoothedFacesRef.current
-            : [{
-                nx: 0.32,
-                ny: 0.23,
-                nw: 0.36,
-                nh: 0.44,
-                leftEye: { x: 0.435, y: 0.40 },
-                rightEye: { x: 0.565, y: 0.40 },
-                nose: { x: 0.50, y: 0.49 },
-                mouth: { x: 0.50, y: 0.58 }
-              }];
-
-          const timeSec = (nowMs - startMs) / 1000;
-          for (const face of facesToRender) {
-            for (const fid of arFilters) {
-              drawFaceFilterOverlay(ctx, fid, face, aw, ah, timeSec);
+          ctx.clearRect(0, 0, cw, ch);
+          const facesToRender = smoothedFacesRef.current || [];
+          if (facesToRender.length > 0) {
+            const coverBox = computeCoverBox(video.videoWidth, video.videoHeight, cw, ch);
+            const timeSec = (nowMs - startMs) / 1000;
+            for (const face of facesToRender) {
+              for (const fid of arFilters) {
+                drawFaceFilterOverlay(ctx, fid, face, cw, ch, timeSec, coverBox);
+              }
             }
           }
         }
@@ -1060,22 +1176,11 @@ export default function SnapCameraModal({
           ctx.fillRect(0, 0, vw, vh);
         }
 
-        if (arFilters.length > 0) {
-          const facesToRender = smoothedFacesRef.current.length > 0
-            ? smoothedFacesRef.current
-            : [{
-                nx: 0.32,
-                ny: 0.23,
-                nw: 0.36,
-                nh: 0.44,
-                leftEye: { x: 0.435, y: 0.40 },
-                rightEye: { x: 0.565, y: 0.40 },
-                nose: { x: 0.50, y: 0.49 },
-                mouth: { x: 0.50, y: 0.58 }
-              }];
-          for (const face of facesToRender) {
+        if (arFilters.length > 0 && smoothedFacesRef.current.length > 0) {
+          for (const rawFace of smoothedFacesRef.current) {
+            const zoomedFace = scaleFaceForZoom(rawFace, zoomLevel);
             for (const fid of arFilters) {
-              drawFaceFilterOverlay(ctx, fid, face, vw, vh, 0.5);
+              drawFaceFilterOverlay(ctx, fid, zoomedFace, vw, vh, 0.5);
             }
           }
         }
@@ -1270,7 +1375,6 @@ export default function SnapCameraModal({
               inset: 0,
               width: '100%',
               height: '100%',
-              objectFit: 'cover',
               transform: `scale(${zoomLevel}) translateZ(0)`,
               pointerEvents: 'none',
               zIndex: 6,
@@ -1392,7 +1496,15 @@ export default function SnapCameraModal({
               color: '#fff'
             }}>
               <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: detectedCount > 0 ? '#22c55e' : '#facc15' }} />
-              <span>{detectedCount > 0 ? `${detectedCount} Face${detectedCount > 1 ? 's' : ''} Tracked` : 'Snap Lens'}</span>
+              <span>
+                {!hasActiveAR
+                  ? 'Snap Lens'
+                  : detectedCount > 0
+                    ? `${detectedCount} Face${detectedCount > 1 ? 's' : ''} Tracked`
+                    : trackerStatus === 'loading'
+                      ? 'Loading Face AI...'
+                      : 'Point at Face'}
+              </span>
               {activeFaceFilters.filter((f) => f !== 'none').length > 1 && (
                 <span style={{ background: '#facc15', color: '#000', borderRadius: '10px', padding: '1px 6px', fontSize: '0.68rem', fontWeight: 900 }}>
                   {activeFaceFilters.filter((f) => f !== 'none').length}x Stack
