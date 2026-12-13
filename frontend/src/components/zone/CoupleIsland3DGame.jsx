@@ -305,7 +305,7 @@ export default function CoupleIsland3DGame({
 
     const handleRoomReady = (data) => {
       if (data.host && data.partner) {
-        const other = role === 'host' ? data.partner : data.host;
+        const other = initialRole === 'host' ? data.partner : data.host;
         setPartner(other);
         partnerNameRef.current = other?.name || 'Partner';
         if (partnerAvatarRef.current) {

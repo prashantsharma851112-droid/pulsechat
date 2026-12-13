@@ -193,7 +193,7 @@ export default function CoupleDeepHeartsGame({
 
     const handleRoomReady = (data) => {
       if (data.host && data.partner) {
-        if (role === 'host') setPartner(data.partner);
+        if (initialRole === 'host') setPartner(data.partner);
         else setPartner(data.host);
         playSound('success');
       }

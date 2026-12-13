@@ -52,9 +52,18 @@ export default function CoupleMazeQuestGame({
   const [partnerNear, setPartnerNear] = useState(false);
 
   // Position refs (Grid coords: 15x15 maze)
-  const localPosRef = useRef({ x: 1.5, y: 1.5, targetX: 1.5, targetY: 1.5 });
-  const remotePosRef = useRef({ x: 13.5, y: 13.5, targetX: 13.5, targetY: 13.5 });
+  const localPosRef = useRef(
+    initialRole === 'host'
+      ? { x: 1.5, y: 1.5, targetX: 1.5, targetY: 1.5 }
+      : { x: 13.5, y: 13.5, targetX: 13.5, targetY: 13.5 }
+  );
+  const remotePosRef = useRef(
+    initialRole === 'host'
+      ? { x: 13.5, y: 13.5, targetX: 13.5, targetY: 13.5 }
+      : { x: 1.5, y: 1.5, targetX: 1.5, targetY: 1.5 }
+  );
   const lastSyncRef = useRef(0);
+  const partnerNearRef = useRef(false);
   const roomCodeRef = useRef(roomCode);
 
   useEffect(() => {
@@ -172,7 +181,7 @@ export default function CoupleMazeQuestGame({
 
     const handleRoomReady = (data) => {
       if (data.host && data.partner) {
-        if (role === 'host') setPartner(data.partner);
+        if (initialRole === 'host') setPartner(data.partner);
         else setPartner(data.host);
         playSound('success');
       }
@@ -324,6 +333,10 @@ export default function CoupleMazeQuestGame({
     let animId = null;
 
     const render = () => {
+      if (document.hidden) {
+        animId = null;
+        return;
+      }
       const width = canvas.width;
       const height = canvas.height;
       ctx.clearRect(0, 0, width, height);
@@ -377,10 +390,13 @@ export default function CoupleMazeQuestGame({
         }
       }
 
-      // Check distance between players
+      // Check distance between players (only trigger React state update on transitions)
       const dist = Math.hypot(localPosRef.current.x - remotePosRef.current.x, localPosRef.current.y - remotePosRef.current.y);
       const isNear = dist < 2.0;
-      setPartnerNear(isNear);
+      if (isNear !== partnerNearRef.current) {
+        partnerNearRef.current = isNear;
+        setPartnerNear(isNear);
+      }
 
       // Check Escape Condition (Both at center sanctuary 7,7)
       const dLocalCenter = Math.hypot(localPosRef.current.x - 7.5, localPosRef.current.y - 7.5);
@@ -397,17 +413,28 @@ export default function CoupleMazeQuestGame({
         playSound('success');
       }
 
-      // If near each other, draw glowing love beam tether between avatars!
+      // If near each other, draw glowing love beam tether between avatars without expensive shadowBlur
       if (isNear) {
+        const lx = offsetX + localPosRef.current.x * cellSize;
+        const ly = offsetY + localPosRef.current.y * cellSize;
+        const rx = offsetX + remotePosRef.current.x * cellSize;
+        const ry = offsetY + remotePosRef.current.y * cellSize;
+
+        ctx.save();
         ctx.beginPath();
-        ctx.moveTo(offsetX + localPosRef.current.x * cellSize, offsetY + localPosRef.current.y * cellSize);
-        ctx.lineTo(offsetX + remotePosRef.current.x * cellSize, offsetY + remotePosRef.current.y * cellSize);
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(rx, ry);
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(rx, ry);
         ctx.strokeStyle = '#ec4899';
         ctx.lineWidth = 3;
-        ctx.shadowColor = '#f43f5e';
-        ctx.shadowBlur = 15;
         ctx.stroke();
-        ctx.shadowBlur = 0;
+        ctx.restore();
       }
 
       // Draw Local Player Avatar
@@ -435,9 +462,17 @@ export default function CoupleMazeQuestGame({
       animId = requestAnimationFrame(render);
     };
 
+    const handleVis = () => {
+      if (!document.hidden && !animId) {
+        animId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVis);
+
     animId = requestAnimationFrame(render);
     return () => {
       if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVis);
     };
   }, [MAZE, role, socket, roomCode, hasEscaped]);
 
@@ -453,9 +488,21 @@ export default function CoupleMazeQuestGame({
         cur.targetY = targetY + 0.5;
         if (MAZE[targetY][targetX] === 3) {
           MAZE[targetY][targetX] = 0;
-          setKeysCollected(p => p + 1);
+          setKeysCollected(prev => {
+            const next = prev + 1;
+            if (socket && roomCode) {
+              socket.emit('couple_action_sync', {
+                roomCode,
+                actionType: 'key_collect',
+                payload: { count: next }
+              });
+            }
+            return next;
+          });
         }
-        if (socket && roomCode) {
+        const now = performance.now();
+        if (socket && roomCode && now - lastSyncRef.current > 40) {
+          lastSyncRef.current = now;
           socket.emit('couple_player_sync', {
             roomCode,
             playerState: { x: cur.targetX, y: cur.targetY }

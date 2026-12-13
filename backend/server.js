@@ -594,14 +594,27 @@ app.set('invalidateUserRoomsCache', invalidateUserRoomsCache);
 // EPHEMERAL REAL-TIME COUPLE ADVENTURE GAMES (100% IN-MEMORY, ZERO DB STORAGE)
 // =========================================================================
 const ephemeralCoupleRooms = new Map();
+const ephemeralCoupleLobbies = new Map();
 const activeIslandExplorers = new Map();
 
-// Periodic garbage collection for stale couple rooms & idle island explorers (100% in-memory)
+const normalizeCoupleCode = (raw) => {
+  const clean = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (/^\d{4,6}$/.test(clean)) return `LOVE-${clean}`;
+  if (/^LOVE[\s_-]*(\d{4,6})$/.test(clean)) return clean.replace(/^LOVE[\s_-]*/, 'LOVE-');
+  return clean;
+};
+
+// Periodic garbage collection for stale couple rooms, lobbies & idle island explorers (100% in-memory)
 setInterval(() => {
   const now = Date.now();
   for (const [code, r] of ephemeralCoupleRooms.entries()) {
     if (now - (r.createdAt || 0) > 2 * 60 * 60 * 1000) {
       ephemeralCoupleRooms.delete(code);
+    }
+  }
+  for (const [code, l] of ephemeralCoupleLobbies.entries()) {
+    if (now - (l.createdAt || 0) > 2 * 60 * 60 * 1000) {
+      ephemeralCoupleLobbies.delete(code);
     }
   }
   for (const [sId, exp] of activeIslandExplorers.entries()) {
@@ -3828,6 +3841,253 @@ io.on('connection', (socket) => {
   });
 
   // =========================================================================
+  // PERSISTENT IN-MEMORY COUPLE LOBBY PAIRING (ZERO DATABASE STORAGE)
+  // Pair once in the Couple tab, then seamlessly launch any game together!
+  // =========================================================================
+  socket.on('couple_lobby_create', ({ roomCode, user: userInfo }, callback) => {
+    try {
+      let code = normalizeCoupleCode(roomCode);
+      const myId = String(userInfo?.id || socket.userId || `host_${socket.id}`);
+
+      const genFreshCode = () => {
+        let candidate = '';
+        do {
+          candidate = `LOVE-${Math.floor(1000 + Math.random() * 9000)}`;
+        } while (ephemeralCoupleLobbies.has(candidate));
+        return candidate;
+      };
+
+      if (!code) {
+        code = genFreshCode();
+      } else {
+        const collision = ephemeralCoupleLobbies.get(code);
+        if (
+          collision &&
+          collision.host &&
+          collision.host.id !== myId &&
+          collision.host.socketId !== socket.id &&
+          io.sockets.sockets.get(collision.host.socketId)?.connected
+        ) {
+          code = genFreshCode();
+        }
+      }
+
+      // If this socket was previously hosting a different lobby, leave old one cleanly
+      if (socket.coupleLobbyCode && socket.coupleLobbyCode !== code) {
+        const prevCode = socket.coupleLobbyCode;
+        socket.leave(`couple_lobby_${prevCode}`);
+        if (socket.coupleLobbyRole === 'host') {
+          const prevLobby = ephemeralCoupleLobbies.get(prevCode);
+          if (prevLobby && prevLobby.host?.socketId === socket.id) {
+            io.to(`couple_lobby_${prevCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
+            ephemeralCoupleLobbies.delete(prevCode);
+          }
+        }
+      }
+
+      const existing = ephemeralCoupleLobbies.get(code);
+      const lobbyData = {
+        roomCode: code,
+        host: {
+          id: myId,
+          name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 1',
+          avatar: userInfo?.avatar || '',
+          color: userInfo?.color || '#38bdf8',
+          socketId: socket.id
+        },
+        partner: existing?.partner && io.sockets.sockets.get(existing.partner.socketId)?.connected ? existing.partner : null,
+        activeGame: existing?.activeGame || null,
+        createdAt: existing?.createdAt || Date.now()
+      };
+
+      ephemeralCoupleLobbies.set(code, lobbyData);
+      socket.coupleLobbyCode = code;
+      socket.coupleLobbyRole = 'host';
+      socket.join(`couple_lobby_${code}`);
+
+      const res = { success: true, roomCode: code, lobby: lobbyData, role: 'host' };
+      if (typeof callback === 'function') callback(res);
+
+      if (lobbyData.partner) {
+        io.to(`couple_lobby_${code}`).emit('couple_lobby_paired', {
+          roomCode: code,
+          host: lobbyData.host,
+          partner: lobbyData.partner,
+          activeGame: lobbyData.activeGame
+        });
+      }
+    } catch (e) {
+      if (typeof callback === 'function') callback({ success: false, message: e.message });
+    }
+  });
+
+  socket.on('couple_lobby_join', ({ roomCode, user: userInfo }, callback) => {
+    try {
+      const code = normalizeCoupleCode(roomCode);
+      if (!code || code.length < 4) {
+        if (typeof callback === 'function') callback({ success: false, message: 'Please enter a valid Couple Code.' });
+        return;
+      }
+
+      const lobby = ephemeralCoupleLobbies.get(code);
+      if (!lobby || !lobby.host) {
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'Couple room not found! Ask your partner to open their Couple tab and share their live code.' });
+        }
+        return;
+      }
+
+      const hostSocketAlive = io.sockets.sockets.get(lobby.host.socketId)?.connected;
+      if (!hostSocketAlive) {
+        ephemeralCoupleLobbies.delete(code);
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'Partner is offline or closed their Couple tab. Ask them for their new code.' });
+        }
+        return;
+      }
+
+      if (lobby.host.socketId === socket.id) {
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'That is your own code! Enter your partner’s code to pair.' });
+        }
+        return;
+      }
+
+      const myId = String(userInfo?.id || socket.userId || `partner_${socket.id}`);
+      if (
+        lobby.partner &&
+        lobby.partner.socketId !== socket.id &&
+        lobby.partner.id !== myId &&
+        io.sockets.sockets.get(lobby.partner.socketId)?.connected
+      ) {
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'This couple room is already paired with another partner.' });
+        }
+        return;
+      }
+
+      // Leave previous lobby if partner was in one
+      if (socket.coupleLobbyCode && socket.coupleLobbyCode !== code) {
+        const oldCode = socket.coupleLobbyCode;
+        socket.leave(`couple_lobby_${oldCode}`);
+        const oldLobby = ephemeralCoupleLobbies.get(oldCode);
+        if (oldLobby) {
+          if (oldLobby.host?.socketId === socket.id) {
+            io.to(`couple_lobby_${oldCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
+            ephemeralCoupleLobbies.delete(oldCode);
+          } else if (oldLobby.partner?.socketId === socket.id) {
+            oldLobby.partner = null;
+            oldLobby.activeGame = null;
+            io.to(`couple_lobby_${oldCode}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
+          }
+        }
+      }
+
+      lobby.partner = {
+        id: myId,
+        name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
+        avatar: userInfo?.avatar || '',
+        color: userInfo?.color || '#ec4899',
+        socketId: socket.id
+      };
+
+      socket.coupleLobbyCode = code;
+      socket.coupleLobbyRole = 'partner';
+      socket.join(`couple_lobby_${code}`);
+
+      const res = { success: true, roomCode: code, lobby, role: 'partner' };
+      if (typeof callback === 'function') callback(res);
+
+      io.to(`couple_lobby_${code}`).emit('couple_lobby_paired', {
+        roomCode: code,
+        host: lobby.host,
+        partner: lobby.partner,
+        activeGame: lobby.activeGame
+      });
+    } catch (e) {
+      if (typeof callback === 'function') callback({ success: false, message: e.message });
+    }
+  });
+
+  socket.on('couple_lobby_launch_game', ({ roomCode, gameId }, callback) => {
+    try {
+      const code = normalizeCoupleCode(roomCode);
+      const lobby = ephemeralCoupleLobbies.get(code);
+      if (!lobby || !lobby.host || !lobby.partner) {
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'Connect with your partner first before launching a game!' });
+        }
+        return;
+      }
+
+      const hostAlive = io.sockets.sockets.get(lobby.host.socketId)?.connected;
+      const partnerAlive = io.sockets.sockets.get(lobby.partner.socketId)?.connected;
+      if (!hostAlive || !partnerAlive) {
+        if (typeof callback === 'function') {
+          callback({ success: false, message: 'Partner disconnected. Reconnect in the Couple tab first.' });
+        }
+        return;
+      }
+
+      let gameRoomCode = `${code}-${String(gameId || 'island').toUpperCase()}`;
+      if (gameId === 'watch') {
+        const digits = code.replace(/^LOVE-/, '');
+        gameRoomCode = `WATCH-${digits}`;
+      }
+
+      lobby.activeGame = {
+        gameId,
+        gameRoomCode,
+        startedBy: socket.coupleLobbyRole || 'host',
+        startedAt: Date.now()
+      };
+
+      const payload = {
+        roomCode: code,
+        gameId,
+        gameRoomCode,
+        host: lobby.host,
+        partner: lobby.partner
+      };
+
+      io.to(`couple_lobby_${code}`).emit('couple_lobby_game_started', payload);
+      if (typeof callback === 'function') callback({ success: true, ...payload });
+    } catch (e) {
+      if (typeof callback === 'function') callback({ success: false, message: e.message });
+    }
+  });
+
+  socket.on('couple_lobby_end_game', ({ roomCode }) => {
+    if (!roomCode) return;
+    const code = normalizeCoupleCode(roomCode);
+    const lobby = ephemeralCoupleLobbies.get(code);
+    if (lobby) {
+      lobby.activeGame = null;
+    }
+  });
+
+  socket.on('couple_lobby_leave', ({ roomCode }) => {
+    const code = normalizeCoupleCode(roomCode || socket.coupleLobbyCode);
+    if (!code) return;
+    socket.leave(`couple_lobby_${code}`);
+    const lobby = ephemeralCoupleLobbies.get(code);
+    if (lobby) {
+      if (lobby.partner?.socketId === socket.id) {
+        lobby.partner = null;
+        lobby.activeGame = null;
+        io.to(`couple_lobby_${code}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
+      } else if (lobby.host?.socketId === socket.id) {
+        io.to(`couple_lobby_${code}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
+        ephemeralCoupleLobbies.delete(code);
+      }
+    }
+    if (socket.coupleLobbyCode === code) {
+      socket.coupleLobbyCode = null;
+      socket.coupleLobbyRole = null;
+    }
+  });
+
+  // =========================================================================
   // EPHEMERAL COUPLE ADVENTURE GAMES (100% IN-MEMORY, ZERO DATABASE STORAGE)
   // =========================================================================
   socket.on('couple_room_create', ({ roomCode, gameType = 'island3d', user: userInfo }, callback) => {
@@ -3918,7 +4178,7 @@ io.on('connection', (socket) => {
         return;
       }
 
-      if (roomData.host && roomData.host.id === myId) {
+      if (roomData.host && (roomData.host.socketId === socket.id || (roomData.host.id === myId && !io.sockets.sockets.get(roomData.host.socketId)?.connected))) {
         roomData.host.socketId = socket.id;
         socket.coupleRoomCode = code;
         socket.coupleRole = 'host';
@@ -3983,6 +4243,10 @@ io.on('connection', (socket) => {
     const code = String(roomCode).trim().toUpperCase();
     socket.leave(`couple_room_${code}`);
     socket.to(`couple_room_${code}`).emit('couple_partner_left', { role: socket.coupleRole });
+    if (socket.coupleRoomCode === code) {
+      socket.coupleRoomCode = null;
+      socket.coupleRole = null;
+    }
     const roomSet = io.sockets.adapter.rooms.get(`couple_room_${code}`);
     if (!roomSet || roomSet.size === 0) {
       ephemeralCoupleRooms.delete(code);
@@ -4061,6 +4325,22 @@ io.on('connection', (socket) => {
         userId: socket.islandUser?.userId
       });
       socket.islandUser = null;
+    }
+    if (socket.coupleLobbyCode) {
+      const lCode = socket.coupleLobbyCode;
+      const lobby = ephemeralCoupleLobbies.get(lCode);
+      if (lobby) {
+        if (lobby.partner?.socketId === socket.id) {
+          lobby.partner = null;
+          lobby.activeGame = null;
+          io.to(`couple_lobby_${lCode}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
+        } else if (lobby.host?.socketId === socket.id) {
+          io.to(`couple_lobby_${lCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
+          ephemeralCoupleLobbies.delete(lCode);
+        }
+      }
+      socket.coupleLobbyCode = null;
+      socket.coupleLobbyRole = null;
     }
     if (socket.coupleRoomCode) {
       const code = socket.coupleRoomCode;

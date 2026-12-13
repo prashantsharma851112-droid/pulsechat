@@ -1,15 +1,55 @@
-import React, { useState, useEffect } from 'react';
-import { Heart, Sparkles, ShieldCheck, Play, Users, Compass, Flame, Key, Radio, Tv } from 'lucide-react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
+import { Heart, ShieldCheck, Play, Tv, Copy, Check, Link2, Lock, Unlock, LogOut } from 'lucide-react';
+import { AuthContext } from '../../context/AuthContext';
+import { SocketContext } from '../../context/SocketContext';
+import { playSound } from '../../utils/audio';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
 import WatchPartyModal from '../chat/WatchPartyModal';
 
+const normalizeCoupleInput = (raw) => {
+  const clean = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (/^\d{4,6}$/.test(clean)) return `LOVE-${clean}`;
+  if (/^LOVE[\s_-]*(\d{4,6})$/.test(clean)) return clean.replace(/^LOVE[\s_-]*/, 'LOVE-');
+  return clean;
+};
+
 export default function CoupleGamesHub({ onGameActiveChange }) {
+  const { user } = useContext(AuthContext);
+  const { socket } = useContext(SocketContext);
+
   const [selectedGame, setSelectedGame] = useState(null); // 'island' | 'maze' | 'hearts' | 'watch'
-  const [roomCode, setRoomCode] = useState('');
+  const [lobbyCode, setLobbyCode] = useState('');
+  const [activeGameRoomCode, setActiveGameRoomCode] = useState('');
   const [inputCode, setInputCode] = useState('');
   const [role, setRole] = useState('host');
+  const [pairedPartner, setPairedPartner] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(null); // { type: 'error' | 'success' | 'info', text }
+  const [highlightPairBox, setHighlightPairBox] = useState(false);
+
+  const lobbyCodeRef = useRef(lobbyCode);
+  const roleRef = useRef(role);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    lobbyCodeRef.current = lobbyCode;
+  }, [lobbyCode]);
+
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
+
+  const showStatus = (type, text) => {
+    setStatusMessage({ type, text });
+    if (type !== 'error') {
+      setTimeout(() => {
+        setStatusMessage((prev) => (prev?.text === text ? null : prev));
+      }, 3500);
+    }
+  };
 
   // Notify parent modal of active fullscreen 3D game status (Watch Party manages its own top-level portal)
   useEffect(() => {
@@ -18,28 +58,8 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
     }
   }, [selectedGame, onGameActiveChange]);
 
-  // Handle auto-join from URL deep links (?coupleRoom=CODE)
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) {
-      const code = String(window.__pendingCoupleRoomCode).trim().toUpperCase();
-      window.__pendingCoupleRoomCode = null;
-      if (code) {
-        if (code.startsWith('WATCH') || code.startsWith('CHAT_')) {
-          launchGame('watch', 'partner', code);
-        } else if (code.startsWith('MAZE')) {
-          launchGame('maze', 'partner', code);
-        } else if (code.startsWith('HEART')) {
-          launchGame('hearts', 'partner', code);
-        } else {
-          launchGame('island', 'partner', code);
-        }
-      }
-    }
-  }, []);
-
-  const launchGame = (gameId, asRole = 'host', customCode = '') => {
+  const openGameView = (gameId, asRole, gameRoomCode) => {
     if (gameId !== 'watch') {
-      // Trigger automatic fullscreen & landscape lock on user touch gesture
       try {
         if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
           document.documentElement.requestFullscreen().catch(() => {});
@@ -49,44 +69,274 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
         }
       } catch (_) {}
     }
-
-    setSelectedGame(gameId);
     setRole(asRole);
-    if (customCode) {
-      setRoomCode(customCode);
-    } else if (gameId === 'watch') {
-      setRoomCode('WATCH-' + Math.floor(1000 + Math.random() * 9000));
-    } else {
-      setRoomCode('LOVE-' + Math.floor(1000 + Math.random() * 9000));
+    setActiveGameRoomCode(gameRoomCode);
+    setSelectedGame(gameId);
+  };
+
+  // Auto-create persistent ephemeral Couple Lobby on open & listen for pairing / live game launches
+  useEffect(() => {
+    if (!socket) return;
+
+    const myUser = {
+      id: user?.id || user?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
+      name: user?.displayName || user?.username || 'You',
+      avatar: user?.avatar || '',
+      color: '#38bdf8'
+    };
+
+    const ensureHostLobby = (preferredCode = '') => {
+      socket.emit('couple_lobby_create', { roomCode: preferredCode, user: myUser }, (res) => {
+        if (res && res.success) {
+          setLobbyCode(res.roomCode);
+          setRole('host');
+          if (res.lobby?.partner) {
+            setPairedPartner(res.lobby.partner);
+          }
+        }
+      });
+    };
+
+    // Deep-link handling (?coupleRoom=...)
+    let pending = '';
+    if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) {
+      pending = String(window.__pendingCoupleRoomCode).trim().toUpperCase();
+      window.__pendingCoupleRoomCode = null;
     }
+
+    if (pending) {
+      if (pending.startsWith('WATCH') || pending.startsWith('CHAT_')) {
+        openGameView('watch', 'partner', pending);
+        ensureHostLobby();
+      } else if (pending.startsWith('MAZE')) {
+        openGameView('maze', 'partner', pending);
+        ensureHostLobby();
+      } else if (pending.startsWith('HEART')) {
+        openGameView('hearts', 'partner', pending);
+        ensureHostLobby();
+      } else {
+        // Join shared Couple Lobby via LOVE code
+        socket.emit('couple_lobby_join', { roomCode: pending, user: myUser }, (res) => {
+          if (res && res.success) {
+            setLobbyCode(res.roomCode);
+            setRole('partner');
+            setPairedPartner(res.lobby?.host || null);
+            showStatus('success', `Paired with ${res.lobby?.host?.name || 'Partner'}!`);
+            if (res.lobby?.activeGame) {
+              openGameView(res.lobby.activeGame.gameId, 'partner', res.lobby.activeGame.gameRoomCode);
+            }
+          } else {
+            ensureHostLobby();
+          }
+        });
+      }
+    } else if (!lobbyCodeRef.current) {
+      ensureHostLobby();
+    } else if (roleRef.current === 'host') {
+      ensureHostLobby(lobbyCodeRef.current);
+    }
+
+    const handlePaired = (data) => {
+      const amHost = data.partner?.socketId === socket.id ? false : (data.host?.socketId === socket.id);
+      const other = amHost ? data.partner : data.host;
+      setLobbyCode(data.roomCode);
+      setRole(amHost ? 'host' : 'partner');
+      setPairedPartner(other || null);
+      setStatusMessage(null);
+      setHighlightPairBox(false);
+      playSound('success');
+      showStatus('success', `Paired with ${other?.name || 'Partner'}! Pick any game below.`);
+
+      if (data.activeGame?.gameId && data.activeGame?.gameRoomCode) {
+        openGameView(data.activeGame.gameId, amHost ? 'host' : 'partner', data.activeGame.gameRoomCode);
+      }
+    };
+
+    const handleGameStarted = ({ roomCode: lCode, gameId, gameRoomCode, host, partner }) => {
+      const amHost = partner?.socketId === socket.id ? false : (host?.socketId === socket.id);
+      const other = amHost ? partner : host;
+      if (other) setPairedPartner(other);
+      if (lCode) setLobbyCode(lCode);
+      playSound('pop');
+      openGameView(gameId, amHost ? 'host' : 'partner', gameRoomCode);
+    };
+
+    const handlePartnerDisconnected = () => {
+      setPairedPartner(null);
+      setSelectedGame(null);
+      setActiveGameRoomCode('');
+      showStatus('error', 'Partner disconnected from the couple room. Share your code or re-pair.');
+      // If we were partner and host left, recreate our own host lobby so our code is always live
+      if (roleRef.current === 'partner') {
+        ensureHostLobby();
+      }
+    };
+
+    const handleSocketReconnect = () => {
+      if (roleRef.current === 'host') {
+        ensureHostLobby(lobbyCodeRef.current);
+      } else if (lobbyCodeRef.current) {
+        socket.emit('couple_lobby_join', { roomCode: lobbyCodeRef.current, user: myUser }, (res) => {
+          if (res && res.success) {
+            setPairedPartner(res.lobby?.host || null);
+          } else {
+            setPairedPartner(null);
+            ensureHostLobby();
+          }
+        });
+      }
+    };
+
+    socket.on('couple_lobby_paired', handlePaired);
+    socket.on('couple_lobby_game_started', handleGameStarted);
+    socket.on('couple_lobby_partner_disconnected', handlePartnerDisconnected);
+    socket.on('connect', handleSocketReconnect);
+
+    return () => {
+      socket.off('couple_lobby_paired', handlePaired);
+      socket.off('couple_lobby_game_started', handleGameStarted);
+      socket.off('couple_lobby_partner_disconnected', handlePartnerDisconnected);
+      socket.off('connect', handleSocketReconnect);
+    };
+  }, [socket, user]);
+
+  // Clean up couple lobby ONLY when leaving the Couples tab itself
+  useEffect(() => {
+    return () => {
+      if (socket && lobbyCodeRef.current) {
+        socket.emit('couple_lobby_leave', { roomCode: lobbyCodeRef.current });
+      }
+    };
+  }, [socket]);
+
+  const handleCopyOwnCode = () => {
+    if (!lobbyCode) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(lobbyCode).catch(() => {});
+    }
+    setCopiedCode(true);
+    playSound('pop');
+    setTimeout(() => setCopiedCode(false), 2000);
   };
 
   const handleJoinWithCode = () => {
-    if (!inputCode.trim()) return;
-    let raw = inputCode.trim();
+    const raw = inputCode.trim();
+    if (!raw || !socket) return;
+
+    // Allow direct deep Watch Party links/codes if user specifically pastes WATCH-XXXX
     const watchParam = raw.match(/[?&]watchRoom=([^&#\s]+)/i);
     if (watchParam && watchParam[1]) {
-      try { raw = decodeURIComponent(watchParam[1]); } catch (_) { raw = watchParam[1]; }
+      try {
+        const wCode = decodeURIComponent(watchParam[1]).trim().toUpperCase();
+        openGameView('watch', 'partner', wCode);
+        return;
+      } catch (_) {}
     }
-    const cleanCode = raw.trim().toUpperCase().replace(/\s+/g, '-');
-    if (/^WATCH[\s_-]*[A-Z0-9]+$/.test(cleanCode) || cleanCode.startsWith('CHAT_') || /^\d{4,6}$/.test(cleanCode)) {
-      const normalizedWatch = /^\d{4,6}$/.test(cleanCode) ? `WATCH-${cleanCode}` : cleanCode.replace(/^WATCH[\s_-]*/, 'WATCH-');
-      launchGame('watch', 'partner', normalizedWatch);
-    } else if (cleanCode.startsWith('MAZE')) {
-      launchGame('maze', 'partner', cleanCode);
-    } else if (cleanCode.startsWith('HEART')) {
-      launchGame('hearts', 'partner', cleanCode);
-    } else {
-      launchGame('island', 'partner', cleanCode);
+
+    const upper = raw.toUpperCase().replace(/\s+/g, '-');
+    if (/^WATCH[\s_-]*[A-Z0-9]+$/.test(upper) || upper.startsWith('CHAT_')) {
+      openGameView('watch', 'partner', upper.replace(/^WATCH[\s_-]*/, 'WATCH-'));
+      return;
     }
+
+    const normalized = normalizeCoupleInput(raw);
+    if (!normalized) {
+      showStatus('error', 'Enter a valid Couple Code (e.g. LOVE-1234 or 1234).');
+      return;
+    }
+
+    setIsJoining(true);
+    setStatusMessage(null);
+
+    const myUser = {
+      id: user?.id || user?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
+      name: user?.displayName || user?.username || 'Partner',
+      avatar: user?.avatar || '',
+      color: '#ec4899'
+    };
+
+    socket.emit('couple_lobby_join', { roomCode: normalized, user: myUser }, (res) => {
+      setIsJoining(false);
+      if (res && res.success) {
+        setLobbyCode(res.roomCode);
+        setRole('partner');
+        setPairedPartner(res.lobby?.host || null);
+        setInputCode('');
+        setHighlightPairBox(false);
+        playSound('success');
+        showStatus('success', `Paired with ${res.lobby?.host?.name || 'Partner'}!`);
+        if (res.lobby?.activeGame?.gameId && res.lobby?.activeGame?.gameRoomCode) {
+          openGameView(res.lobby.activeGame.gameId, 'partner', res.lobby.activeGame.gameRoomCode);
+        }
+      } else {
+        showStatus('error', res?.message || 'Could not pair with that code. Check and try again.');
+      }
+    });
+  };
+
+  const handleUnpair = () => {
+    if (!socket) return;
+    if (lobbyCode) {
+      socket.emit('couple_lobby_leave', { roomCode: lobbyCode });
+    }
+    setPairedPartner(null);
+    setSelectedGame(null);
+    setActiveGameRoomCode('');
+    setStatusMessage(null);
+
+    const myUser = {
+      id: user?.id || user?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
+      name: user?.displayName || user?.username || 'You',
+      avatar: user?.avatar || '',
+      color: '#38bdf8'
+    };
+    socket.emit('couple_lobby_create', { roomCode: '', user: myUser }, (res) => {
+      if (res && res.success) {
+        setLobbyCode(res.roomCode);
+        setRole('host');
+      }
+    });
+  };
+
+  const launchGame = (gameId) => {
+    if (!pairedPartner) {
+      setHighlightPairBox(true);
+      showStatus('error', 'First pair with your partner! Share your code or enter theirs above.');
+      inputRef.current?.focus();
+      setTimeout(() => setHighlightPairBox(false), 1800);
+      return;
+    }
+
+    if (!socket || !lobbyCode) {
+      showStatus('error', 'Connecting to server... please wait a moment.');
+      return;
+    }
+
+    socket.emit('couple_lobby_launch_game', { roomCode: lobbyCode, gameId }, (res) => {
+      if (!res || !res.success) {
+        showStatus('error', res?.message || 'Could not launch game. Re-check partner connection.');
+      } else {
+        openGameView(res.gameId, role, res.gameRoomCode);
+      }
+    });
+  };
+
+  const handleExitGame = () => {
+    if (socket && lobbyCode) {
+      socket.emit('couple_lobby_end_game', { roomCode: lobbyCode });
+    }
+    setSelectedGame(null);
+    setActiveGameRoomCode('');
   };
 
   if (selectedGame === 'island') {
     return (
       <CoupleIsland3DGame
-        roomCode={roomCode}
+        key={`island-${activeGameRoomCode}`}
+        roomCode={activeGameRoomCode}
         role={role}
-        onBack={() => setSelectedGame(null)}
+        partnerData={pairedPartner}
+        onBack={handleExitGame}
       />
     );
   }
@@ -94,9 +344,11 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   if (selectedGame === 'maze') {
     return (
       <CoupleMazeQuestGame
-        roomCode={roomCode}
+        key={`maze-${activeGameRoomCode}`}
+        roomCode={activeGameRoomCode}
         role={role}
-        onBack={() => setSelectedGame(null)}
+        partnerData={pairedPartner}
+        onBack={handleExitGame}
       />
     );
   }
@@ -104,9 +356,11 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   if (selectedGame === 'hearts') {
     return (
       <CoupleDeepHeartsGame
-        roomCode={roomCode}
+        key={`hearts-${activeGameRoomCode}`}
+        roomCode={activeGameRoomCode}
         role={role}
-        onBack={() => setSelectedGame(null)}
+        partnerData={pairedPartner}
+        onBack={handleExitGame}
       />
     );
   }
@@ -114,112 +368,259 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   if (selectedGame === 'watch') {
     return (
       <WatchPartyModal
+        key={`watch-${activeGameRoomCode}`}
         isOpen={true}
-        roomId={roomCode}
-        onClose={() => setSelectedGame(null)}
+        roomId={activeGameRoomCode}
+        onClose={handleExitGame}
       />
     );
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      {/* Romantic Couples Zone Hero Banner */}
+      {/* Romantic Couples Zone Pairing Banner */}
       <div style={{
-        background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.22) 0%, rgba(168, 85, 247, 0.18) 50%, rgba(56, 189, 248, 0.15) 100%)',
-        border: '1.5px solid rgba(244, 63, 94, 0.45)',
+        background: pairedPartner
+          ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(244, 63, 94, 0.18) 60%, rgba(168, 85, 247, 0.16) 100%)'
+          : 'linear-gradient(135deg, rgba(244, 63, 94, 0.22) 0%, rgba(168, 85, 247, 0.18) 50%, rgba(56, 189, 248, 0.15) 100%)',
+        border: highlightPairBox
+          ? '2px solid #f43f5e'
+          : pairedPartner
+            ? '1.5px solid rgba(16, 185, 129, 0.55)'
+            : '1.5px solid rgba(244, 63, 94, 0.45)',
         borderRadius: '20px',
-        padding: '16px',
+        padding: '15px',
         display: 'flex',
         flexDirection: 'column',
-        gap: '10px',
-        boxShadow: '0 8px 25px rgba(244, 63, 94, 0.2)'
+        gap: '12px',
+        boxShadow: highlightPairBox ? '0 0 24px rgba(244, 63, 94, 0.45)' : '0 8px 25px rgba(244, 63, 94, 0.18)',
+        transition: 'border-color 0.2s ease, box-shadow 0.2s ease'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
             <div style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '13px',
-              background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
+              width: '40px',
+              height: '40px',
+              borderRadius: '12px',
+              background: pairedPartner
+                ? 'linear-gradient(135deg, #10b981, #ec4899)'
+                : 'linear-gradient(135deg, #f43f5e, #ec4899)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: '0 4px 15px rgba(244, 63, 94, 0.5)'
+              boxShadow: '0 4px 15px rgba(244, 63, 94, 0.45)',
+              flexShrink: 0
             }}>
-              <Heart size={22} color="#fff" fill="#fff" />
+              <Heart size={20} color="#fff" fill="#fff" />
             </div>
-            <div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                Couples Adventure Zone <span style={{ color: '#f43f5e' }}>💖</span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '1rem', fontWeight: 900, color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                Couples Zone <span>💖</span>
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#fbcfe8', fontWeight: 600 }}>
-                Explore, hold hands & talk live with Free Fire Mic
+              <div style={{ fontSize: '0.72rem', color: pairedPartner ? '#a7f3d0' : '#fbcfe8', fontWeight: 600 }}>
+                {pairedPartner
+                  ? `Paired with ${pairedPartner.name} — tap any game to launch together!`
+                  : 'Step 1: Pair with your partner to unlock live games'}
               </div>
             </div>
           </div>
           <span style={{
-            fontSize: '0.68rem',
+            fontSize: '0.66rem',
             fontWeight: 900,
-            color: '#10b981',
+            color: pairedPartner ? '#34d399' : '#10b981',
             background: 'rgba(16, 185, 129, 0.15)',
             border: '1px solid rgba(16, 185, 129, 0.4)',
-            padding: '3px 8px',
+            padding: '4px 8px',
             borderRadius: '10px',
             display: 'flex',
             alignItems: 'center',
-            gap: '4px'
+            gap: '4px',
+            flexShrink: 0
           }}>
-            <ShieldCheck size={12} /> 100% Ephemeral
+            {pairedPartner ? <Unlock size={11} /> : <ShieldCheck size={11} />}
+            {pairedPartner ? 'LIVE PAIRED' : 'EPHEMERAL'}
           </span>
         </div>
 
-        {/* Quick Join Partner's Room Bar */}
-        <div style={{
-          display: 'flex',
-          gap: '8px',
-          background: 'rgba(0,0,0,0.3)',
-          padding: '6px',
-          borderRadius: '14px',
-          border: '1px solid rgba(255, 255, 255, 0.1)'
-        }}>
-          <input
-            type="text"
-            placeholder="Enter Code (LOVE-1234 or WATCH-1234)..."
-            value={inputCode}
-            onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-            style={{
-              flex: 1,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              padding: '6px 10px',
-              color: '#fff',
-              fontSize: '0.82rem',
-              fontWeight: 700
-            }}
-          />
-          <button
-            onClick={handleJoinWithCode}
-            disabled={!inputCode.trim()}
-            style={{
-              background: inputCode.trim() ? 'linear-gradient(135deg, #f43f5e, #be185d)' : 'rgba(255, 255, 255, 0.1)',
-              border: 'none',
-              color: '#fff',
-              borderRadius: '10px',
-              padding: '6px 16px',
-              fontWeight: 900,
-              fontSize: '0.8rem',
-              cursor: inputCode.trim() ? 'pointer' : 'default',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            Join Room
-          </button>
-        </div>
+        {pairedPartner ? (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            background: 'rgba(0, 0, 0, 0.35)',
+            border: '1px solid rgba(16, 185, 129, 0.4)',
+            borderRadius: '14px',
+            padding: '10px 12px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              <div style={{
+                width: '34px',
+                height: '34px',
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#fff',
+                fontWeight: 900,
+                fontSize: '0.85rem',
+                flexShrink: 0,
+                overflow: 'hidden'
+              }}>
+                {pairedPartner.avatar
+                  ? <img src={pairedPartner.avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  : (pairedPartner.name || 'P')[0]?.toUpperCase()}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {pairedPartner.name || 'Partner'} connected
+                </div>
+                <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 700 }}>
+                  Room: <span style={{ color: '#38bdf8' }}>{lobbyCode}</span> • Auto-joins both devices
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleUnpair}
+              style={{
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.4)',
+                color: '#fca5a5',
+                borderRadius: '10px',
+                padding: '6px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                flexShrink: 0
+              }}
+            >
+              <LogOut size={12} /> Leave
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {/* Your Own Live Couple Code */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              background: 'rgba(0, 0, 0, 0.35)',
+              padding: '9px 12px',
+              borderRadius: '14px',
+              border: '1px solid rgba(56, 189, 248, 0.35)'
+            }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.66rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Your Couple Code (Share with Partner)
+                </div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#38bdf8', letterSpacing: '1.2px', marginTop: '1px' }}>
+                  {lobbyCode || 'Generating...'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyOwnCode}
+                disabled={!lobbyCode}
+                style={{
+                  background: copiedCode ? 'rgba(16, 185, 129, 0.25)' : 'rgba(56, 189, 248, 0.2)',
+                  border: copiedCode ? '1px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(56, 189, 248, 0.45)',
+                  color: copiedCode ? '#6ee7b7' : '#7dd3fc',
+                  borderRadius: '10px',
+                  padding: '7px 12px',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  cursor: lobbyCode ? 'pointer' : 'default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  flexShrink: 0
+                }}
+              >
+                {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                {copiedCode ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+
+            {/* Enter Partner's Code */}
+            <div style={{
+              display: 'flex',
+              gap: '8px',
+              background: 'rgba(0,0,0,0.35)',
+              padding: '6px',
+              borderRadius: '14px',
+              border: '1px solid rgba(255, 255, 255, 0.14)'
+            }}>
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder="Enter Partner Code (LOVE-1234 or 1234)"
+                value={inputCode}
+                onChange={(e) => setInputCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleJoinWithCode(); }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  background: 'transparent',
+                  border: 'none',
+                  outline: 'none',
+                  padding: '6px 10px',
+                  color: '#fff',
+                  fontSize: '0.82rem',
+                  fontWeight: 700
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleJoinWithCode}
+                disabled={!inputCode.trim() || isJoining}
+                style={{
+                  background: inputCode.trim() ? 'linear-gradient(135deg, #f43f5e, #be185d)' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  color: '#fff',
+                  borderRadius: '10px',
+                  padding: '7px 14px',
+                  fontWeight: 900,
+                  fontSize: '0.78rem',
+                  cursor: inputCode.trim() && !isJoining ? 'pointer' : 'default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  flexShrink: 0
+                }}
+              >
+                <Link2 size={14} /> {isJoining ? 'Pairing...' : 'Join'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {statusMessage && (
+          <div style={{
+            fontSize: '0.74rem',
+            fontWeight: 700,
+            padding: '7px 11px',
+            borderRadius: '10px',
+            background: statusMessage.type === 'error'
+              ? 'rgba(239, 68, 68, 0.18)'
+              : 'rgba(16, 185, 129, 0.18)',
+            border: statusMessage.type === 'error'
+              ? '1px solid rgba(239, 68, 68, 0.45)'
+              : '1px solid rgba(16, 185, 129, 0.45)',
+            color: statusMessage.type === 'error' ? '#fca5a5' : '#6ee7b7'
+          }}>
+            {statusMessage.text}
+          </div>
+        )}
       </div>
 
       {/* Couple Game Launcher Cards */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', opacity: pairedPartner ? 1 : 0.78, transition: 'opacity 0.2s ease' }}>
         {/* Game 1: 3D Couple Island Adventure */}
         <div
           onClick={() => launchGame('island')}
@@ -263,23 +664,24 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
             </div>
           </div>
           <button
+            type="button"
             style={{
-              background: 'linear-gradient(135deg, #0284c7, #38bdf8)',
+              background: pairedPartner ? 'linear-gradient(135deg, #0284c7, #38bdf8)' : 'rgba(255,255,255,0.12)',
               border: 'none',
               borderRadius: '12px',
-              padding: '8px 16px',
+              padding: '8px 14px',
               color: '#fff',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: '0.8rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '5px',
               flexShrink: 0,
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.4)'
+              boxShadow: pairedPartner ? '0 4px 12px rgba(2, 132, 199, 0.4)' : 'none'
             }}
           >
-            <Play size={14} fill="#fff" /> PLAY
+            {pairedPartner ? <Play size={14} fill="#fff" /> : <Lock size={13} />} PLAY
           </button>
         </div>
 
@@ -326,23 +728,24 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
             </div>
           </div>
           <button
+            type="button"
             style={{
-              background: 'linear-gradient(135deg, #6366f1, #a855f7)',
+              background: pairedPartner ? 'linear-gradient(135deg, #6366f1, #a855f7)' : 'rgba(255,255,255,0.12)',
               border: 'none',
               borderRadius: '12px',
-              padding: '8px 16px',
+              padding: '8px 14px',
               color: '#fff',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: '0.8rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '5px',
               flexShrink: 0,
-              boxShadow: '0 4px 12px rgba(99, 102, 241, 0.4)'
+              boxShadow: pairedPartner ? '0 4px 12px rgba(99, 102, 241, 0.4)' : 'none'
             }}
           >
-            <Play size={14} fill="#fff" /> PLAY
+            {pairedPartner ? <Play size={14} fill="#fff" /> : <Lock size={13} />} PLAY
           </button>
         </div>
 
@@ -389,23 +792,24 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
             </div>
           </div>
           <button
+            type="button"
             style={{
-              background: 'linear-gradient(135deg, #f43f5e, #fbbf24)',
+              background: pairedPartner ? 'linear-gradient(135deg, #f43f5e, #fbbf24)' : 'rgba(255,255,255,0.12)',
               border: 'none',
               borderRadius: '12px',
-              padding: '8px 16px',
+              padding: '8px 14px',
               color: '#fff',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: '0.8rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '5px',
               flexShrink: 0,
-              boxShadow: '0 4px 12px rgba(244, 63, 94, 0.4)'
+              boxShadow: pairedPartner ? '0 4px 12px rgba(244, 63, 94, 0.4)' : 'none'
             }}
           >
-            <Play size={14} fill="#fff" /> PLAY
+            {pairedPartner ? <Play size={14} fill="#fff" /> : <Lock size={13} />} PLAY
           </button>
         </div>
 
@@ -447,29 +851,29 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
                 <span style={{ fontSize: '0.62rem', background: '#a855f7', color: '#fff', padding: '1px 6px', borderRadius: '6px', fontWeight: 900 }}>SYNCED TV</span>
               </div>
               <div style={{ fontSize: '0.74rem', color: '#cbd5e1', marginTop: '2px', lineHeight: 1.3 }}>
-                Paste any YouTube link to watch in millisecond sync with live voice audio & AR reaction snaps.
+                Watch videos together in real-time sync with live voice audio & AR reaction snaps.
               </div>
             </div>
           </div>
           <button
             type="button"
             style={{
-              background: 'linear-gradient(135deg, #a855f7, #f43f5e)',
+              background: pairedPartner ? 'linear-gradient(135deg, #a855f7, #f43f5e)' : 'rgba(255,255,255,0.12)',
               border: 'none',
               borderRadius: '12px',
               padding: '8px 14px',
               color: '#fff',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: '0.8rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '5px',
               flexShrink: 0,
-              boxShadow: '0 4px 12px rgba(168, 85, 247, 0.4)'
+              boxShadow: pairedPartner ? '0 4px 12px rgba(168, 85, 247, 0.4)' : 'none'
             }}
           >
-            <Tv size={14} /> WATCH
+            {pairedPartner ? <Tv size={14} /> : <Lock size={13} />} WATCH
           </button>
         </div>
       </div>
