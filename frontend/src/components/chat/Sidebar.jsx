@@ -1,7 +1,7 @@
 import React, { useState, useContext, useEffect, useCallback, useMemo, useRef, useDeferredValue, startTransition } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
-import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X } from 'lucide-react';
+import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, UserCheck, MessageCircle, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X } from 'lucide-react';
 import FriendsTab from './FriendsTab';
 import { useBackHandler } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
@@ -30,6 +30,7 @@ const VibeAuraSelectorModal = lazyWithRetry(() => import('./VibeAuraSelectorModa
 const MusicPickerModal = lazyWithRetry(() => import('../vibes/MusicPickerModal'));
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const WatchPartyModal = lazyWithRetry(() => import('./WatchPartyModal'));
+const ActivityNotificationsModal = lazyWithRetry(() => import('./ActivityNotificationsModal'));
 const PinLockModal = lazyWithRetry(() => import('../common/PinLockModal'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
@@ -571,9 +572,27 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   const [allUsers, setAllUsers] = useState(() => getCachedAllUsers(currentUid));
   const [isOnline, setIsOnline] = useState(() => isDeviceOnline());
-  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'friends'
+  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'game' | 'synced' | 'request'
   const [friendsSubTab, setFriendsSubTab] = useState('friends');
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [incomingRequestsList, setIncomingRequestsList] = useState([]);
+  const [activityNotifs, setActivityNotifs] = useState(() => {
+    try {
+      const raw = currentUid ? localStorage.getItem(`pulsechat_activity_${currentUid}`) : null;
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const lastNotifSeenAtRef = useRef((() => {
+    try {
+      return currentUid ? Number(localStorage.getItem(`pulsechat_notif_seen_${currentUid}`) || '0') : 0;
+    } catch {
+      return 0;
+    }
+  })());
   const [friendIdsSet, setFriendIdsSet] = useState(() => {
     const cached = getCachedFriends(currentUid);
     return new Set(cached.map(f => f.id));
@@ -1292,7 +1311,11 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useEffect(() => {
     const handleOpenTab = (e) => {
       if (e.detail?.tab) {
-        setActiveTab(e.detail.tab);
+        if (e.detail.tab === 'friends') {
+          setActiveTab(e.detail.subTab === 'requests' ? 'request' : 'synced');
+        } else {
+          setActiveTab(e.detail.tab);
+        }
         if (e.detail.subTab) {
           setFriendsSubTab(e.detail.subTab);
         }
@@ -1346,7 +1369,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
       if (reqRes.status === 'fulfilled' && reqRes.value?.ok) {
         const data = await parseSafeJson(reqRes.value);
-        if (data?.incoming) setPendingRequestsCount(data.incoming.length);
+        if (data?.incoming) {
+          setPendingRequestsCount(data.incoming.length);
+          setIncomingRequestsList(data.incoming);
+        }
         if (data?.outgoing) {
           setOutgoingPendingIds(new Set(data.outgoing.map(r => r.receiverId)));
         }
@@ -1366,11 +1392,155 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     }
   }, [token, user?.id]);
 
+  // Reload per-account notification state when currentUid switches
+  useEffect(() => {
+    if (!currentUid) return;
+    try {
+      const seen = Number(localStorage.getItem(`pulsechat_notif_seen_${currentUid}`) || '0');
+      lastNotifSeenAtRef.current = seen;
+      const raw = localStorage.getItem(`pulsechat_activity_${currentUid}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setActivityNotifs(parsed);
+      setUnreadNotifCount(parsed.filter(n => new Date(n.createdAt || 0).getTime() > seen).length);
+    } catch {
+      setActivityNotifs([]);
+      setUnreadNotifCount(0);
+    }
+  }, [currentUid]);
+
+  const mergeAndSaveActivityNotifs = useCallback((incomingItems, { replaceFetchedKinds = false } = {}) => {
+    if (!currentUid) return;
+    let clearedAt = 0;
+    try {
+      clearedAt = Number(localStorage.getItem(`pulsechat_notif_cleared_${currentUid}`) || '0');
+    } catch {}
+    setActivityNotifs((prev) => {
+      const base = replaceFetchedKinds
+        ? prev.filter(item => item.kind !== 'story_like' && item.kind !== 'note_like')
+        : prev;
+      const byId = new Map();
+      [...incomingItems, ...base].forEach((item) => {
+        if (!item?.id) return;
+        const itemTs = new Date(item.createdAt || 0).getTime();
+        if (clearedAt && itemTs && itemTs <= clearedAt) return;
+        const existing = byId.get(item.id);
+        if (!existing || new Date(item.createdAt || 0).getTime() >= new Date(existing.createdAt || 0).getTime()) {
+          byId.set(item.id, item);
+        }
+      });
+      const seen = lastNotifSeenAtRef.current || 0;
+      const merged = Array.from(byId.values())
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+        .slice(0, 50)
+        .map(n => ({ ...n, unread: new Date(n.createdAt || 0).getTime() > seen }));
+      try {
+        localStorage.setItem(`pulsechat_activity_${currentUid}`, JSON.stringify(merged));
+      } catch {}
+      setUnreadNotifCount(merged.filter(n => n.unread).length);
+      return merged;
+    });
+  }, [currentUid]);
+
+  const refreshActivityNotifications = useCallback(async () => {
+    const curToken = token || localStorage.getItem('pulsechat_token');
+    const uid = user?.id || currentUid;
+    if (!curToken || !uid) return;
+    try {
+      const [vibesRes, noteLikesRes] = await Promise.allSettled([
+        fetch(`${BACKEND_URL}/api/vibes/user/${encodeURIComponent(uid)}?t=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `Bearer ${curToken}` } }),
+        fetch(`${BACKEND_URL}/api/users/music-note/${encodeURIComponent(uid)}/likes?t=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `Bearer ${curToken}` } })
+      ]);
+
+      const fetchedItems = [];
+
+      if (vibesRes.status === 'fulfilled' && vibesRes.value?.ok) {
+        const vData = await parseSafeJson(vibesRes.value);
+        const myVibes = Array.isArray(vData?.vibes) ? vData.vibes : [];
+        myVibes.forEach((v) => {
+          (v.likes || []).forEach((l) => {
+            if (!l) return;
+            if ((l.userId && String(l.userId) === String(uid)) || (l.username && user?.username && l.username === user.username)) return;
+            fetchedItems.push({
+              id: `story_like_${v.id}_${l.userId || l.username}`,
+              kind: 'story_like',
+              vibeId: v.id,
+              actorName: l.displayName || l.username || 'Pulse User',
+              actorUsername: l.username || '',
+              actorAvatar: l.avatar || '',
+              actorUser: l.userId ? { id: l.userId, displayName: l.displayName || l.username, username: l.username, avatar: l.avatar } : null,
+              text: 'liked your story',
+              previewText: v.caption || '',
+              mediaThumb: v.mediaType === 'image' ? v.mediaUrl : '',
+              createdAt: l.likedAt || v.createdAt || new Date().toISOString()
+            });
+          });
+        });
+      }
+
+      if (noteLikesRes.status === 'fulfilled' && noteLikesRes.value?.ok) {
+        const nData = await parseSafeJson(noteLikesRes.value);
+        const likes = Array.isArray(nData?.likes) ? nData.likes : [];
+        likes.forEach((l) => {
+          if (!l) return;
+          if ((l.userId && String(l.userId) === String(uid)) || (l.username && user?.username && l.username === user.username)) return;
+          fetchedItems.push({
+            id: `note_like_${l.userId || l.username}`,
+            kind: 'note_like',
+            actorName: l.displayName || l.username || 'Pulse User',
+            actorUsername: l.username || '',
+            actorAvatar: l.avatar || '',
+            actorUser: l.userId ? { id: l.userId, displayName: l.displayName || l.username, username: l.username, avatar: l.avatar } : null,
+            text: 'liked your vibe note',
+            previewText: user?.musicNote?.noteText || user?.musicNote?.songTitle || '',
+            createdAt: l.likedAt || user?.musicNote?.updatedAt || new Date().toISOString()
+          });
+        });
+      }
+
+      mergeAndSaveActivityNotifs(fetchedItems, { replaceFetchedKinds: true });
+    } catch {}
+  }, [token, user?.id, user?.username, user?.musicNote, currentUid, mergeAndSaveActivityNotifs]);
+
+  const markNotificationsSeen = useCallback(() => {
+    const now = Date.now();
+    lastNotifSeenAtRef.current = now;
+    if (currentUid) {
+      try {
+        localStorage.setItem(`pulsechat_notif_seen_${currentUid}`, String(now));
+      } catch {}
+    }
+    setUnreadNotifCount(0);
+    setActivityNotifs(prev => {
+      const updated = prev.map(n => ({ ...n, unread: false }));
+      if (currentUid) {
+        try {
+          localStorage.setItem(`pulsechat_activity_${currentUid}`, JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, [currentUid]);
+
+  const handleClearNotifications = useCallback(() => {
+    const now = Date.now();
+    lastNotifSeenAtRef.current = now;
+    if (currentUid) {
+      try {
+        localStorage.setItem(`pulsechat_notif_seen_${currentUid}`, String(now));
+        localStorage.setItem(`pulsechat_notif_cleared_${currentUid}`, String(now));
+        localStorage.removeItem(`pulsechat_activity_${currentUid}`);
+      } catch {}
+    }
+    setActivityNotifs([]);
+    setUnreadNotifCount(0);
+  }, [currentUid]);
+
   useEffect(() => {
     loadFriendshipInfo();
-  }, [loadFriendshipInfo]);
+    refreshActivityNotifications();
+  }, [loadFriendshipInfo, refreshActivityNotifications]);
 
-  // Real-time zero-millisecond socket sync for friend requests
+  // Real-time zero-millisecond socket sync for friend requests & Instagram-style activity notifications
   useEffect(() => {
     if (!socket) return;
 
@@ -1388,6 +1558,16 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           next.delete(data.friend.id);
           return next;
         });
+        mergeAndSaveActivityNotifs([{
+          id: `req_acc_${data.friend.id}`,
+          kind: 'request_accepted',
+          actorName: data.friend.displayName || data.friend.username || 'Friend',
+          actorUsername: data.friend.username || '',
+          actorAvatar: data.friend.avatar || '',
+          actorUser: data.friend,
+          text: 'is now synced with you',
+          createdAt: new Date().toISOString()
+        }]);
       }
       setPendingRequestsCount(prev => Math.max(0, prev - 1));
       loadFriendshipInfo();
@@ -1421,11 +1601,52 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       loadFriendshipInfo();
     };
 
+    const handleVibeActivity = (data) => {
+      const actor = data?.user || {};
+      const actorId = actor.userId || actor.id;
+      if (actorId && currentUid && String(actorId) === String(currentUid)) return;
+      const isReply = data?.type === 'reply';
+      mergeAndSaveActivityNotifs([{
+        id: isReply ? `story_reply_${data?.vibeId}_${Date.now()}` : `story_like_${data?.vibeId}_${actorId || actor.username}`,
+        kind: isReply ? 'story_reply' : 'story_like',
+        vibeId: data?.vibeId,
+        actorName: actor.displayName || actor.username || 'Pulse User',
+        actorUsername: actor.username || '',
+        actorAvatar: actor.avatar || '',
+        actorUser: actorId ? { id: actorId, displayName: actor.displayName || actor.username, username: actor.username, avatar: actor.avatar } : null,
+        text: isReply ? 'replied to your story' : 'liked your story',
+        createdAt: new Date().toISOString()
+      }]);
+    };
+
+    const handleNoteLiked = (data) => {
+      if (!data?.isLiked || !data?.likedBy) return;
+      const uid = user?.id || currentUid;
+      const targetMatches = (data.targetUserId && uid && String(data.targetUserId) === String(uid))
+        || (data.targetUsername && user?.username && data.targetUsername === user.username);
+      if (!targetMatches) return;
+      const lb = data.likedBy;
+      if (lb.userId && uid && String(lb.userId) === String(uid)) return;
+      mergeAndSaveActivityNotifs([{
+        id: `note_like_${lb.userId || lb.username}`,
+        kind: 'note_like',
+        actorName: lb.displayName || lb.username || 'Pulse User',
+        actorUsername: lb.username || '',
+        actorAvatar: lb.avatar || '',
+        actorUser: lb.userId ? { id: lb.userId, displayName: lb.displayName || lb.username, username: lb.username, avatar: lb.avatar } : null,
+        text: 'liked your vibe note',
+        previewText: data.musicNote?.noteText || data.musicNote?.songTitle || '',
+        createdAt: new Date().toISOString()
+      }]);
+    };
+
     socket.on('friend_request_received', handleReqReceived);
     socket.on('friend_request_accepted', handleReqAccepted);
     socket.on('friend_request_rejected', handleReqRejected);
     socket.on('friend_request_cancelled', handleReqCancelled);
     socket.on('friend_removed', handleFriendRemoved);
+    socket.on('vibe_activity_notification', handleVibeActivity);
+    socket.on('user_music_note_liked', handleNoteLiked);
 
     return () => {
       socket.off('friend_request_received', handleReqReceived);
@@ -1433,8 +1654,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       socket.off('friend_request_rejected', handleReqRejected);
       socket.off('friend_request_cancelled', handleReqCancelled);
       socket.off('friend_removed', handleFriendRemoved);
+      socket.off('vibe_activity_notification', handleVibeActivity);
+      socket.off('user_music_note_liked', handleNoteLiked);
     };
-  }, [socket, loadFriendshipInfo]);
+  }, [socket, loadFriendshipInfo, mergeAndSaveActivityNotifs, currentUid, user?.id, user?.username]);
 
   const handleSendFriendRequest = async (e, targetUserId) => {
     e.stopPropagation();
@@ -1637,23 +1860,15 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     }
     setIsPulling(false);
 
-    // Horizontal Swipe for Tabs (CHATS <-> GROUPS <-> SYNC)
+    // Horizontal Swipe for Tabs (CHATS <-> GROUPS <-> GAME <-> SYNCED <-> REQUEST)
+    const tabOrder = ['chats', 'groups', 'game', 'synced', 'request'];
     if (Math.abs(deltaX) > 38 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15 && elapsed < 900) {
-      if (deltaX < -38) {
-        // Swipe Left -> next tab
-        if (activeTab === 'chats') {
-          setActiveTab('groups');
-        } else if (activeTab === 'groups') {
-          setActiveTab('friends');
-        }
-      } else if (deltaX > 38) {
-        // Swipe Right -> previous tab (only if not starting from ultra-left edge < 55px which opens story modal)
-        if (touchStartRef.current.x >= 55) {
-          if (activeTab === 'friends') {
-            setActiveTab('groups');
-          } else if (activeTab === 'groups') {
-            setActiveTab('chats');
-          }
+      const idx = tabOrder.indexOf(activeTab);
+      if (idx !== -1) {
+        if (deltaX < -38 && idx < tabOrder.length - 1) {
+          setActiveTab(tabOrder[idx + 1]);
+        } else if (deltaX > 38 && touchStartRef.current.x >= 55 && idx > 0) {
+          setActiveTab(tabOrder[idx - 1]);
         }
       }
     }
@@ -3322,18 +3537,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             </div>
             <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
               <span>@{user?.username}</span>
-              {savedAccounts && savedAccounts.length > 1 && (
-                <span style={{
-                  fontSize: '0.62rem',
-                  fontWeight: 700,
-                  color: 'var(--accent)',
-                  background: 'rgba(99, 102, 241, 0.14)',
-                  borderRadius: '8px',
-                  padding: '0 5px'
-                }}>
-                  {savedAccounts.length}
-                </span>
-              )}
             </p>
 
             {/* Quick Switch Account Dropdown (Opened from Topbar Name) */}
@@ -3558,30 +3761,66 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <Tv size={16} />
           </button>
 
-          {/* Topbar Mini-Games (Pulse Zone) Button right next to Switch Account */}
-          <button
-            onClick={() => setShowPulseZone(true)}
-            title="Pulse Zone (Mini-Games & Leaderboard)"
-            className="icon-btn-ghost"
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(239, 68, 68, 0.18))',
-              border: '1px solid rgba(245, 158, 11, 0.4)',
-              color: '#f59e0b',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'all 0.2s ease',
-              cursor: 'pointer',
-              flexShrink: 0
-            }}
-            onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
-            onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-          >
-            <Gamepad2 size={16} />
-          </button>
+          {/* Topbar Instagram-style Activity Notifications Button */}
+          {(() => {
+            const totalNotifBadge = (pendingRequestsCount || 0) + (unreadNotifCount || 0);
+            return (
+              <button
+                onClick={() => {
+                  setShowNotificationsModal(true);
+                  markNotificationsSeen();
+                }}
+                title="Notifications"
+                aria-label="Notifications"
+                className="icon-btn-ghost"
+                style={{
+                  position: 'relative',
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '50%',
+                  background: totalNotifBadge > 0
+                    ? 'linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(236, 72, 153, 0.2))'
+                    : 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(239, 68, 68, 0.14))',
+                  border: totalNotifBadge > 0
+                    ? '1px solid rgba(244, 63, 94, 0.45)'
+                    : '1px solid rgba(245, 158, 11, 0.35)',
+                  color: totalNotifBadge > 0 ? '#fb7185' : '#f59e0b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+                onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
+                onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+              >
+                <Bell size={16} />
+                {totalNotifBadge > 0 && (
+                  <span style={{
+                    position: 'absolute',
+                    top: '-3px',
+                    right: '-3px',
+                    minWidth: '16px',
+                    height: '16px',
+                    padding: '0 4px',
+                    borderRadius: '999px',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: '0.62rem',
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    lineHeight: 1,
+                    border: '1.5px solid var(--bg-sidebar)'
+                  }}>
+                    {totalNotifBadge > 99 ? '99+' : totalNotifBadge}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
 
           {/* Topbar Single 3-Dot More Menu */}
           <div style={{ position: 'relative' }} ref={topMenuRef}>
@@ -3699,7 +3938,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         />
       )}
 
-      {/* WhatsApp-Style Navigation Tabs: Chats vs Groups (Hidden in Archived View) */}
+      {/* 5 Icon-Only Navigation Tabs: Chats, Groups, Games, Synced, Requests (Hidden in Archived View) */}
       {!isArchivedView && (
       <div
         className="sidebar-tabs"
@@ -3708,97 +3947,94 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         onTouchEnd={handleTouchEnd}
         style={{ display: 'flex', borderBottom: '2px solid var(--border)', background: 'var(--bg-sidebar)', touchAction: 'pan-y' }}
       >
-        <button
-          className={`tab-btn ${activeTab === 'chats' ? 'active' : ''}`}
-          onClick={() => setActiveTab('chats')}
-          style={{
-            flex: 1,
-            padding: '0.85rem',
-            background: 'transparent',
-            color: activeTab === 'chats' ? 'var(--accent)' : 'var(--text-muted)',
-            fontSize: '0.95rem',
-            fontWeight: 700,
-            borderBottom: activeTab === 'chats' ? '3px solid var(--accent)' : '3px solid transparent',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px'
-          }}
-        >
-          <span>CHATS</span>
-          {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0) > 0 && (
-            <span className="unread-badge" style={{ fontSize: '0.72rem', padding: '1px 6px', height: '18px' }}>
-              {recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0)}
-            </span>
-          )}
-        </button>
-        <button
-          className={`tab-btn ${activeTab === 'groups' ? 'active' : ''}`}
-          onClick={() => setActiveTab('groups')}
-          style={{
-            flex: 1,
-            padding: '0.85rem 0.5rem',
-            background: 'transparent',
-            color: activeTab === 'groups' ? 'var(--accent)' : 'var(--text-muted)',
-            fontSize: '0.92rem',
-            fontWeight: 700,
-            borderBottom: activeTab === 'groups' ? '3px solid var(--accent)' : '3px solid transparent',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px'
-          }}
-        >
-          <span>GROUPS</span>
-          {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0) > 0 ? (
-            <span className="unread-badge" style={{ fontSize: '0.72rem', padding: '1px 6px', height: '18px' }}>
-              {groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0)}
-            </span>
-          ) : (
-            <span style={{ fontSize: '0.75rem', background: 'var(--hover-bg)', padding: '2px 7px', borderRadius: '10px', color: 'var(--text-muted)' }}>
-              {groups.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          className={`tab-btn ${activeTab === 'friends' ? 'active' : ''}`}
-          onClick={() => setActiveTab('friends')}
-          style={{
-            flex: 1,
-            padding: '0.85rem 0.5rem',
-            background: 'transparent',
-            color: activeTab === 'friends' ? 'var(--accent)' : 'var(--text-muted)',
-            fontSize: '0.92rem',
-            fontWeight: 700,
-            borderBottom: activeTab === 'friends' ? '3px solid var(--accent)' : '3px solid transparent',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px'
-          }}
-        >
-          <span>SYNC</span>
-          {pendingRequestsCount > 0 && (
-            <span style={{
-              background: '#ef4444',
-              color: '#fff',
-              fontSize: '0.7rem',
-              fontWeight: 700,
-              padding: '1px 6px',
-              borderRadius: '10px',
-              lineHeight: 1.2
-            }}>
-              {pendingRequestsCount}
-            </span>
-          )}
-        </button>
+        {[
+          {
+            key: 'chats',
+            label: 'Chats',
+            Icon: MessageCircle,
+            badge: recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0),
+            badgeClass: 'unread-badge'
+          },
+          {
+            key: 'groups',
+            label: 'Groups',
+            Icon: Users,
+            badge: groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0),
+            badgeClass: 'unread-badge'
+          },
+          {
+            key: 'game',
+            label: 'Games',
+            Icon: Gamepad2,
+            badge: 0
+          },
+          {
+            key: 'synced',
+            label: 'Synced',
+            Icon: UserCheck,
+            badge: 0
+          },
+          {
+            key: 'request',
+            label: 'Requests',
+            Icon: UserPlus,
+            badge: pendingRequestsCount || 0,
+            badgeColor: '#ef4444'
+          }
+        ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
+          const isActive = activeTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              title={label}
+              aria-label={label}
+              className={`tab-btn ${isActive ? 'active' : ''}`}
+              onClick={() => setActiveTab(key)}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '0.78rem 0.25rem',
+                background: 'transparent',
+                color: isActive ? 'var(--accent)' : 'var(--text-muted)',
+                borderBottom: isActive ? '3px solid var(--accent)' : '3px solid transparent',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                position: 'relative',
+                cursor: 'pointer'
+              }}
+            >
+              <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
+                {badge > 0 && (
+                  <span
+                    className={badgeClass || undefined}
+                    style={{
+                      position: 'absolute',
+                      top: '-7px',
+                      right: '-11px',
+                      minWidth: '17px',
+                      height: '17px',
+                      padding: '0 4px',
+                      borderRadius: '999px',
+                      background: badgeColor || undefined,
+                      color: '#fff',
+                      fontSize: '0.65rem',
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      lineHeight: 1
+                    }}
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
       </div>
       )}
 
@@ -3824,8 +4060,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
       )}
 
-      {/* WhatsApp-Style Search Input (Hidden on Friends tab as it has its own search) */}
-      {activeTab !== 'friends' && (
+      {/* WhatsApp-Style Search Input (Shown only on Chats & Groups tabs) */}
+      {(activeTab === 'chats' || activeTab === 'groups') && (
         <div style={{ padding: '0.65rem 1rem', background: 'var(--bg-sidebar)' }}>
           <div style={{ position: 'relative' }}>
             <Search size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -3842,7 +4078,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* WhatsApp-Style Archived Row — positioned right below Search Input */}
-      {!isArchivedView && totalArchivedCount > 0 && activeTab !== 'friends' && (
+      {!isArchivedView && totalArchivedCount > 0 && (activeTab === 'chats' || activeTab === 'groups') && (
         <div
           onClick={() => {
             setSelectedChatIds([]);
@@ -4226,12 +4462,32 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               </div>
             )}
           </div>
-        ) : activeTab === 'friends' ? (
-          /* FRIENDS TAB */
+        ) : activeTab === 'game' ? (
+          /* GAME TAB (Inline Pulse Zone) */
+          <PulseZoneModal
+            inlineMode={true}
+            onClose={() => setActiveTab('chats')}
+          />
+
+        ) : activeTab === 'synced' ? (
+          /* SYNCED FRIENDS TAB */
           <FriendsTab
+            key="synced-tab"
             setActiveChat={handleSelectUser}
             onRequestsCountChange={setPendingRequestsCount}
-            initialSubTab={friendsSubTab}
+            initialSubTab="friends"
+            hideSubNav={true}
+            onOpenFullDp={onOpenFullDp}
+          />
+
+        ) : activeTab === 'request' ? (
+          /* REQUESTS TAB */
+          <FriendsTab
+            key="requests-tab"
+            setActiveChat={handleSelectUser}
+            onRequestsCountChange={setPendingRequestsCount}
+            initialSubTab="requests"
+            hideSubNav={true}
             onOpenFullDp={onOpenFullDp}
           />
 
@@ -4774,10 +5030,70 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </ModalErrorBoundary>
       )}
 
-      {showPulseZone && (
+      {showPulseZone && activeTab !== 'game' && (
         <PulseZoneModal
           onClose={() => setShowPulseZone(false)}
         />
+      )}
+
+      {showNotificationsModal && (
+        <ModalErrorBoundary key="notifications_boundary" onReset={() => setShowNotificationsModal(false)}>
+          <React.Suspense
+            fallback={
+              <div style={{ position: 'fixed', inset: 0, zIndex: 1350, background: 'rgba(5,7,13,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '0.9rem', fontWeight: 700 }}>
+                Loading notifications...
+              </div>
+            }
+          >
+            <ActivityNotificationsModal
+              isOpen={true}
+              onClose={() => setShowNotificationsModal(false)}
+              user={user}
+              token={token}
+              notifications={activityNotifs}
+              incomingRequests={incomingRequestsList}
+              onRequestsChanged={() => {
+                loadFriendshipInfo();
+              }}
+              onRefreshNotifications={() => {
+                loadFriendshipInfo();
+                refreshActivityNotifications();
+              }}
+              onClearNotifications={handleClearNotifications}
+              onOpenChatWithUser={(u) => {
+                if (u?.id) handleSelectUser(u);
+              }}
+              onOpenStory={async () => {
+                const uid = user?.id || currentUid;
+                const existing = allVibeGroups.find(g => String(g.userId) === String(uid));
+                if (existing && (existing.vibes || []).length > 0) {
+                  setShowNotificationsModal(false);
+                  setSelectedVibeGroup(existing);
+                  return;
+                }
+                const curToken = token || localStorage.getItem('pulsechat_token');
+                if (!curToken || !uid) return;
+                try {
+                  const res = await fetch(`${BACKEND_URL}/api/vibes/user/${encodeURIComponent(uid)}`, {
+                    headers: { Authorization: `Bearer ${curToken}` }
+                  });
+                  const d = await parseSafeJson(res);
+                  if (d?.vibes?.length) {
+                    setShowNotificationsModal(false);
+                    setSelectedVibeGroup({
+                      userId: uid,
+                      displayName: user?.displayName || user?.username,
+                      username: user?.username,
+                      avatar: user?.avatar,
+                      musicNote: user?.musicNote || null,
+                      vibes: d.vibes
+                    });
+                  }
+                } catch {}
+              }}
+            />
+          </React.Suspense>
+        </ModalErrorBoundary>
       )}
 
       {showWatchPartyModal && (

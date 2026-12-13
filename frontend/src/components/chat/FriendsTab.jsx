@@ -8,7 +8,7 @@ import { getCachedFriends, setCachedFriends, getCachedAllUsers } from '../../uti
 import PulseVipBadge from '../common/PulseVipBadge';
 import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/VibeAuraRing';
 
-export default function FriendsTab({ setActiveChat, onRequestsCountChange, initialSubTab = 'friends', onOpenFullDp }) {
+export default function FriendsTab({ setActiveChat, onRequestsCountChange, initialSubTab = 'friends', hideSubNav = false, onOpenFullDp }) {
   const { user, token } = useContext(AuthContext);
   const { socket, onlineUsers, vibeAuras } = useContext(SocketContext);
 
@@ -618,6 +618,7 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Sub-Tabs: Synced | Radar | Sync Pulse */}
+      {!hideSubNav && (
       <div style={{
         display: 'flex',
         borderBottom: '1px solid var(--border)',
@@ -708,6 +709,7 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
           <span>Sync Pulse</span>
         </button>
       </div>
+      )}
 
       {/* Main Content Area */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '0.75rem' }}>
@@ -743,20 +745,34 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
               </div>
             ) : (
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem', padding: '0 4px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem', padding: '0 4px', gap: '8px' }}>
                   <h4 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
                     Synced Pulses ({friends.length})
                   </h4>
-                  <button
-                    onClick={handleManualRefresh}
-                    disabled={isRefreshing}
-                    className="icon-btn-ghost"
-                    title="Refresh Synced Pulses"
-                    style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: 'var(--accent)', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: '8px', cursor: isRefreshing ? 'not-allowed' : 'pointer', padding: '4px 9px', fontWeight: 600, transition: 'all 0.2s ease' }}
-                  >
-                    <RotateCw size={12} className={isRefreshing ? 'animate-spin' : ''} />
-                    <span>{isRefreshing ? 'Updating...' : 'Refresh'}</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    {hideSubNav && (
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('add')}
+                        className="icon-btn-ghost"
+                        title="Find & Sync New Friends"
+                        style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', color: '#fff', background: 'var(--accent)', border: 'none', borderRadius: '8px', cursor: 'pointer', padding: '4px 10px', fontWeight: 700 }}
+                      >
+                        <UserPlus size={12} />
+                        <span>Add</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={handleManualRefresh}
+                      disabled={isRefreshing}
+                      className="icon-btn-ghost"
+                      title="Refresh Synced Pulses"
+                      style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: 'var(--accent)', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: '8px', cursor: isRefreshing ? 'not-allowed' : 'pointer', padding: '4px 9px', fontWeight: 600, transition: 'all 0.2s ease' }}
+                    >
+                      <RotateCw size={12} className={isRefreshing ? 'animate-spin' : ''} />
+                      <span>{isRefreshing ? 'Updating...' : 'Refresh'}</span>
+                    </button>
+                  </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {friends.map(friend => {
@@ -1092,6 +1108,29 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
         {/* 3. SYNC PULSE / DISCOVER */}
         {subTab === 'add' && (
           <div>
+            {hideSubNav && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setSubTab(initialSubTab === 'requests' ? 'requests' : 'friends')}
+                  style={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '10px',
+                    padding: '4px 10px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    color: 'var(--text-main)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  ← Back
+                </button>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  Sync New Pulse
+                </span>
+              </div>
+            )}
             <div style={{ position: 'relative', marginBottom: '1rem' }}>
               <Search size={17} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
               <input

@@ -266,8 +266,7 @@ export const ZoneLeaderboardRow = React.memo(function ZoneLeaderboardRow({
   );
 });
 
-const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
-  useBackHandler(onClose, true);
+const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode = false }) {
   const { user, token, updateUserProfile } = useContext(AuthContext);
   const { socket } = useContext(SocketContext);
   const [activeTab, setActiveTab] = useState(() => {
@@ -278,6 +277,14 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
   });
   const [isCoupleGameActive, setIsCoupleGameActive] = useState(false);
   const [selectedGame, setSelectedGame] = useState(null); // null = games launcher hub, 'racer' | 'arrow' | 'tapper'
+
+  useBackHandler(() => {
+    if (inlineMode && selectedGame) {
+      setSelectedGame(null);
+      return;
+    }
+    onClose?.();
+  }, !inlineMode || Boolean(selectedGame));
 
   // Speed Tapper Game State
   const [tapperState, setTapperState] = useState('idle'); // 'idle' | 'playing' | 'ended'
@@ -539,10 +546,12 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
 
   const handleBackFromGame = useCallback(() => setSelectedGame(null), []);
 
+  const isInlineContainer = inlineMode && !isCoupleGameActive && !selectedGame && !selectedPlayerId;
+
   return (
     <div
-      className="modal-overlay"
-      onClick={onClose}
+      className={isInlineContainer ? '' : 'modal-overlay'}
+      onClick={isInlineContainer ? undefined : (selectedGame && inlineMode ? handleBackFromGame : onClose)}
       style={isCoupleGameActive ? {
         position: 'fixed',
         inset: 0,
@@ -553,10 +562,16 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
         zIndex: 99999,
         background: '#090d16',
         overflow: 'hidden'
+      } : isInlineContainer ? {
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        width: '100%',
+        overflow: 'hidden'
       } : { zIndex: 1300 }}
     >
       <div
-        className="modal-card modal-responsive"
+        className={isInlineContainer ? '' : 'modal-card modal-responsive'}
         onClick={(e) => e.stopPropagation()}
         style={isCoupleGameActive ? {
           position: 'fixed',
@@ -573,6 +588,13 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
           border: 'none',
           background: '#090d16',
           zIndex: 9999
+        } : isInlineContainer ? {
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          background: 'var(--bg-sidebar)'
         } : {
           maxWidth: (activeTab === 'couples' || selectedGame === 'temple' || selectedGame === 'racer' || selectedGame === 'draw' || selectedGame === 'chess') ? '960px' : (selectedGame === 'candy' ? '580px' : (selectedPlayerId ? '580px' : '540px')),
           width: '100%',
@@ -589,36 +611,38 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose }) {
         {/* Banner Header - Hidden when playing couple adventure game for immersive edge-to-edge gameplay */}
         {!isCoupleGameActive && (
           <div style={{
-            padding: '18px 18px 14px 18px',
+            padding: isInlineContainer ? '12px 14px 10px 14px' : '18px 18px 14px 18px',
             background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311042 100%)',
             borderBottom: '1px solid rgba(255, 215, 0, 0.2)',
             color: '#fff',
             flexShrink: 0
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{
-                  width: '40px',
-                  height: '40px',
-                  borderRadius: '12px',
-                  background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 4px 15px rgba(37, 99, 235, 0.5)'
-                }}>
-                  <Gamepad2 size={22} color="#fff" />
+            {!isInlineContainer && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '12px',
+                    background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 4px 15px rgba(37, 99, 235, 0.5)'
+                  }}>
+                    <Gamepad2 size={22} color="#fff" />
+                  </div>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      Pulse Zone <span style={{ color: '#fbbf24' }}>🎮</span>
+                    </h2>
+                  </div>
                 </div>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    Pulse Zone <span style={{ color: '#fbbf24' }}>🎮</span>
-                  </h2>
-                </div>
+                <button className="icon-btn-ghost" onClick={onClose} style={{ color: '#fff', background: 'rgba(0,0,0,0.3)', borderRadius: '50%' }}>
+                  <X size={18} />
+                </button>
               </div>
-              <button className="icon-btn-ghost" onClick={onClose} style={{ color: '#fff', background: 'rgba(0,0,0,0.3)', borderRadius: '50%' }}>
-                <X size={18} />
-              </button>
-            </div>
+            )}
 
             {/* Navigation Tabs */}
             <div style={{
