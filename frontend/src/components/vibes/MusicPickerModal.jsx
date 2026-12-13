@@ -220,6 +220,7 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
 
   return (
     <div
+      className="modal-overlay"
       style={{
         position: 'fixed',
         top: 0,
@@ -271,6 +272,7 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
         </div>
       )}
       <div
+        className="modal-card modal-responsive"
         style={{
           width: '100%',
           maxWidth: '480px',
@@ -289,7 +291,7 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div style={{
+        <div className="modal-header" style={{
           padding: '1.1rem 1.3rem',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',

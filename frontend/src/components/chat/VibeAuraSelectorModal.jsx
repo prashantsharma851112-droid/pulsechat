@@ -207,7 +207,7 @@ export default function VibeAuraSelectorModal({
   };
 
   return (
-    <div style={{
+    <div className="modal-overlay" style={{
       position: 'fixed',
       inset: 0,
       zIndex: 9999,
@@ -218,16 +218,17 @@ export default function VibeAuraSelectorModal({
       justifyContent: 'center',
       padding: '16px'
     }}>
-      <div style={{
+      <div className="modal-card modal-responsive" style={{
         width: '100%',
         maxWidth: '440px',
         background: 'linear-gradient(180deg, #18181b 0%, #09090b 100%)',
         border: '1.5px solid rgba(16, 185, 129, 0.4)',
         borderRadius: '24px',
-        padding: '24px',
+        padding: 'calc(20px + env(safe-area-inset-top, 0px)) 24px 24px 24px',
         boxShadow: '0 20px 60px rgba(0,0,0,0.9), 0 0 35px rgba(16, 185, 129, 0.25)',
         color: '#fff',
-        position: 'relative'
+        position: 'relative',
+        overflowY: 'auto'
       }}>
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>

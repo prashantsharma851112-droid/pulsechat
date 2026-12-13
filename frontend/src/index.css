@@ -1259,11 +1259,29 @@ input, textarea {
     border-radius: 0;
   }
 
+  .modal-overlay {
+    padding: 0 !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+  }
+
+  .modal-card,
   .modal-card.modal-responsive {
-    width: 94vw !important;
-    max-width: 94vw !important;
-    max-height: 92dvh !important;
-    border-radius: 20px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 100dvh !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  .modal-card > .modal-header {
+    padding-top: max(1rem, env(safe-area-inset-top, 0px)) !important;
   }
 
   .chat-header-actions {

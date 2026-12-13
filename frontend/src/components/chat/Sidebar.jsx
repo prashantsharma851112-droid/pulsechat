@@ -3144,7 +3144,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       onTouchStart={handleSidebarTouchStart}
       onTouchEnd={handleSidebarTouchEnd}
     >
-      {/* Top Header: Selection Action Bar OR Archived Header OR WhatsApp Standard Header */}
+      {/* Pinned Header only for Selection Action Bar or Archived View */}
       {selectedChatIds.length > 0 ? (
         <div
           className="sidebar-header"
@@ -3483,9 +3483,62 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             </span>
           </div>
         </div>
-      ) : (
-        /* WhatsApp-Style Top App Header */
-        <div className="sidebar-header" style={{ padding: 'calc(6px + env(safe-area-inset-top, 0px)) 0.75rem 6px 0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', borderBottom: '1px solid var(--border)', background: 'var(--bg-sidebar)', overflow: 'visible' }}>
+      ) : null}
+
+      {/* Unified Instagram-Style Page Scroller: Topbar + Vibes + Tabs + Search + All 5 Tab Views */}
+      <div
+        ref={listContainerRef}
+        onScroll={handleListScroll}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          padding: 0,
+          position: 'relative',
+          touchAction: 'pan-y',
+          WebkitOverflowScrolling: 'touch'
+        }}
+      >
+        {/* Instagram-Style Pull-to-Refresh Spinner */}
+        <div
+          style={{
+            height: isRefreshing ? '48px' : `${pullDistance}px`,
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: isPulling ? 'none' : 'height 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+            opacity: pullDistance > 8 || isRefreshing ? 1 : 0,
+            pointerEvents: 'none',
+            margin: (pullDistance > 8 || isRefreshing) ? '4px 0' : '0'
+          }}
+        >
+          <div
+            style={{
+              width: '34px',
+              height: '34px',
+              borderRadius: '50%',
+              background: 'var(--bg-card)',
+              border: '1.5px solid var(--border)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
+              transform: isRefreshing ? 'none' : `scale(${Math.min(1, Math.max(0.4, pullDistance / 40))}) rotate(${pullDistance * 5}deg)`,
+              color: 'var(--accent)'
+            }}
+          >
+            <RotateCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
+          </div>
+        </div>
+
+      {selectedChatIds.length === 0 && !isArchivedView && (
+        /* WhatsApp-Style Top App Header (scrolls with page like Instagram) */
+        <div className="sidebar-header" style={{ padding: 'calc(6px + env(safe-area-inset-top, 0px)) 0.75rem 6px 0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', borderBottom: '1px solid var(--border)', background: 'var(--bg-sidebar)', overflow: 'visible', position: 'relative', zIndex: 45 }}>
         {/* Brand & User Chip */}
         <div
           className="user-profile-badge"
@@ -4012,14 +4065,20 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         />
       )}
 
-      {/* 5 Icon-Only Navigation Tabs: Chats, Groups, Games, Synced, Requests (Hidden in Archived View) */}
+      {/* 5 Icon-Only Navigation Tabs: Chats, Groups, Games, Synced, Requests (Sticky at top while scrolling page like Instagram) */}
       {!isArchivedView && (
       <div
         className="sidebar-tabs"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        style={{ display: 'flex', borderBottom: '2px solid var(--border)', background: 'var(--bg-sidebar)', touchAction: 'pan-y' }}
+        style={{
+          display: 'flex',
+          borderBottom: '2px solid var(--border)',
+          background: 'var(--bg-sidebar)',
+          touchAction: 'pan-y',
+          position: 'sticky',
+          top: 0,
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          zIndex: 30
+        }}
       >
         {[
           {
@@ -4064,7 +4123,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               title={label}
               aria-label={label}
               className={`tab-btn ${isActive ? 'active' : ''}`}
-              onClick={() => setActiveTab(key)}
+              onClick={() => {
+                setActiveTab(key);
+                if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
+                  listContainerRef.current.scrollTop = 0;
+                }
+              }}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -4246,53 +4310,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
       )}
 
-      {/* WhatsApp Chat / Group List Area with Instagram Pull-to-Refresh & Swipe Tabs */}
-      <div
-        ref={listContainerRef}
-        onScroll={handleListScroll}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '0.4rem',
-          position: 'relative',
-          touchAction: 'pan-y'
-        }}
-      >
-        {/* Instagram-Style Pull-to-Refresh Spinner */}
-        <div
-          style={{
-            height: isRefreshing ? '48px' : `${pullDistance}px`,
-            overflow: 'hidden',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            transition: isPulling ? 'none' : 'height 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
-            opacity: pullDistance > 8 || isRefreshing ? 1 : 0,
-            pointerEvents: 'none',
-            margin: (pullDistance > 8 || isRefreshing) ? '4px 0' : '0'
-          }}
-        >
-          <div
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              background: 'var(--bg-card)',
-              border: '1.5px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
-              transform: isRefreshing ? 'none' : `scale(${Math.min(1, Math.max(0.4, pullDistance / 40))}) rotate(${pullDistance * 5}deg)`,
-              color: 'var(--accent)'
-            }}
-          >
-            <RotateCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
-          </div>
-        </div>
+      {/* Active Tab Content Panel inside Unified Scroller */}
+      <div style={{ padding: '0.4rem 0.4rem calc(92px + env(safe-area-inset-bottom, 0px)) 0.4rem' }}>
 
         {/* SEARCH RESULTS — shown when user types in search box (works offline too) */}
         {searchQuery.trim().length > 0 ? (
@@ -4859,6 +4878,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             )}
           </div>
         )}
+      </div>
       </div>
 
       {/* Attractive Round Floating Neon Vibe & Aura Button (Fixed in place, never scrolls) */}

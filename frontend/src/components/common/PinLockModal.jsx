@@ -111,6 +111,7 @@ export default function PinLockModal({
 
   const content = (
     <div
+      className="modal-overlay"
       style={{
         position: 'fixed',
         inset: 0,
@@ -129,6 +130,7 @@ export default function PinLockModal({
       }}
     >
       <div
+        className="modal-card modal-responsive"
         style={{
           width: '100%',
           maxWidth: '340px',
@@ -140,6 +142,7 @@ export default function PinLockModal({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
+          justifyContent: 'center',
           position: 'relative'
         }}
       >

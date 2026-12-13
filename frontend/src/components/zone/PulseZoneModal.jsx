@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, Suspense, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
 import { X, Trophy, Gamepad2, Flame, Clock, Play, RotateCcw, Sparkles, Award, ArrowLeft, Loader2, WifiOff, RefreshCw, Heart } from 'lucide-react';
@@ -284,7 +285,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   const [selectedGame, setSelectedGame] = useState(null); // null = games launcher hub, 'racer' | 'arrow' | 'tapper'
 
   useBackHandler(() => {
-    if (inlineMode && selectedGame) {
+    if (selectedGame) {
       setSelectedGame(null);
       return;
     }
@@ -552,12 +553,13 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   const handleBackFromGame = useCallback(() => setSelectedGame(null), []);
 
   const isInlineContainer = inlineMode && !isCoupleGameActive && !selectedGame && !selectedPlayerId;
+  const isAnyGameActive = isCoupleGameActive || Boolean(selectedGame);
 
-  return (
+  const zoneNode = (
     <div
-      className={isCoupleGameActive || isInlineContainer ? '' : 'modal-overlay'}
-      onClick={isCoupleGameActive || isInlineContainer ? undefined : (selectedGame && inlineMode ? handleBackFromGame : onClose)}
-      style={isCoupleGameActive ? {
+      className={isAnyGameActive || isInlineContainer ? '' : 'modal-overlay'}
+      onClick={isAnyGameActive || isInlineContainer ? undefined : onClose}
+      style={isAnyGameActive ? {
         position: 'fixed',
         inset: 0,
         padding: 0,
@@ -570,15 +572,15 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       } : isInlineContainer ? {
         display: 'flex',
         flexDirection: 'column',
-        height: '100%',
         width: '100%',
-        overflow: 'hidden'
+        height: 'auto',
+        overflow: 'visible'
       } : { zIndex: 1300 }}
     >
       <div
-        className={isCoupleGameActive || isInlineContainer ? '' : 'modal-card modal-responsive'}
+        className={isAnyGameActive || isInlineContainer ? '' : 'modal-card modal-responsive'}
         onClick={(e) => e.stopPropagation()}
-        style={isCoupleGameActive ? {
+        style={isAnyGameActive ? {
           position: 'fixed',
           inset: 0,
           width: '100%',
@@ -595,13 +597,13 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           zIndex: 9999
         } : isInlineContainer ? {
           width: '100%',
-          height: '100%',
+          height: 'auto',
           display: 'flex',
           flexDirection: 'column',
-          overflow: 'hidden',
+          overflow: 'visible',
           background: 'var(--bg-sidebar)'
         } : {
-          maxWidth: (activeTab === 'couples' || selectedGame === 'temple' || selectedGame === 'racer' || selectedGame === 'draw' || selectedGame === 'chess') ? '960px' : (selectedGame === 'candy' ? '580px' : (selectedPlayerId ? '580px' : '540px')),
+          maxWidth: (activeTab === 'couples' || selectedPlayerId) ? '960px' : '540px',
           width: '100%',
           maxHeight: '94dvh',
           display: 'flex',
@@ -613,8 +615,8 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           boxShadow: '0 20px 50px rgba(0,0,0,0.6), 0 0 30px rgba(245, 158, 11, 0.18)'
         }}
       >
-        {/* Banner Header - Hidden when playing couple adventure game for immersive edge-to-edge gameplay */}
-        {!isCoupleGameActive && (
+        {/* Banner Header & 3 Tabs - Hidden whenever ANY solo or couple game is open */}
+        {!isAnyGameActive && (
           <div style={{
             padding: isInlineContainer ? '12px 14px 10px 14px' : '18px 18px 14px 18px',
             background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311042 100%)',
@@ -729,17 +731,19 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
         {/* Tab Body */}
         <div style={{
-          padding: isCoupleGameActive ? 0 : '14px',
-          flex: 1,
+          padding: isAnyGameActive ? 0 : '14px',
+          flex: isInlineContainer ? 'none' : 1,
           minHeight: 0,
-          overflowY: isCoupleGameActive ? 'hidden' : 'auto',
-          overflowX: 'hidden',
+          overflowY: isAnyGameActive ? 'hidden' : (isInlineContainer ? 'visible' : 'auto'),
+          overflowX: isInlineContainer ? 'visible' : 'hidden',
           WebkitOverflowScrolling: 'touch',
-          willChange: isCoupleGameActive ? 'auto' : 'scroll-position',
-          transform: isCoupleGameActive ? 'none' : 'translateZ(0)'
+          willChange: (isAnyGameActive || isInlineContainer) ? 'auto' : 'scroll-position',
+          transform: (isAnyGameActive || isInlineContainer) ? 'none' : 'translateZ(0)',
+          display: isAnyGameActive ? 'flex' : 'block',
+          flexDirection: isAnyGameActive ? 'column' : undefined
         }}>
-          {/* Daily Task & 7-Day Gaming Streak Card - only when not viewing player profile */}
-          {!selectedPlayerId && activeTab !== 'couples' && (
+          {/* Daily Task & 7-Day Gaming Streak Card - only shown on hub, never inside an open game */}
+          {!selectedPlayerId && activeTab !== 'couples' && !isAnyGameActive && (
             <div style={{
               background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(99, 102, 241, 0.12) 100%)',
               borderRadius: '18px',
@@ -910,9 +914,17 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                   />
                 </div>
               ) : (
-                /* When a game is selected: Top Back Bar + Active Game */
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                /* When a game is selected: Full-Page / Full-Screen Game Only */
+                <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100dvh', width: '100%', overflow: 'hidden', background: '#090d16' }}>
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: 'calc(10px + env(safe-area-inset-top, 0px)) 14px 10px 14px',
+                    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                    background: 'rgba(15, 23, 42, 0.96)',
+                    flexShrink: 0
+                  }}>
                     <button
                       onClick={() => setSelectedGame(null)}
                       style={{
@@ -932,7 +944,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     >
                       <ArrowLeft size={15} /> All Games
                     </button>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       {selectedGame === 'candy' && <span>🍬 Candy Crush Saga</span>}
                       {selectedGame === 'temple' && <span>🗿 Temple Run 3D</span>}
                       {selectedGame === 'chess' && <span>♟️ 3D Chess</span>}
@@ -943,8 +955,18 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     </div>
                   </div>
 
+                  <div style={{
+                    flex: 1,
+                    minHeight: 0,
+                    overflowY: 'auto',
+                    overflowX: 'hidden',
+                    padding: '12px 12px calc(18px + env(safe-area-inset-bottom, 0px)) 12px',
+                    WebkitOverflowScrolling: 'touch',
+                    display: 'flex',
+                    flexDirection: 'column'
+                  }}>
                   <Suspense fallback={
-                    <div style={{ textAlign: 'center', padding: '60px 20px', color: '#fff', fontSize: '0.9rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+                    <div style={{ textAlign: 'center', padding: '60px 20px', color: '#fff', fontSize: '0.9rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', flex: 1 }}>
                       <Loader2 size={28} className="animate-spin" color="#38bdf8" />
                       <span>Loading Game Engine...</span>
                     </div>
@@ -966,6 +988,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     {selectedGame === 'tictactoe' && (
                       <TicTacToeAIGame
                         onScoreUpdate={handleGameScoreUpdate}
+                        onBack={handleBackFromGame}
                       />
                     )}
 
@@ -979,6 +1002,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     {selectedGame === 'arrow' && (
                       <ArrowPuzzleGame
                         onScoreUpdate={handleGameScoreUpdate}
+                        onBack={handleBackFromGame}
                       />
                     )}
 
@@ -1125,6 +1149,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                   </div>
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -1260,6 +1285,11 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       </div>
     </div>
   );
+
+  if (!isInlineContainer && typeof document !== 'undefined') {
+    return createPortal(zoneNode, document.body);
+  }
+  return zoneNode;
 });
 
 export default PulseZoneModal;

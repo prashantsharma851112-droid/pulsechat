@@ -254,6 +254,7 @@ export default function ReferEarnModal({ onClose }) {
 
   return (
     <div
+      className="modal-overlay"
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -268,6 +269,7 @@ export default function ReferEarnModal({ onClose }) {
       }}
     >
       <div
+        className="modal-card modal-responsive"
         onClick={e => e.stopPropagation()}
         style={{
           width: '100%',

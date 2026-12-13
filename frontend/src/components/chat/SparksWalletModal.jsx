@@ -1137,6 +1137,7 @@ export default function SparksWalletModal({ onClose }) {
 
   return (
     <div
+      className="modal-overlay"
       style={{
         position: 'fixed',
         top: 0,
@@ -1155,6 +1156,7 @@ export default function SparksWalletModal({ onClose }) {
       onClick={onClose}
     >
       <div
+        className="modal-card modal-responsive"
         style={{
           width: '100%',
           maxWidth: '480px',
@@ -1171,7 +1173,7 @@ export default function SparksWalletModal({ onClose }) {
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div style={{
+        <div className="modal-header" style={{
           padding: '16px 20px',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',

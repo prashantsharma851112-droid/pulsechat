@@ -616,7 +616,7 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
   const totalRequestsCount = incomingRequests.length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: hideSubNav ? 'auto' : '100%', overflow: hideSubNav ? 'visible' : 'hidden' }}>
       {/* Sub-Tabs: Synced | Radar | Sync Pulse */}
       {!hideSubNav && (
       <div style={{
@@ -712,7 +712,7 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
       )}
 
       {/* Main Content Area */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '0.75rem' }}>
+      <div style={{ flex: hideSubNav ? 'none' : 1, overflowY: hideSubNav ? 'visible' : 'auto', padding: '0.75rem' }}>
         {/* 1. SYNCD PULSES LIST */}
         {subTab === 'friends' && (
           <div>
