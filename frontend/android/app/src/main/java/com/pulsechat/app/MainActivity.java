@@ -10,5 +10,9 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // Hardware-level screen capture and screenshot blocker
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setVerticalScrollBarEnabled(false);
+            getBridge().getWebView().setHorizontalScrollBarEnabled(false);
+        }
     }
 }
