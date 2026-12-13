@@ -23,8 +23,6 @@ export const ChatMediaActionButton = React.memo(function ChatMediaActionButton({
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -37,9 +35,7 @@ export const ChatMediaActionButton = React.memo(function ChatMediaActionButton({
         alignItems: 'center',
         justifyContent: 'center',
         color: '#fff',
-        boxShadow: '0 4px 12px rgba(59, 130, 246, 0.35)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 12px rgba(59, 130, 246, 0.35)'
       }}>
         <Paperclip size={20} />
       </div>
@@ -70,8 +66,6 @@ export const Chat3DTextActionButton = React.memo(function Chat3DTextActionButton
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -86,9 +80,7 @@ export const Chat3DTextActionButton = React.memo(function Chat3DTextActionButton
         color: '#fff',
         fontWeight: 900,
         fontSize: '0.92rem',
-        boxShadow: '0 4px 14px rgba(6, 182, 212, 0.4)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 14px rgba(6, 182, 212, 0.4)'
       }}>
         3D
       </div>
@@ -122,8 +114,6 @@ export const ChatGiftActionButton = React.memo(function ChatGiftActionButton({ o
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -137,9 +127,7 @@ export const ChatGiftActionButton = React.memo(function ChatGiftActionButton({ o
         justifyContent: 'center',
         color: '#fff',
         boxShadow: '0 4px 12px rgba(236, 72, 153, 0.35)',
-        fontSize: '1.25rem',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        fontSize: '1.25rem'
       }}>
         🎁
       </div>
@@ -172,8 +160,6 @@ export const ChatDustNoteActionButton = React.memo(function ChatDustNoteActionBu
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -186,9 +172,7 @@ export const ChatDustNoteActionButton = React.memo(function ChatDustNoteActionBu
         alignItems: 'center',
         justifyContent: 'center',
         color: '#fff',
-        boxShadow: '0 4px 12px rgba(245, 158, 11, 0.4)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 12px rgba(245, 158, 11, 0.4)'
       }}>
         <Zap size={20} />
       </div>
@@ -222,8 +206,6 @@ export const ChatDustImageActionButton = React.memo(function ChatDustImageAction
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -237,9 +219,7 @@ export const ChatDustImageActionButton = React.memo(function ChatDustImageAction
         justifyContent: 'center',
         color: '#fff',
         boxShadow: '0 4px 12px rgba(245, 158, 11, 0.4)',
-        fontSize: '1.25rem',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        fontSize: '1.25rem'
       }}>
         🌫️
       </div>
@@ -272,8 +252,6 @@ export const ChatEmojiRainActionButton = React.memo(function ChatEmojiRainAction
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -286,9 +264,7 @@ export const ChatEmojiRainActionButton = React.memo(function ChatEmojiRainAction
         alignItems: 'center',
         justifyContent: 'center',
         color: '#fff',
-        boxShadow: '0 4px 12px rgba(2, 132, 199, 0.4)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 12px rgba(2, 132, 199, 0.4)'
       }}>
         <CloudRain size={20} />
       </div>
@@ -322,8 +298,6 @@ export const ChatPollActionButton = React.memo(function ChatPollActionButton({ o
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -336,9 +310,7 @@ export const ChatPollActionButton = React.memo(function ChatPollActionButton({ o
         alignItems: 'center',
         justifyContent: 'center',
         color: '#fff',
-        boxShadow: '0 4px 12px rgba(139, 92, 246, 0.35)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 12px rgba(139, 92, 246, 0.35)'
       }}>
         <BarChart2 size={20} />
       </div>
@@ -369,8 +341,6 @@ export const ChatScheduleActionButton = React.memo(function ChatScheduleActionBu
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -383,9 +353,7 @@ export const ChatScheduleActionButton = React.memo(function ChatScheduleActionBu
         alignItems: 'center',
         justifyContent: 'center',
         color: '#fff',
-        boxShadow: '0 4px 12px rgba(245, 158, 11, 0.4)',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        boxShadow: '0 4px 12px rgba(245, 158, 11, 0.4)'
       }}>
         <Clock size={20} />
       </div>
@@ -420,8 +388,6 @@ export const ChatTranslateActionButton = React.memo(function ChatTranslateAction
         cursor: 'pointer',
         padding: '8px 4px',
         borderRadius: '12px',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'transform 0.08s cubic-bezier(0.16, 1, 0.3, 1)'
       }}
     >
@@ -437,9 +403,7 @@ export const ChatTranslateActionButton = React.memo(function ChatTranslateAction
         justifyContent: 'center',
         color: '#fff',
         boxShadow: '0 4px 12px rgba(14, 165, 233, 0.4)',
-        position: 'relative',
-        willChange: 'transform',
-        transform: 'translateZ(0)'
+        position: 'relative'
       }}>
         <Globe size={20} />
         {isAutoTranslateActive && (

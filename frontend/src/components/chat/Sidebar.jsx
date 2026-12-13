@@ -170,9 +170,7 @@ export const SidebarMenuSparksCard = React.memo(function SidebarMenuSparksCard({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        marginBottom: '4px',
-        transform: 'translateZ(0)',
-        willChange: 'transform'
+        marginBottom: '4px'
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -233,9 +231,7 @@ export const SidebarMenuVipButton = React.memo(function SidebarMenuVipButton({
         fontWeight: 600,
         cursor: 'pointer',
         textAlign: 'left',
-        width: '100%',
-        transform: 'translateZ(0)',
-        willChange: 'transform'
+        width: '100%'
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -276,9 +272,7 @@ export const SidebarMenuItem = React.memo(function SidebarMenuItem({
         fontWeight: 600,
         cursor: 'pointer',
         textAlign: 'left',
-        width: '100%',
-        transform: 'translateZ(0)',
-        willChange: 'transform'
+        width: '100%'
       }}
     >
       <Icon size={17} color={iconColor} />
@@ -360,15 +354,15 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
 
   return (
     <div
-      onClick={onClick}
-      onTouchStart={onTouchStart}
+      onClick={(e) => onClick?.(chat, e)}
+      onTouchStart={(e) => onTouchStart?.(chat, e)}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchCancel}
-      onMouseDown={onMouseDown}
+      onMouseDown={(e) => onMouseDown?.(chat, e)}
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
-      onContextMenu={onContextMenu}
+      onContextMenu={(e) => onContextMenu?.(chat, e)}
       className={`chat-item-row ${isSelected ? 'selected' : (isActive ? 'active' : '')}`}
       style={{
         padding: '0.85rem 0.75rem',
@@ -379,8 +373,6 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
         WebkitUserSelect: 'none',
         WebkitTouchCallout: 'none',
         touchAction: 'pan-y',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
         transition: 'background 0.15s ease'
       }}
     >
@@ -399,7 +391,9 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
           <img
             src={chat.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`}
             alt="Avatar"
-            onClick={onAvatarClick}
+            loading="lazy"
+            decoding="async"
+            onClick={(e) => onAvatarClick?.(chat, e)}
             onError={(e) => {
               e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`;
             }}
@@ -952,6 +946,72 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       handleSelectUser(chatItem);
     }
   };
+
+  const rowCallbacksRef = useRef({});
+  rowCallbacksRef.current = {
+    handleChatItemClick,
+    handleChatTouchStart,
+    handleChatTouchMove,
+    handleChatTouchEnd,
+    handleChatTouchCancel,
+    handleChatMouseDown,
+    handleChatMouseMove,
+    handleChatMouseUp,
+    handleAvatarStoryClick,
+    selectedChatIds
+  };
+
+  const stableRowClick = useCallback((chatItem, e) => {
+    rowCallbacksRef.current.handleChatItemClick(chatItem, chatItem.isGroup, e);
+  }, []);
+  const stableRowTouchStart = useCallback((chatItem, e) => {
+    rowCallbacksRef.current.handleChatTouchStart(chatItem, e);
+  }, []);
+  const stableRowTouchMove = useCallback((e) => {
+    rowCallbacksRef.current.handleChatTouchMove(e);
+  }, []);
+  const stableRowTouchEnd = useCallback(() => {
+    rowCallbacksRef.current.handleChatTouchEnd();
+  }, []);
+  const stableRowTouchCancel = useCallback(() => {
+    rowCallbacksRef.current.handleChatTouchCancel();
+  }, []);
+  const stableRowMouseDown = useCallback((chatItem, e) => {
+    rowCallbacksRef.current.handleChatMouseDown(chatItem, e);
+  }, []);
+  const stableRowMouseMove = useCallback((e) => {
+    rowCallbacksRef.current.handleChatMouseMove(e);
+  }, []);
+  const stableRowMouseUp = useCallback(() => {
+    rowCallbacksRef.current.handleChatMouseUp();
+  }, []);
+  const stableRowContextMenu = useCallback((chatItem, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const cid = chatItem.id || chatItem._id;
+    setSelectedChatIds(prev => prev.includes(cid) ? prev : [...prev, cid]);
+  }, []);
+  const stableRowAvatarClick = useCallback((chatItem, e) => {
+    if (rowCallbacksRef.current.selectedChatIds.length > 0) {
+      e.stopPropagation();
+      rowCallbacksRef.current.handleChatItemClick(chatItem, chatItem.isGroup);
+      return;
+    }
+    rowCallbacksRef.current.handleAvatarStoryClick(e, chatItem);
+  }, []);
+
+  const onlineUsersLookup = useMemo(() => {
+    const exact = new Set();
+    const lower = new Set();
+    if (Array.isArray(onlineUsers)) {
+      for (let i = 0; i < onlineUsers.length; i++) {
+        const s = String(onlineUsers[i]);
+        exact.add(s);
+        lower.add(s.toLowerCase());
+      }
+    }
+    return { exact, lower };
+  }, [onlineUsers]);
 
   // Dedicated Memo for All Archived Conversations (1-on-1 Chats + Groups)
   const unsearchedArchivedConversations = useMemo(() => {
@@ -1878,21 +1938,35 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Instagram-Style Pull-to-Refresh & Swipe Tabs State
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isPulling, setIsPulling] = useState(false);
+  // Instagram-Style Pull-to-Refresh & Swipe Tabs (Ref-driven for 0 re-renders during drag)
+  const pullDistanceRef = useRef(0);
+  const pullSpinnerRef = useRef(null);
+  const pullIconRef = useRef(null);
   const touchStartRef = useRef({ x: 0, y: 0, time: 0, isTop: false });
   const listContainerRef = useRef(null);
 
-  useEffect(() => {
-    if (isRefreshing) {
-      setPullDistance(52);
-    } else {
-      setPullDistance(0);
+  const applyPullDomStyle = useCallback((dist, pulling, refreshing) => {
+    const spinner = pullSpinnerRef.current;
+    const icon = pullIconRef.current;
+    if (spinner) {
+      spinner.style.transition = pulling ? 'none' : 'height 0.24s cubic-bezier(0.16, 1, 0.3, 1)';
+      spinner.style.height = refreshing ? '48px' : `${dist}px`;
+      spinner.style.opacity = (dist > 8 || refreshing) ? '1' : '0';
+      spinner.style.margin = (dist > 8 || refreshing) ? '4px 0' : '0';
     }
-  }, [isRefreshing]);
+    if (icon) {
+      icon.style.transform = refreshing
+        ? 'none'
+        : `scale(${Math.min(1, Math.max(0.4, dist / 40))}) rotate(${dist * 5}deg)`;
+    }
+  }, []);
 
-  const handleTouchStart = (e) => {
+  useEffect(() => {
+    pullDistanceRef.current = isRefreshing ? 52 : 0;
+    applyPullDomStyle(pullDistanceRef.current, false, isRefreshing);
+  }, [isRefreshing, applyPullDomStyle]);
+
+  const handleTouchStart = useCallback((e) => {
     if (!e.touches || e.touches.length === 0) return;
     const touch = e.touches[0];
     const isAtTop = listContainerRef.current ? listContainerRef.current.scrollTop <= 2 : true;
@@ -1902,9 +1976,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       time: Date.now(),
       isTop: isAtTop
     };
-  };
+  }, []);
 
-  const handleTouchMove = (e) => {
+  const handleTouchMove = useCallback((e) => {
     if (longPressTimeoutRef.current) {
       clearTimeout(longPressTimeoutRef.current);
       longPressTimeoutRef.current = null;
@@ -1914,13 +1988,13 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     const deltaX = touch.clientX - touchStartRef.current.x;
     const deltaY = touch.clientY - touchStartRef.current.y;
 
-    // Pull-to-Refresh: downward drag when scrolled to top
+    // Pull-to-Refresh: downward drag when scrolled to top (zero React re-renders)
     if (touchStartRef.current.isTop && deltaY > 0 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2) {
-      setIsPulling(true);
       const pull = Math.min(75, deltaY * 0.42);
-      setPullDistance(pull);
+      pullDistanceRef.current = pull;
+      applyPullDomStyle(pull, true, false);
     }
-  };
+  }, [applyPullDomStyle]);
 
   const handleTouchEnd = (e) => {
     if (!e.changedTouches || e.changedTouches.length === 0) return;
@@ -1930,12 +2004,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     const elapsed = Date.now() - touchStartRef.current.time;
 
     // Trigger Pull-to-Refresh if pulled past threshold
-    if (pullDistance >= 45 && !isRefreshing) {
+    if (pullDistanceRef.current >= 45 && !isRefreshing) {
       handleManualRefresh();
     } else if (!isRefreshing) {
-      setPullDistance(0);
+      pullDistanceRef.current = 0;
+      applyPullDomStyle(0, false, false);
     }
-    setIsPulling(false);
 
     // Horizontal Swipe for Tabs (CHATS <-> GROUPS <-> GAME <-> SYNCED <-> REQUEST)
     const tabOrder = ['chats', 'groups', 'game', 'synced', 'request'];
@@ -3503,21 +3577,23 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           WebkitOverflowScrolling: 'touch'
         }}
       >
-        {/* Instagram-Style Pull-to-Refresh Spinner */}
+        {/* Instagram-Style Pull-to-Refresh Spinner (Ref-Driven) */}
         <div
+          ref={pullSpinnerRef}
           style={{
-            height: isRefreshing ? '48px' : `${pullDistance}px`,
+            height: isRefreshing ? '48px' : '0px',
             overflow: 'hidden',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            transition: isPulling ? 'none' : 'height 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
-            opacity: pullDistance > 8 || isRefreshing ? 1 : 0,
+            transition: 'height 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+            opacity: isRefreshing ? 1 : 0,
             pointerEvents: 'none',
-            margin: (pullDistance > 8 || isRefreshing) ? '4px 0' : '0'
+            margin: isRefreshing ? '4px 0' : '0'
           }}
         >
           <div
+            ref={pullIconRef}
             style={{
               width: '34px',
               height: '34px',
@@ -3528,7 +3604,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               alignItems: 'center',
               justifyContent: 'center',
               boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
-              transform: isRefreshing ? 'none' : `scale(${Math.min(1, Math.max(0.4, pullDistance / 40))}) rotate(${pullDistance * 5}deg)`,
+              transform: 'none',
               color: 'var(--accent)'
             }}
           >
@@ -4233,8 +4309,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             border: '1px solid var(--border)',
             borderRadius: '12px',
             cursor: 'pointer',
-            transform: 'translateZ(0)',
-            willChange: 'transform',
             transition: 'all 0.15s ease'
           }}
         >
@@ -4470,8 +4544,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       WebkitUserSelect: 'none',
                       WebkitTouchCallout: 'none',
                       touchAction: 'pan-y',
-                      willChange: 'transform',
-                      transform: 'translateZ(0)',
                       transition: 'background 0.15s ease'
                     }}
                   >
@@ -4479,6 +4551,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       <img
                         src={c.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(c.username || c.name || 'User')}`}
                         alt="Avatar"
+                        loading="lazy"
+                        decoding="async"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (selectedChatIds.length > 0) {
@@ -4628,8 +4702,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                     WebkitUserSelect: 'none',
                     WebkitTouchCallout: 'none',
                     touchAction: 'pan-y',
-                    willChange: 'transform',
-                    transform: 'translateZ(0)',
                     transition: 'background 0.15s ease'
                   }}
                 >
@@ -4637,6 +4709,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                     <img
                       src={g.avatar}
                       alt="Group Avatar"
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.target.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(g.name || 'Group')}`;
                       }}
@@ -4718,11 +4792,11 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                   const contactChatId = u.isGroup ? u.id : (user?.id ? [user.id, u.id].sort().join('_') : u.id);
                   const isLocked = isChatLocked(contactChatId);
                   const isMuted = isChatMuted(contactChatId);
-                  const isOnline = !silentMode && onlineUsers.includes(u.id);
-                  const isContactOnline = !u.isGroup && Array.isArray(onlineUsers) && (
-                    (u.id && onlineUsers.some(uid => String(uid) === String(u.id))) ||
-                    (u._id && onlineUsers.some(uid => String(uid) === String(u._id))) ||
-                    (u.username && onlineUsers.some(uid => String(uid).toLowerCase() === String(u.username).toLowerCase()))
+                  const isOnline = !silentMode && Boolean(u.id && onlineUsersLookup.exact.has(String(u.id)));
+                  const isContactOnline = !u.isGroup && (
+                    (u.id && onlineUsersLookup.exact.has(String(u.id))) ||
+                    (u._id && onlineUsersLookup.exact.has(String(u._id))) ||
+                    (u.username && onlineUsersLookup.lower.has(String(u.username).toLowerCase()))
                   );
                   const typingUser = typingMap ? typingMap[contactChatId] : null;
                   const isContactTyping = Boolean(typingUser && typingUser !== user?.username && typingUser !== user?.id);
@@ -4741,27 +4815,16 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       isOnline={isOnline}
                       isContactOnline={isContactOnline}
                       isContactTyping={isContactTyping}
-                      onClick={(e) => handleChatItemClick(u, u.isGroup, e)}
-                      onTouchStart={(e) => handleChatTouchStart(u, e)}
-                      onTouchMove={handleChatTouchMove}
-                      onTouchEnd={handleChatTouchEnd}
-                      onTouchCancel={handleChatTouchCancel}
-                      onMouseDown={(e) => handleChatMouseDown(u, e)}
-                      onMouseMove={handleChatMouseMove}
-                      onMouseUp={handleChatMouseUp}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSelectedChatIds(prev => prev.includes(cid) ? prev : [...prev, cid]);
-                      }}
-                      onAvatarClick={(e) => {
-                        if (selectedChatIds.length > 0) {
-                          e.stopPropagation();
-                          handleChatItemClick(u, u.isGroup);
-                          return;
-                        }
-                        handleAvatarStoryClick(e, u);
-                      }}
+                      onClick={stableRowClick}
+                      onTouchStart={stableRowTouchStart}
+                      onTouchMove={stableRowTouchMove}
+                      onTouchEnd={stableRowTouchEnd}
+                      onTouchCancel={stableRowTouchCancel}
+                      onMouseDown={stableRowMouseDown}
+                      onMouseMove={stableRowMouseMove}
+                      onMouseUp={stableRowMouseUp}
+                      onContextMenu={stableRowContextMenu}
+                      onAvatarClick={stableRowAvatarClick}
                     />
                   );
                 })}
@@ -4803,6 +4866,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                         <img
                           src={u.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.username || u.displayName || 'User')}`}
                           alt="Avatar"
+                          loading="lazy"
+                          decoding="async"
                           onClick={(e) => handleAvatarStoryClick(e, u)}
                           onError={(e) => {
                             e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.username || u.displayName || 'User')}`;

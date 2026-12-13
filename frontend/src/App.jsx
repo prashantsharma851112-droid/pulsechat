@@ -503,8 +503,18 @@ export default function App() {
         handleCloseChat();
       }
     };
+    const handleAppVisibility = () => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('pulse-app-hidden', Boolean(document.hidden));
+      }
+    };
+    handleAppVisibility();
+    document.addEventListener('visibilitychange', handleAppVisibility);
     window.addEventListener('pulsechat_close_active_chat', handleClose);
-    return () => window.removeEventListener('pulsechat_close_active_chat', handleClose);
+    return () => {
+      document.removeEventListener('visibilitychange', handleAppVisibility);
+      window.removeEventListener('pulsechat_close_active_chat', handleClose);
+    };
   }, [handleCloseChat]);
 
   // Modals & Active View Back Button Hooks

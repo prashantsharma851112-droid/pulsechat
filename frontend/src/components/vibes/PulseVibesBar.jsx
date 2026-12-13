@@ -172,6 +172,8 @@ export const FriendVibeStoryBubble = React.memo(function FriendVibeStoryBubble({
           <img
             src={group.avatar || `https://api.dicebear.com/7.x/bottts/svg?seed=${group.username || 'vibe'}`}
             alt={displayName}
+            loading="lazy"
+            decoding="async"
             style={{
               width: '100%',
               height: '100%',

@@ -107,9 +107,16 @@ function ChatLiveWallpaper({ wallpaperId, customImage }) {
     }
 
     let isRunning = false;
+    let lastFrameTime = 0;
 
-    const renderLoop = () => {
+    const renderLoop = (now = 0) => {
       if (!isRunning || !ctx || !canvas) return;
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 1024;
+      if (isMobileViewport && lastFrameTime && now - lastFrameTime < 32) {
+        animationFrameId = requestAnimationFrame(renderLoop);
+        return;
+      }
+      lastFrameTime = now;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       particles.forEach(p => {
         p.update();

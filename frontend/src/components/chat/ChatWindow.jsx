@@ -6810,7 +6810,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       {/* Header Bar */}
       {!isActionSelectionMode ? (
-        <div style={{
+        <div className="chat-glass-bar" style={{
         padding: 'calc(6px + env(safe-area-inset-top, 0px)) 0.75rem 6px 0.75rem',
         borderBottom: '1px solid var(--border)',
         background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 85%, transparent)' : 'var(--bg-sidebar)',
@@ -7319,7 +7319,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       {/* Pinned Message Banner */}
       {pinnedMessage && (
         <div
-          className="pinned-message-banner"
+          className="pinned-message-banner chat-glass-bar"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -7436,6 +7436,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         {/* In-Chat Search Bar Overlay (Message Finder) */}
         {showInChatSearch && (
           <div
+            className="chat-glass-bar"
             style={{
               padding: '8px 14px',
               background: (chatWallpaper && chatWallpaper !== 'none')
@@ -7651,7 +7652,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       {/* Instagram-style Vanish Mode Alert Banner - Directly Below Mood Timeline */}
       {isVanishMode && (
-        <div style={{
+        <div className="chat-glass-bar" style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -7757,7 +7758,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           </div>
         )}
         {!isGroup && !isAnonymousBot && friendshipStatus !== 'friends' && (
-          <div style={{
+          <div className="chat-glass-bar" style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -8231,7 +8232,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       {/* WhatsApp-Style Reply Preview Strip */}
       {replyTo && (
-        <div style={{
+        <div className="chat-glass-bar" style={{
           padding: '8px 16px',
           background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 85%, transparent)' : 'var(--bg-sidebar)',
           backdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
@@ -8282,7 +8283,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       {/* Block Banner or Input Bar */}
       {blockStatus.isBlockedByMe ? (
-        <div style={{
+        <div className="chat-glass-bar" style={{
           padding: '1.1rem',
           background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 85%, transparent)' : 'var(--bg-sidebar)',
           backdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
@@ -8311,7 +8312,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           </button>
         </div>
       ) : blockStatus.isBlockedByThem ? (
-        <div style={{
+        <div className="chat-glass-bar" style={{
           padding: '1.1rem',
           background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 85%, transparent)' : 'var(--bg-sidebar)',
           backdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
@@ -8330,7 +8331,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           <span>You cannot reply to this conversation.</span>
         </div>
       ) : (!isGroup && !isAnonymousBot && friendshipStatus !== 'friends') ? null : isAnonymousBot ? (
-        <div style={{
+        <div className="chat-glass-bar" style={{
           padding: '1rem 1.2rem',
           paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
           background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 88%, transparent)' : 'var(--bg-sidebar)',

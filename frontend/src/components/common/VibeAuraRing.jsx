@@ -63,7 +63,7 @@ export function getProAuraRingClass(aura, isUserPro = false) {
   return isUserPro ? 'pro-neon-avatar' : '';
 }
 
-export default function VibeAuraRing({
+function VibeAuraRing({
   children,
   auraData,
   aura,
@@ -200,35 +200,8 @@ export default function VibeAuraRing({
           🎮
         </div>
       )}
-
-      <style>{`
-        @keyframes vibeAuraPulse {
-          0% { transform: scale(1.0); opacity: 0.75; }
-          50% { transform: scale(1.05); opacity: 1.0; }
-          100% { transform: scale(1.0); opacity: 0.75; }
-        }
-        @keyframes neonFlameFlicker {
-          0% { transform: scale(1.0); box-shadow: 0 0 12px #ff0055, 0 0 24px #ff5500; opacity: 0.85; }
-          50% { transform: scale(1.07); box-shadow: 0 0 18px #ff0055, 0 0 34px #ff5500, 0 0 44px #ffaa00; opacity: 1.0; }
-          100% { transform: scale(1.0); box-shadow: 0 0 12px #ff0055, 0 0 24px #ff5500; opacity: 0.85; }
-        }
-        @keyframes dragonGlowFlicker {
-          0% { transform: scale(1.0); box-shadow: 0 0 12px #f59e0b, 0 0 24px #ef4444; opacity: 0.85; }
-          50% { transform: scale(1.07); box-shadow: 0 0 18px #ffd700, 0 0 32px #f59e0b, 0 0 42px #ef4444; opacity: 1.0; }
-          100% { transform: scale(1.0); box-shadow: 0 0 12px #f59e0b, 0 0 24px #ef4444; opacity: 0.85; }
-        }
-        @keyframes cyberNeonRainbow {
-          0% { transform: scale(1.0); box-shadow: 0 0 12px #ec4899, 0 0 24px #06b6d4; border-color: #ec4899; opacity: 0.9; }
-          33% { transform: scale(1.06); box-shadow: 0 0 18px #06b6d4, 0 0 30px #a855f7; border-color: #06b6d4; opacity: 1.0; }
-          66% { transform: scale(1.04); box-shadow: 0 0 18px #a855f7, 0 0 32px #10b981; border-color: #a855f7; opacity: 1.0; }
-          100% { transform: scale(1.0); box-shadow: 0 0 12px #ec4899, 0 0 24px #06b6d4; border-color: #ec4899; opacity: 0.9; }
-        }
-        @keyframes instaThoughtFloat {
-          0% { transform: translateX(-50%) translateY(0px); }
-          50% { transform: translateX(-50%) translateY(-2.5px); }
-          100% { transform: translateX(-50%) translateY(0px); }
-        }
-      `}</style>
     </div>
   );
 }
+
+export default React.memo(VibeAuraRing);

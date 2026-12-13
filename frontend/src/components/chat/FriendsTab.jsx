@@ -813,6 +813,8 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
                                 <img
                                   src={friend.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${friend.username}`}
                                   alt={friend.displayName}
+                                  loading="lazy"
+                                  decoding="async"
                                   style={{
                                     width: '42px',
                                     height: '42px',
@@ -948,6 +950,8 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
                               <img
                                 src={sender.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${sender.username}`}
                                 alt={sender.displayName}
+                                loading="lazy"
+                                decoding="async"
                                 onClick={(e) => {
                                   if (onOpenFullDp) {
                                     e.stopPropagation();
@@ -1055,6 +1059,8 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
                               <img
                                 src={receiver.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${receiver.username}`}
                                 alt={receiver.displayName}
+                                loading="lazy"
+                                decoding="async"
                                 onClick={(e) => {
                                   if (onOpenFullDp) {
                                     e.stopPropagation();
@@ -1186,6 +1192,8 @@ export default function FriendsTab({ setActiveChat, onRequestsCountChange, initi
                             <img
                               src={target.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${target.username}`}
                               alt={target.displayName}
+                              loading="lazy"
+                              decoding="async"
                               onClick={(e) => {
                                 if (onOpenFullDp) {
                                   e.stopPropagation();
