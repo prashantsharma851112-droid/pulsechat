@@ -38,7 +38,7 @@ app.use(compression({
   level: 6,
   threshold: 1024,
   filter: (req, res) => {
-    if (req.headers['x-no-compression']) return false;
+    if (req.headers['x-no-compression'] || req.path.startsWith('/api/watch/stream')) return false;
     return compression.filter(req, res);
   }
 }));
@@ -94,6 +94,10 @@ app.get('/api/ping', (req, res) => {
   res.json({ pong: true, time: Date.now() });
 });
 
+// Ephemeral on-demand HTTP 206 Byte-Range proxy for Watch Party gallery movies
+app.get('/api/watch/stream/:roomId/:fileId', (req, res) => handleWatchStreamRequest(req, res, io));
+app.head('/api/watch/stream/:roomId/:fileId', (req, res) => handleWatchStreamRequest(req, res, io));
+
 // Catch-all for unhandled /api/* requests so they ALWAYS return JSON 404, NEVER HTML
 app.all('/api/*', (req, res) => {
   res.status(404).json({ error: `API route ${req.method} ${req.originalUrl} not found.` });
@@ -144,7 +148,7 @@ app.set('io', io);
 const jwt = require('jsonwebtoken');
 const { registerChatSocket } = require('./chat/registerChatSocket');
 const { registerQrSyncSocket } = require('./chat/registerQrSyncSocket');
-const { registerWatchPartySocket } = require('./chat/watchPartySocket');
+const { registerWatchPartySocket, handleWatchStreamRequest } = require('./chat/watchPartySocket');
 
 io.use(async (socket, next) => {
   const token = socket.handshake.auth?.token || socket.handshake.query?.token;

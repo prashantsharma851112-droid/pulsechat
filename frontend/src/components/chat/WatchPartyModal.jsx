@@ -30,6 +30,7 @@ import {
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
+import { BACKEND_URL } from '../../utils/config';
 
 const WATCH_RTC_CONFIG = {
   iceServers: [
@@ -403,7 +404,6 @@ export default function WatchPartyModal({
   const [isDeafened, setIsDeafened] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [remotePeers, setRemotePeers] = useState({}); // { [socketId]: { socketId, name, stream, hasVideoTrack, fallbackFrameUrl, micOn, camOn, connected } }
-  const [remoteTheaterStream, setRemoteTheaterStream] = useState(null);
 
   const playerMountRef = useRef(null);
   const playerRef = useRef(null);
@@ -411,6 +411,7 @@ export default function WatchPartyModal({
   const galleryInputRef = useRef(null);
   const stageContainerRef = useRef(null);
   const localBlobUrlRef = useRef('');
+  const localFileRef = useRef(null);
   const fsControlsTimerRef = useRef(null);
   const clockOffsetMsRef = useRef(0);
   const remoteSyncBlockUntilRef = useRef(0);
@@ -424,19 +425,6 @@ export default function WatchPartyModal({
   const isDeafenedRef = useRef(false);
   const rtcPeersRef = useRef(new Map());
   const pendingIceRef = useRef(new Map());
-  const theaterPeersRef = useRef(new Map());
-  const theaterIceRef = useRef(new Map());
-  const localFileRef = useRef(null);
-  const sentTheaterPeersRef = useRef(new Set());
-  const participantsRef = useRef([]);
-  const transferSeqRef = useRef(0);
-  const theaterReceiveStateRef = useRef(null);
-  const lastTheaterReqAtRef = useRef(0);
-  const remoteTheaterStreamRef = useRef(null);
-  const isLiveMseStreamRef = useRef(false);
-  const theaterRecordersRef = useRef(new Set());
-  const theaterPumpStopsRef = useRef(new Set());
-  const mseStateRef = useRef(null);
   const camFrameTimerRef = useRef(null);
   const arBubbleTimerRef = useRef(null);
   const autoplayCheckTimerRef = useRef(null);
@@ -458,68 +446,10 @@ export default function WatchPartyModal({
   useEffect(() => { mediaUrlRef.current = mediaUrl; }, [mediaUrl]);
   useEffect(() => { videoIdRef.current = videoId; }, [videoId]);
   useEffect(() => { dataSaverRef.current = dataSaver; }, [dataSaver]);
-  useEffect(() => { participantsRef.current = participants; }, [participants]);
-  useEffect(() => { remoteTheaterStreamRef.current = remoteTheaterStream; }, [remoteTheaterStream]);
 
-  // Attach live captureStream MediaStream onto <video> when streaming huge movies (>150MB)
-  useEffect(() => {
-    const el = htmlVideoRef.current;
-    if (!el) return;
-    if (remoteTheaterStream) {
-      if (el.srcObject !== remoteTheaterStream) {
-        el.srcObject = remoteTheaterStream;
-        el.play?.().catch(() => {
-          el.muted = true;
-          setAutoplayMuted(true);
-          el.play?.().catch(() => {});
-        });
-      }
-    } else if (el.srcObject) {
-      el.srcObject = null;
-    }
-  }, [remoteTheaterStream, mediaUrl, sourceKind]);
-
-  const cleanupMseStream = useCallback(() => {
-    isLiveMseStreamRef.current = false;
-    const ms = mseStateRef.current;
-    if (ms) {
-      try {
-        if (ms.mediaSource && ms.mediaSource.readyState === 'open') {
-          ms.mediaSource.endOfStream();
-        }
-      } catch (_) {}
-      if (ms.objectUrl) {
-        try { URL.revokeObjectURL(ms.objectUrl); } catch (_) {}
-      }
-      mseStateRef.current = null;
-    }
+  const clearLocalGalleryFile = useCallback(() => {
+    localFileRef.current = null;
   }, []);
-
-  const closeAllTheaterPeers = useCallback((clearLocalFile = false) => {
-    transferSeqRef.current += 1;
-    for (const stopPump of theaterPumpStopsRef.current.values()) {
-      try { stopPump(); } catch (_) {}
-    }
-    theaterPumpStopsRef.current.clear();
-    for (const rec of theaterRecordersRef.current.values()) {
-      try {
-        if (rec.state !== 'inactive') rec.stop();
-      } catch (_) {}
-    }
-    theaterRecordersRef.current.clear();
-    for (const pc of theaterPeersRef.current.values()) {
-      try { pc.close(); } catch (_) {}
-    }
-    theaterPeersRef.current.clear();
-    theaterIceRef.current.clear();
-    sentTheaterPeersRef.current.clear();
-    theaterReceiveStateRef.current = null;
-    cleanupMseStream();
-    setRemoteTheaterStream(null);
-    if (clearLocalFile) {
-      localFileRef.current = null;
-    }
-  }, [cleanupMseStream]);
 
   const closeAllRtcPeers = useCallback(() => {
     for (const pc of rtcPeersRef.current.values()) {
@@ -687,7 +617,7 @@ export default function WatchPartyModal({
     stopCornerCam();
     stopMicStream();
     closeAllRtcPeers();
-    closeAllTheaterPeers(true);
+    clearLocalGalleryFile();
     destroyYtPlayer();
     revokeLocalBlob();
     if (arBubbleTimerRef.current) {
@@ -702,7 +632,7 @@ export default function WatchPartyModal({
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
     onClose?.();
-  }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, closeAllTheaterPeers, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
+  }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, clearLocalGalleryFile, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
 
   useBackHandler(isFullscreen ? exitFullscreen : handleCloseModal, isOpen);
 
@@ -752,21 +682,22 @@ export default function WatchPartyModal({
         setPartnerLocalNotice('');
       }
     } else if (nextKind === 'local') {
-      if (state.action === 'load' && !isSelfOrigin) {
-        if (!mediaUrlRef.current && !remoteTheaterStreamRef.current && !theaterReceiveStateRef.current) {
-          setPartnerLocalNotice(
-            `Loading partner's video "${state.videoTitle || 'video'}"... (or Pick same file for 0 MB data)`
-          );
-          if (socket?.connected && Date.now() - lastTheaterReqAtRef.current > 2000) {
-            lastTheaterReqAtRef.current = Date.now();
-            socket.emit('watch_party_rtc_signal', {
-              roomId: normalizedRoomId,
-              toSocketId: state.actorSocketId || '',
-              type: 'theater_request',
-              signal: { want: true }
-            });
-          }
+      const ls = state.localStream;
+      if (ls && ls.fileId && ls.streamKey && ls.ownerSocketId && ls.ownerSocketId !== mySocketId) {
+        const streamUrl = `${BACKEND_URL}/api/watch/stream/${encodeURIComponent(normalizedRoomId)}/${encodeURIComponent(ls.fileId)}?k=${encodeURIComponent(ls.streamKey)}`;
+        if (mediaUrlRef.current !== streamUrl) {
+          destroyYtPlayer();
+          revokeLocalBlob();
+          setSourceKind('local');
+          setVideoId('');
+          setMediaUrl(streamUrl);
+          setMediaTitle(ls.name || state.videoTitle || 'Partner Video');
+          setPartnerLocalNotice('');
         }
+      } else if (state.action === 'load' && !isSelfOrigin && !mediaUrlRef.current) {
+        setPartnerLocalNotice(
+          `Partner opened local video "${state.videoTitle || 'video'}" — select the same file from Gallery to sync with 0 MB data.`
+        );
       }
     }
 
@@ -806,12 +737,10 @@ export default function WatchPartyModal({
           htmlEl.playbackRate = state.playbackRate;
         }
         const dur = Number.isFinite(htmlEl.duration) ? htmlEl.duration : 0;
-        if (!remoteTheaterStreamRef.current && !isLiveMseStreamRef.current) {
-          const clampedTarget = dur > 1 && expectedSec >= dur - 0.5 ? 0 : expectedSec;
-          const localTime = Number(htmlEl.currentTime || 0);
-          if (Math.abs(localTime - clampedTarget) > 0.75) {
-            htmlEl.currentTime = clampedTarget;
-          }
+        const clampedTarget = dur > 1 && expectedSec >= dur - 0.5 ? 0 : expectedSec;
+        const localTime = Number(htmlEl.currentTime || 0);
+        if (Math.abs(localTime - clampedTarget) > 0.75) {
+          htmlEl.currentTime = clampedTarget;
         }
         if (state.isPlaying && htmlEl.paused) {
           htmlEl.play().catch(() => {
@@ -1041,434 +970,6 @@ export default function WatchPartyModal({
     return pc;
   }, [socket, normalizedRoomId, bindLocalTracksToPeer]);
 
-  const sendTheaterFileToPeer = useCallback(async (remoteSocketId) => {
-    const fileInfo = localFileRef.current;
-    if (!fileInfo || !fileInfo.file || !remoteSocketId || !socket?.connected || !normalizedRoomId) return;
-    if (remoteSocketId === socket.id) return;
-
-    const peerKey = `${remoteSocketId}:${fileInfo.fileId}`;
-    if (sentTheaterPeersRef.current.has(peerKey) && theaterPeersRef.current.has(remoteSocketId)) return;
-
-    const prevPc = theaterPeersRef.current.get(remoteSocketId);
-    if (prevPc) {
-      try { prevPc.close(); } catch (_) {}
-      theaterPeersRef.current.delete(remoteSocketId);
-    }
-
-    const pc = new RTCPeerConnection(WATCH_RTC_CONFIG);
-    theaterPeersRef.current.set(remoteSocketId, pc);
-    theaterIceRef.current.set(remoteSocketId, []);
-    sentTheaterPeersRef.current.add(peerKey);
-
-    pc.onicecandidate = (evt) => {
-      if (evt.candidate && socket?.connected && normalizedRoomId) {
-        socket.emit('watch_party_rtc_signal', {
-          roomId: normalizedRoomId,
-          toSocketId: remoteSocketId,
-          type: 'theater_candidate',
-          signal: evt.candidate
-        });
-      }
-    };
-
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') {
-        try { pc.restartIce?.(); } catch (_) {}
-      }
-    };
-
-    const FAST_FILE_BYTES = 18 * 1024 * 1024; // <= 18 MB sends native MP4 chunks fast (0 lag, original audio); > 18 MB (up to multi-GB) streams live!
-    const MAX_RELAY_FILE_BYTES = 100 * 1024 * 1024;
-    const mySeq = transferSeqRef.current;
-
-    const emitRelayAck = (payload) => new Promise((resolve) => {
-      if (!socket?.connected) return resolve(false);
-      const timer = setTimeout(() => resolve(true), 4000);
-      socket.emit('watch_party_file_relay', payload, (res) => {
-        clearTimeout(timer);
-        resolve(Boolean(res?.ok !== false));
-      });
-    });
-
-    const videoElReady = () => Boolean(
-      htmlVideoRef.current &&
-      htmlVideoRef.current.readyState >= 3 &&
-      (htmlVideoRef.current.captureStream || htmlVideoRef.current.mozCaptureStream)
-    );
-
-    // Wait until <video> has buffered decoded frames AND audio tracks before capturing stream
-    if (fileInfo.size > FAST_FILE_BYTES) {
-      let tries = 0;
-      while (!videoElReady() && tries < 30) {
-        if (transferSeqRef.current !== mySeq) return;
-        await new Promise((r) => setTimeout(r, 120));
-        tries += 1;
-      }
-      // Extra brief settle so audio decoder attaches audio track cleanly
-      if (htmlVideoRef.current && !htmlVideoRef.current.paused) {
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    }
-
-    const canCaptureLive = fileInfo.size > FAST_FILE_BYTES && Boolean(
-      htmlVideoRef.current &&
-      htmlVideoRef.current.readyState >= 2 &&
-      (htmlVideoRef.current.captureStream || htmlVideoRef.current.mozCaptureStream)
-    );
-
-    if (canCaptureLive) {
-      // INSTANT LIVE STREAMING FOR MOVIES (18 MB to multi-GB)
-      let liveTransport = '';
-      let recorderFallbackTimer = null;
-      const isMob = typeof window !== 'undefined' && window.innerWidth < 900;
-      const fps = dataSaverRef.current ? 18 : 24;
-      const videoEl = htmlVideoRef.current;
-      let capStream = null;
-      try {
-        capStream = videoEl.captureStream ? videoEl.captureStream(fps) : videoEl.mozCaptureStream(fps);
-      } catch (_) {}
-
-      const startRecorderRelay = () => {
-        if (liveTransport === 'webrtc' || liveTransport === 'recorder') return;
-        if (!capStream || typeof MediaRecorder === 'undefined') return;
-        liveTransport = 'recorder';
-        if (recorderFallbackTimer) {
-          clearTimeout(recorderFallbackTimer);
-          recorderFallbackTimer = null;
-        }
-
-        // Re-read fresh captureStream right before starting MediaRecorder so audio track is guaranteed if present
-        let freshAudioTracks = [];
-        try {
-          const fresh = videoEl.captureStream ? videoEl.captureStream(fps) : videoEl.mozCaptureStream(fps);
-          freshAudioTracks = fresh?.getAudioTracks?.() || [];
-          if (freshAudioTracks.length === 0) {
-            freshAudioTracks = capStream.getAudioTracks?.() || [];
-          }
-        } catch (_) {
-          freshAudioTracks = capStream.getAudioTracks?.() || [];
-        }
-
-        // Downscale 1080p/4K videos cleanly to <=480p on canvas so mobile CPU encodes smoothly without stutter
-        let recordStream = capStream;
-        let stopCanvasPump = null;
-        const vw = videoEl.videoWidth || 640;
-        const vh = videoEl.videoHeight || 360;
-        const maxSide = dataSaverRef.current ? 640 : 854;
-        if (vw > 0 && vh > 0 && (vw > maxSide || vh > 480)) {
-          try {
-            const scale = Math.min(maxSide / vw, 480 / vh, 1);
-            const tw = Math.max(2, Math.round((vw * scale) / 2) * 2);
-            const th = Math.max(2, Math.round((vh * scale) / 2) * 2);
-            const c = document.createElement('canvas');
-            c.width = tw;
-            c.height = th;
-            const ctx = c.getContext('2d', { alpha: false });
-            let pumpActive = true;
-            const frameInterval = 1000 / fps;
-            let lastDraw = 0;
-            let rafId = null;
-
-            const drawLoop = (now) => {
-              if (!pumpActive || transferSeqRef.current !== mySeq) return;
-              if (now - lastDraw >= frameInterval && !videoEl.paused && videoEl.readyState >= 2) {
-                lastDraw = now;
-                try { ctx.drawImage(videoEl, 0, 0, tw, th); } catch (_) {}
-              }
-              rafId = requestAnimationFrame(drawLoop);
-            };
-            rafId = requestAnimationFrame(drawLoop);
-
-            stopCanvasPump = () => {
-              pumpActive = false;
-              if (rafId) cancelAnimationFrame(rafId);
-            };
-            theaterPumpStopsRef.current.add(stopCanvasPump);
-
-            const canvasStream = c.captureStream(fps);
-            const vTracks = canvasStream.getVideoTracks();
-            recordStream = new MediaStream([...vTracks, ...freshAudioTracks]);
-          } catch (_) {}
-        } else if (freshAudioTracks.length > 0 && capStream.getAudioTracks().length === 0) {
-          recordStream = new MediaStream([...capStream.getVideoTracks(), ...freshAudioTracks]);
-        }
-
-        const hasAudio = recordStream.getAudioTracks().length > 0;
-        const candidateMimes = hasAudio
-          ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
-          : ['video/webm;codecs=vp8', 'video/webm'];
-        const mimeType = candidateMimes.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-        if (!mimeType) {
-          if (stopCanvasPump) stopCanvasPump();
-          return;
-        }
-
-        try {
-          const recorder = new MediaRecorder(recordStream, {
-            mimeType,
-            videoBitsPerSecond: dataSaverRef.current ? 360000 : 800000,
-            ...(hasAudio ? { audioBitsPerSecond: 96000 } : {})
-          });
-          theaterRecordersRef.current.add(recorder);
-          let chunkSeq = 0;
-
-          socket.emit('watch_party_file_relay', {
-            roomId: normalizedRoomId,
-            toSocketId: remoteSocketId,
-            kind: 'stream_meta',
-            fileId: fileInfo.fileId,
-            name: fileInfo.name,
-            mimeType
-          });
-          setSyncBanner(`Live streaming "${fileInfo.name}" to partner!`);
-
-          recorder.ondataavailable = async (evt) => {
-            if (transferSeqRef.current !== mySeq || !socket?.connected) {
-              try { if (recorder.state !== 'inactive') recorder.stop(); } catch (_) {}
-              return;
-            }
-            if (!evt.data || evt.data.size === 0) return;
-            try {
-              const buf = await evt.data.arrayBuffer();
-              if (transferSeqRef.current !== mySeq || !socket?.connected) return;
-              socket.emit('watch_party_file_relay', {
-                roomId: normalizedRoomId,
-                toSocketId: remoteSocketId,
-                kind: 'stream_chunk',
-                fileId: fileInfo.fileId,
-                seq: chunkSeq++,
-                chunk: buf
-              });
-            } catch (_) {}
-          };
-
-          recorder.onstop = () => {
-            theaterRecordersRef.current.delete(recorder);
-            if (stopCanvasPump) {
-              stopCanvasPump();
-              theaterPumpStopsRef.current.delete(stopCanvasPump);
-            }
-          };
-
-          recorder.start(800);
-        } catch (_) {
-          if (stopCanvasPump) stopCanvasPump();
-        }
-      };
-
-      if (capStream) {
-        try {
-          capStream.getTracks().forEach((track) => {
-            const sender = pc.addTrack(track, capStream);
-            try {
-              if (track.kind === 'video' && typeof sender?.getParameters === 'function') {
-                const params = sender.getParameters() || {};
-                if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-                params.encodings[0].scaleResolutionDownBy = isMob ? 1.5 : 1.0;
-                params.encodings[0].maxBitrate = dataSaverRef.current ? 450000 : 1200000;
-                params.encodings[0].maxFramerate = fps;
-                sender.setParameters(params).catch(() => {});
-              }
-            } catch (_) {}
-          });
-        } catch (_) {}
-      }
-
-      recorderFallbackTimer = setTimeout(() => {
-        if (!liveTransport && pc.connectionState !== 'connected' && transferSeqRef.current === mySeq) {
-          startRecorderRelay();
-        }
-      }, 2200);
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected' && !liveTransport) {
-          liveTransport = 'webrtc';
-          if (recorderFallbackTimer) {
-            clearTimeout(recorderFallbackTimer);
-            recorderFallbackTimer = null;
-          }
-          setSyncBanner(`Live P2P streaming "${fileInfo.name}" to partner!`);
-        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-          if (!liveTransport && transferSeqRef.current === mySeq) {
-            startRecorderRelay();
-          }
-        }
-      };
-    } else if (fileInfo.size <= MAX_RELAY_FILE_BYTES) {
-      // PIPELINED FAST FILE TRANSFER (for clips <= 10 MB, or fallback if browser lacks captureStream)
-      let transportChosen = false;
-      let dcOpened = false;
-      let relayTimer = null;
-
-      const startSocketRelayTransfer = async () => {
-        if (transportChosen || dcOpened) return;
-        transportChosen = true;
-        if (relayTimer) {
-          clearTimeout(relayTimer);
-          relayTimer = null;
-        }
-        try {
-          const RELAY_CHUNK = 192 * 1024;
-          const totalChunks = Math.max(1, Math.ceil(fileInfo.file.size / RELAY_CHUNK));
-          const okMeta = await emitRelayAck({
-            roomId: normalizedRoomId,
-            toSocketId: remoteSocketId,
-            kind: 'meta',
-            fileId: fileInfo.fileId,
-            name: fileInfo.name,
-            mimeType: fileInfo.mimeType || 'video/mp4',
-            size: fileInfo.size,
-            totalChunks
-          });
-          if (!okMeta || transferSeqRef.current !== mySeq) return;
-          setSyncBanner(`Sending "${fileInfo.name}" (0%)...`);
-
-          const CONCURRENCY = 4;
-          let nextOffset = 0;
-          let nextSeq = 0;
-          let sentBytes = 0;
-          let lastPct = -1;
-          let failed = false;
-
-          const worker = async () => {
-            while (!failed && transferSeqRef.current === mySeq && socket?.connected) {
-              const offset = nextOffset;
-              if (offset >= fileInfo.file.size) return;
-              const seq = nextSeq++;
-              const end = Math.min(offset + RELAY_CHUNK, fileInfo.file.size);
-              nextOffset = end;
-
-              const buf = await fileInfo.file.slice(offset, end).arrayBuffer();
-              if (transferSeqRef.current !== mySeq || failed) return;
-              const ok = await emitRelayAck({
-                roomId: normalizedRoomId,
-                toSocketId: remoteSocketId,
-                kind: 'chunk',
-                fileId: fileInfo.fileId,
-                seq,
-                chunk: buf
-              });
-              if (!ok) {
-                failed = true;
-                return;
-              }
-              sentBytes += buf.byteLength;
-              const pct = Math.min(99, Math.round((sentBytes / Math.max(1, fileInfo.file.size)) * 100));
-              if (pct !== lastPct && (pct % 15 === 0 || pct === 99)) {
-                lastPct = pct;
-                setSyncBanner(`Sending "${fileInfo.name}" (${pct}%)...`);
-              }
-            }
-          };
-
-          await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-
-          if (!failed && transferSeqRef.current === mySeq) {
-            await emitRelayAck({
-              roomId: normalizedRoomId,
-              toSocketId: remoteSocketId,
-              kind: 'eof',
-              fileId: fileInfo.fileId
-            });
-            setSyncBanner(`Video "${fileInfo.name}" synced to partner!`);
-          }
-        } catch (_) {}
-      };
-
-      relayTimer = setTimeout(() => {
-        if (!dcOpened && !transportChosen && transferSeqRef.current === mySeq) {
-          startSocketRelayTransfer();
-        }
-      }, 750);
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-          if (!dcOpened && !transportChosen && transferSeqRef.current === mySeq) {
-            startSocketRelayTransfer();
-          }
-        }
-      };
-
-      try {
-        const dc = pc.createDataChannel('watch_theater_file', { ordered: true });
-        dc.binaryType = 'arraybuffer';
-        dc.bufferedAmountLowThreshold = 256 * 1024;
-
-        dc.onopen = async () => {
-          if (transportChosen) return;
-          dcOpened = true;
-          transportChosen = true;
-          if (relayTimer) {
-            clearTimeout(relayTimer);
-            relayTimer = null;
-          }
-          try {
-            const CHUNK_SIZE = 64 * 1024;
-            const totalChunks = Math.max(1, Math.ceil(fileInfo.file.size / CHUNK_SIZE));
-            dc.send(JSON.stringify({
-              kind: 'meta',
-              fileId: fileInfo.fileId,
-              name: fileInfo.name,
-              mimeType: fileInfo.mimeType || 'video/mp4',
-              size: fileInfo.size,
-              totalChunks
-            }));
-            setSyncBanner(`Sharing "${fileInfo.name}" with partner (0%)...`);
-
-            let offset = 0;
-            let lastPct = -1;
-            while (offset < fileInfo.file.size) {
-              if (transferSeqRef.current !== mySeq || dc.readyState !== 'open') return;
-              if (dc.bufferedAmount > 1024 * 1024) {
-                await new Promise((resolve) => {
-                  const done = () => {
-                    dc.removeEventListener('bufferedamountlow', done);
-                    dc.removeEventListener('close', done);
-                    resolve();
-                  };
-                  dc.addEventListener('bufferedamountlow', done, { once: true });
-                  dc.addEventListener('close', done, { once: true });
-                  setTimeout(done, 1500);
-                });
-              }
-              if (transferSeqRef.current !== mySeq || dc.readyState !== 'open') return;
-              const end = Math.min(offset + CHUNK_SIZE, fileInfo.file.size);
-              const buf = await fileInfo.file.slice(offset, end).arrayBuffer();
-              if (transferSeqRef.current !== mySeq || dc.readyState !== 'open') return;
-              dc.send(buf);
-              offset = end;
-
-              const pct = Math.min(99, Math.round((offset / Math.max(1, fileInfo.file.size)) * 100));
-              if (pct !== lastPct && (pct % 15 === 0 || pct === 99)) {
-                lastPct = pct;
-                setSyncBanner(`Sharing "${fileInfo.name}" with partner (${pct}%)...`);
-              }
-            }
-
-            if (transferSeqRef.current === mySeq && dc.readyState === 'open') {
-              dc.send(JSON.stringify({ kind: 'eof', fileId: fileInfo.fileId }));
-              setSyncBanner(`Video "${fileInfo.name}" synced to partner!`);
-            }
-          } catch (_) {}
-        };
-      } catch (_) {
-        startSocketRelayTransfer();
-      }
-    }
-
-    try {
-      const offer = await pc.createOffer();
-      if (transferSeqRef.current !== mySeq) return;
-      await pc.setLocalDescription(offer);
-      socket.emit('watch_party_rtc_signal', {
-        roomId: normalizedRoomId,
-        toSocketId: remoteSocketId,
-        type: 'theater_offer',
-        signal: pc.localDescription
-      });
-    } catch (_) {}
-  }, [socket, normalizedRoomId]);
-
   const reconcileRtcPeers = useCallback((participantsList) => {
     const mySid = socket?.id;
     if (!mySid || !Array.isArray(participantsList)) return;
@@ -1512,11 +1013,8 @@ export default function WatchPartyModal({
       if (pc && !alreadyHad && isOfferer) {
         sendRtcOfferToPeer(pc, p.socketId);
       }
-      if (localFileRef.current) {
-        sendTheaterFileToPeer(p.socketId);
-      }
     }
-  }, [socket?.id, ensureRtcPeer, sendRtcOfferToPeer, sendTheaterFileToPeer]);
+  }, [socket?.id, ensureRtcPeer, sendRtcOfferToPeer]);
 
   // 1. Join Ephemeral Socket.IO Watch Room + Clock Calibration + Live AV Signaling + Auto Rejoin on Reconnect
   useEffect(() => {
@@ -1597,295 +1095,40 @@ export default function WatchPartyModal({
       reconcileRtcPeers(list);
     };
 
-    const drainMseQueue = () => {
-      const st = mseStateRef.current;
-      if (!st || !st.sourceBuffer || st.updating || st.queue.length === 0) return;
-      if (st.mediaSource?.readyState !== 'open') return;
-      const buf = st.queue.shift();
-      st.updating = true;
-      try {
-        st.sourceBuffer.appendBuffer(buf);
-      } catch (err) {
-        st.updating = false;
-        if (err?.name === 'QuotaExceededError' && st.sourceBuffer.buffered?.length > 0) {
-          try {
-            const vidTime = htmlVideoRef.current?.currentTime || 0;
-            if (vidTime > 20) {
-              st.updating = true;
-              st.queue.unshift(buf);
-              st.sourceBuffer.remove(0, vidTime - 15);
-            }
-          } catch (_) {
-            st.updating = false;
-          }
-        }
-      }
+    const onLocalStreamAvailable = (ls) => {
+      if (!ls || !ls.fileId || !ls.streamKey || ls.ownerSocketId === socket.id || ls.actorSocketId === socket.id) return;
+      const streamUrl = `${BACKEND_URL}/api/watch/stream/${encodeURIComponent(normalizedRoomId)}/${encodeURIComponent(ls.fileId)}?k=${encodeURIComponent(ls.streamKey)}`;
+      if (mediaUrlRef.current === streamUrl) return;
+      destroyYtPlayer();
+      revokeLocalBlob();
+      setPartnerLocalNotice('');
+      setUrlError('');
+      setYtEmbedError('');
+      setSourceKind('local');
+      setVideoId('');
+      setMediaTitle(ls.name || 'Partner Video');
+      setMediaUrl(streamUrl);
+      setIsPlaying(true);
+      setSyncBanner(`Streaming "${ls.name || 'video'}" from ${ls.actorName || 'Partner'}!`);
     };
 
-    const handleTheaterControl = (ctrl, rawChunk = null) => {
-      if (!ctrl || !ctrl.kind) return;
-      if (ctrl.kind === 'stream_meta') {
-        if (mseStateRef.current?.fileId === ctrl.fileId) return;
-        const mimeType = ctrl.mimeType || 'video/webm;codecs=vp8,opus';
-        const MediaSrc = typeof window !== 'undefined' ? window.MediaSource : null;
-        if (!MediaSrc || !MediaSrc.isTypeSupported?.(mimeType)) {
-          setPartnerLocalNotice(`Streaming not supported for "${ctrl.name || 'movie'}" on this browser.`);
-          return;
-        }
-        cleanupMseStream();
-        destroyYtPlayer();
-        revokeLocalBlob();
-        const ms = new MediaSrc();
-        const msUrl = URL.createObjectURL(ms);
-        localBlobUrlRef.current = msUrl;
-        isLiveMseStreamRef.current = true;
-        const nextMse = {
-          fileId: ctrl.fileId,
-          name: ctrl.name || 'Partner Movie',
-          mimeType,
-          mediaSource: ms,
-          sourceBuffer: null,
-          queue: [],
-          updating: false,
-          objectUrl: msUrl
-        };
-        mseStateRef.current = nextMse;
-        ms.addEventListener('sourceopen', () => {
-          if (mseStateRef.current !== nextMse) return;
-          try {
-            const sb = ms.addSourceBuffer(mimeType);
-            nextMse.sourceBuffer = sb;
-            sb.addEventListener('updateend', () => {
-              nextMse.updating = false;
-              const el = htmlVideoRef.current;
-              if (el && el.paused && isPlayingRef.current) {
-                el.play().catch(() => {
-                  el.muted = true;
-                  setAutoplayMuted(true);
-                  el.play().catch(() => {});
-                });
-              }
-              drainMseQueue();
-            });
-            drainMseQueue();
-          } catch (_) {}
-        }, { once: true });
-
-        setRemoteTheaterStream(null);
-        setPartnerLocalNotice('');
-        setUrlError('');
-        setYtEmbedError('');
-        setSourceKind('local');
-        setVideoId('');
-        setMediaTitle(ctrl.name || 'Partner Movie');
-        setMediaUrl(msUrl);
-        setIsPlaying(true);
-        setSyncBanner(`Live streaming "${ctrl.name || 'movie'}"!`);
-      } else if (ctrl.kind === 'stream_chunk' && rawChunk) {
-        const st = mseStateRef.current;
-        if (!st || (ctrl.fileId && st.fileId !== ctrl.fileId)) return;
-        st.queue.push(rawChunk);
-        drainMseQueue();
-      } else if (ctrl.kind === 'meta') {
-        if (theaterReceiveStateRef.current?.fileId === ctrl.fileId) return;
-        cleanupMseStream();
-        theaterReceiveStateRef.current = {
-          fileId: ctrl.fileId,
-          name: ctrl.name || 'Partner Video',
-          mimeType: ctrl.mimeType || 'video/mp4',
-          size: Number(ctrl.size || 0),
-          totalChunks: Number(ctrl.totalChunks || 1),
-          receivedBytes: 0,
-          lastPct: 0,
-          chunks: [],
-          orderedChunks: new Map()
-        };
-        setPartnerLocalNotice(`Receiving "${ctrl.name || 'video'}" from partner... 0%`);
-      } else if (ctrl.kind === 'chunk' && rawChunk) {
-        const st = theaterReceiveStateRef.current;
-        if (!st || (ctrl.fileId && st.fileId !== ctrl.fileId)) return;
-        if (typeof ctrl.seq === 'number') {
-          if (st.orderedChunks.has(ctrl.seq)) return;
-          st.orderedChunks.set(ctrl.seq, rawChunk);
-        } else {
-          st.chunks.push(rawChunk);
-        }
-        const len = rawChunk.byteLength ?? rawChunk.size ?? 0;
-        st.receivedBytes += len;
-        if (st.size > 0) {
-          const pct = Math.min(99, Math.round((st.receivedBytes / st.size) * 100));
-          if (pct !== st.lastPct && pct % 10 === 0) {
-            st.lastPct = pct;
-            setPartnerLocalNotice(`Receiving "${st.name}" from partner... ${pct}%`);
-          }
-        }
-      } else if (ctrl.kind === 'eof') {
-        const st = theaterReceiveStateRef.current;
-        if (!st || st.fileId !== ctrl.fileId) return;
-        let parts = st.chunks;
-        if (st.orderedChunks && st.orderedChunks.size > 0) {
-          parts = Array.from(st.orderedChunks.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map((entry) => entry[1]);
-        }
-        const blob = new Blob(parts, { type: st.mimeType || 'video/mp4' });
-        theaterReceiveStateRef.current = null;
-        cleanupMseStream();
-        destroyYtPlayer();
-        revokeLocalBlob();
-        const partnerBlobUrl = URL.createObjectURL(blob);
-        localBlobUrlRef.current = partnerBlobUrl;
-        setRemoteTheaterStream(null);
-        setPartnerLocalNotice('');
-        setUrlError('');
-        setYtEmbedError('');
-        setSourceKind('local');
-        setVideoId('');
-        setMediaTitle(st.name || 'Partner Video');
-        setMediaUrl(partnerBlobUrl);
-        setIsPlaying(true);
-        setSyncBanner(`Partner video "${st.name}" ready!`);
+    const onRangeRequest = async ({ reqId, fileId, start, end }) => {
+      const local = localFileRef.current;
+      if (!reqId || !local || !local.file || local.fileId !== fileId) {
+        socket.emit('watch_party_range_response', { reqId, ok: false });
+        return;
       }
-    };
-
-    const onFileRelay = async (msg) => {
-      if (!msg || canonicalWatchRoomId(msg.roomId) !== normalizedRoomId) return;
-      if (msg.fromSocketId === socket.id) return;
       try {
-        if (msg.kind === 'meta' || msg.kind === 'eof' || msg.kind === 'stream_meta') {
-          handleTheaterControl(msg);
-        } else if ((msg.kind === 'chunk' || msg.kind === 'stream_chunk') && msg.chunk) {
-          let buf = msg.chunk;
-          if (buf instanceof Blob) {
-            buf = await buf.arrayBuffer();
-          } else if (ArrayBuffer.isView(buf)) {
-            buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-          }
-          handleTheaterControl({ kind: msg.kind, fileId: msg.fileId, seq: msg.seq }, buf);
-        }
-      } catch (_) {}
+        const buf = await local.file.slice(start, end + 1).arrayBuffer();
+        socket.emit('watch_party_range_response', { reqId, ok: true, data: buf });
+      } catch (_) {
+        socket.emit('watch_party_range_response', { reqId, ok: false });
+      }
     };
 
     const onRtcSignal = async ({ roomId: sigRoom, fromSocketId, fromName, type, signal }) => {
       if (!sigRoom || canonicalWatchRoomId(sigRoom) !== normalizedRoomId) return;
       if (!fromSocketId || fromSocketId === socket.id || !signal) return;
-
-      // Dedicated P2P Gallery Theater Streaming signaling (isolated from Mic/AR Cam WebRTC)
-      if (typeof type === 'string' && type.startsWith('theater_')) {
-        try {
-          if (type === 'theater_request') {
-            if (localFileRef.current) {
-              sentTheaterPeersRef.current.delete(`${fromSocketId}:${localFileRef.current.fileId}`);
-              sendTheaterFileToPeer(fromSocketId);
-            }
-            return;
-          }
-
-          if (type === 'theater_offer') {
-            const oldPc = theaterPeersRef.current.get(fromSocketId);
-            if (oldPc) {
-              try { oldPc.close(); } catch (_) {}
-              theaterPeersRef.current.delete(fromSocketId);
-            }
-            const pc = new RTCPeerConnection(WATCH_RTC_CONFIG);
-            theaterPeersRef.current.set(fromSocketId, pc);
-            theaterIceRef.current.set(fromSocketId, []);
-
-            pc.onicecandidate = (evt) => {
-              if (evt.candidate && socket?.connected && normalizedRoomId) {
-                socket.emit('watch_party_rtc_signal', {
-                  roomId: normalizedRoomId,
-                  toSocketId: fromSocketId,
-                  type: 'theater_candidate',
-                  signal: evt.candidate
-                });
-              }
-            };
-
-            pc.ontrack = (evt) => {
-              const existingTracks = remoteTheaterStreamRef.current ? remoteTheaterStreamRef.current.getTracks() : [];
-              const incomingTracks = evt.streams?.[0]?.getTracks?.() || [evt.track];
-              const merged = [...existingTracks];
-              for (const t of incomingTracks) {
-                if (t && !merged.some((x) => x.id === t.id)) {
-                  merged.push(t);
-                }
-              }
-              const liveStream = new MediaStream(merged);
-              destroyYtPlayer();
-              revokeLocalBlob();
-              setPartnerLocalNotice('');
-              setSourceKind('local');
-              setVideoId('');
-              setMediaUrl('');
-              setRemoteTheaterStream(liveStream);
-              setIsPlaying(true);
-              setSyncBanner('Streaming partner movie live!');
-            };
-
-            pc.ondatachannel = (evt) => {
-              const dc = evt.channel;
-              if (!dc || dc.label !== 'watch_theater_file') return;
-              dc.binaryType = 'arraybuffer';
-
-              dc.onmessage = async (msg) => {
-                try {
-                  if (typeof msg.data === 'string') {
-                    handleTheaterControl(JSON.parse(msg.data));
-                  } else if (msg.data instanceof ArrayBuffer) {
-                    handleTheaterControl({ kind: 'chunk' }, msg.data);
-                  } else if (msg.data instanceof Blob) {
-                    const ab = await msg.data.arrayBuffer();
-                    handleTheaterControl({ kind: 'chunk' }, ab);
-                  }
-                } catch (_) {}
-              };
-            };
-
-            await pc.setRemoteDescription(new RTCSessionDescription(signal));
-            const q = theaterIceRef.current.get(fromSocketId) || [];
-            while (q.length > 0) {
-              const cand = q.shift();
-              try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
-            }
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            socket.emit('watch_party_rtc_signal', {
-              roomId: normalizedRoomId,
-              toSocketId: fromSocketId,
-              type: 'theater_answer',
-              signal: pc.localDescription
-            });
-            return;
-          }
-
-          if (type === 'theater_answer') {
-            const pc = theaterPeersRef.current.get(fromSocketId);
-            if (pc && (pc.signalingState === 'have-local-offer' || pc.signalingState === 'have-remote-pranswer')) {
-              await pc.setRemoteDescription(new RTCSessionDescription(signal));
-              const q = theaterIceRef.current.get(fromSocketId) || [];
-              while (q.length > 0) {
-                const cand = q.shift();
-                try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
-              }
-            }
-            return;
-          }
-
-          if (type === 'theater_candidate') {
-            const pc = theaterPeersRef.current.get(fromSocketId);
-            if (pc && pc.remoteDescription && pc.remoteDescription.type) {
-              try { await pc.addIceCandidate(new RTCIceCandidate(signal)); } catch (_) {}
-            } else {
-              const q = theaterIceRef.current.get(fromSocketId) || [];
-              q.push(signal);
-              theaterIceRef.current.set(fromSocketId, q);
-            }
-            return;
-          }
-        } catch (_) {}
-        return;
-      }
 
       try {
         const isOfferer = String(socket.id) < String(fromSocketId);
@@ -1993,7 +1236,8 @@ export default function WatchPartyModal({
     socket.on('watch_party_state', onRoomState);
     socket.on('watch_party_participants', onParticipants);
     socket.on('watch_party_rtc_signal', onRtcSignal);
-    socket.on('watch_party_file_relay', onFileRelay);
+    socket.on('watch_party_local_stream', onLocalStreamAvailable);
+    socket.on('watch_party_range_request', onRangeRequest);
     socket.on('watch_party_cam_frame', onCamFrame);
     socket.on('watch_party_reaction_burst', onReactionBurst);
 
@@ -2003,14 +1247,15 @@ export default function WatchPartyModal({
       socket.off('watch_party_state', onRoomState);
       socket.off('watch_party_participants', onParticipants);
       socket.off('watch_party_rtc_signal', onRtcSignal);
-      socket.off('watch_party_file_relay', onFileRelay);
+      socket.off('watch_party_local_stream', onLocalStreamAvailable);
+      socket.off('watch_party_range_request', onRangeRequest);
       socket.off('watch_party_cam_frame', onCamFrame);
       socket.off('watch_party_reaction_burst', onReactionBurst);
       closeAllRtcPeers();
-      closeAllTheaterPeers(true);
+      clearLocalGalleryFile();
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     };
-  }, [isOpen, socket, normalizedRoomId, ensureRtcPeer, reconcileRtcPeers, closeAllRtcPeers, closeAllTheaterPeers, sendTheaterFileToPeer, destroyYtPlayer, revokeLocalBlob]);
+  }, [isOpen, socket, normalizedRoomId, ensureRtcPeer, reconcileRtcPeers, closeAllRtcPeers, clearLocalGalleryFile, destroyYtPlayer, revokeLocalBlob]);
 
   // 2. Initialize YouTube IFrame Player lazily when sourceKind is YouTube
   useEffect(() => {
@@ -2184,22 +1429,13 @@ export default function WatchPartyModal({
         setCurrentSec(t);
         if (dur > 0) setDurationSec(dur);
 
-        if (isLiveMseStreamRef.current) {
-          if (htmlEl.buffered && htmlEl.buffered.length > 0) {
-            const liveEnd = htmlEl.buffered.end(htmlEl.buffered.length - 1);
-            if (liveEnd - t > 5.0) {
-              try { htmlEl.currentTime = liveEnd - 0.8; } catch (_) {}
-            }
-          }
-        } else if (!remoteTheaterStreamRef.current) {
-          const auth = lastRemoteStateRef.current;
-          if (auth && auth.isPlaying && Date.now() > remoteSyncBlockUntilRef.current + 1200) {
-            const expected = Number(auth.positionSec || 0) +
-              (Math.max(0, (Date.now() + clockOffsetMsRef.current - auth.serverNowMs) / 1000)) * (auth.playbackRate || 1);
-            if (Math.abs(t - expected) > 1.35) {
-              remoteSyncBlockUntilRef.current = Date.now() + 700;
-              try { htmlEl.currentTime = expected; } catch (_) {}
-            }
+        const auth = lastRemoteStateRef.current;
+        if (auth && auth.isPlaying && Date.now() > remoteSyncBlockUntilRef.current + 1200) {
+          const expected = Number(auth.positionSec || 0) +
+            (Math.max(0, (Date.now() + clockOffsetMsRef.current - auth.serverNowMs) / 1000)) * (auth.playbackRate || 1);
+          if (Math.abs(t - expected) > 1.35) {
+            remoteSyncBlockUntilRef.current = Date.now() + 700;
+            try { htmlEl.currentTime = expected; } catch (_) {}
           }
         }
       } else if (isPlayingRef.current) {
@@ -2301,7 +1537,7 @@ export default function WatchPartyModal({
     setUrlInput(target);
     lastLoadTsRef.current = Date.now();
     remoteSyncBlockUntilRef.current = Date.now() + 1400;
-    closeAllTheaterPeers(true);
+    clearLocalGalleryFile();
     revokeLocalBlob();
 
     if (resolved.kind === 'youtube') {
@@ -2350,18 +1586,20 @@ export default function WatchPartyModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    closeAllTheaterPeers(true);
+    clearLocalGalleryFile();
     revokeLocalBlob();
     destroyYtPlayer();
     const blobUrl = URL.createObjectURL(file);
     localBlobUrlRef.current = blobUrl;
 
+    const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+    const inferredMime = file.type || (ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4');
     const fileId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     localFileRef.current = {
       file,
       fileId,
       name: file.name || 'Device Video',
-      mimeType: file.type || 'video/mp4',
+      mimeType: inferredMime,
       size: Number(file.size || 0)
     };
 
@@ -2388,12 +1626,20 @@ export default function WatchPartyModal({
       isPlaying: true
     });
 
-    const others = (participantsRef.current || []).filter((p) => p?.socketId && p.socketId !== socket?.id);
-    if (others.length > 0) {
-      setSyncBanner(`Sharing "${file.name}" with partner...`);
-      others.forEach((p) => sendTheaterFileToPeer(p.socketId));
+    if (socket?.connected && normalizedRoomId) {
+      socket.emit('watch_party_register_stream', {
+        roomId: normalizedRoomId,
+        fileId,
+        name: file.name || 'Device Video',
+        mimeType: inferredMime,
+        size: Number(file.size || 0)
+      }, (res) => {
+        if (res?.ok) {
+          setSyncBanner(`Streaming "${file.name}" live to room!`);
+        }
+      });
     } else {
-      setSyncBanner(`Ready: "${file.name}" (auto-streams when partner joins)`);
+      setSyncBanner(`Playing from device: ${file.name}`);
     }
   };
 
@@ -2463,7 +1709,7 @@ export default function WatchPartyModal({
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
     closeAllRtcPeers();
-    closeAllTheaterPeers(true);
+    clearLocalGalleryFile();
     destroyYtPlayer();
     revokeLocalBlob();
     lastRemoteStateRef.current = null;
@@ -2650,7 +1896,7 @@ export default function WatchPartyModal({
   if (!isOpen || typeof document === 'undefined') return null;
 
   const activeArItem = AR_BADGES[selectedArIdx] || AR_BADGES[0];
-  const hasMedia = Boolean(videoId || mediaUrl || remoteTheaterStream);
+  const hasMedia = Boolean(videoId || mediaUrl);
   const shouldCssRotateLandscape = isFullscreen && isForceLandscape && isViewportPortrait;
 
   const seekToVal = (val) => {
@@ -3147,23 +2393,30 @@ export default function WatchPartyModal({
                 </div>
               )}
             </>
-          ) : (sourceKind === 'video' || sourceKind === 'local') && (mediaUrl || remoteTheaterStream) ? (
+          ) : (sourceKind === 'video' || sourceKind === 'local') && mediaUrl ? (
             <video
               ref={htmlVideoRef}
-              key={remoteTheaterStream ? 'live-stream' : mediaUrl}
-              src={remoteTheaterStream ? undefined : mediaUrl}
+              key={mediaUrl}
+              src={mediaUrl}
               playsInline
               autoPlay
               controls={false}
               preload={dataSaver ? 'metadata' : 'auto'}
               onLoadedMetadata={(e) => {
-                const dur = Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0;
+                const el = e.currentTarget;
+                const dur = Number.isFinite(el.duration) ? el.duration : 0;
                 if (dur > 0) setDurationSec(dur);
                 if (typeof playbackRateRef.current === 'number') {
-                  e.currentTarget.playbackRate = playbackRateRef.current;
+                  el.playbackRate = playbackRateRef.current;
                 }
                 if (lastRemoteStateRef.current) {
                   applyRemoteState(lastRemoteStateRef.current, true);
+                } else if (isPlayingRef.current && el.paused) {
+                  el.play().catch(() => {
+                    el.muted = true;
+                    setAutoplayMuted(true);
+                    el.play().catch(() => {});
+                  });
                 }
               }}
               onPlay={(e) => {
@@ -3184,6 +2437,8 @@ export default function WatchPartyModal({
                 // If an external website URL isn't a raw stream file, seamlessly switch to embedded iframe player
                 if (sourceKindRef.current === 'video' && /^https?:\/\//i.test(mediaUrlRef.current)) {
                   setSourceKind('iframe');
+                } else if (sourceKindRef.current === 'local' && !localBlobUrlRef.current) {
+                  setPartnerLocalNotice('Stream paused or video codec unsupported — ask partner to replay or tap Pick File.');
                 } else {
                   setUrlError('Video format not supported on this browser. Try MP4/WebM or YouTube link.');
                 }

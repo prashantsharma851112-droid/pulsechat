@@ -3,12 +3,16 @@
  * 100% in-memory Socket.IO state sync (0 MongoDB writes, 0 server video bandwidth).
  */
 
+const crypto = require('crypto');
+
 const WATCH_ROOM_PREFIX = 'watch_party_';
 const MAX_ROOMS = 1000;
 const MAX_PARTICIPANTS_PER_ROOM = 24;
 const IDLE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+const STREAM_RANGE_CHUNK_BYTES = 512 * 1024; // 512 KB per HTTP 206 range response
 
 const ephemeralWatchRooms = new Map();
+const pendingStreamRanges = new Map(); // reqId -> { res, roomId, timer }
 
 function sanitizeRoomId(raw) {
   let clean = String(raw || '').trim();
@@ -102,10 +106,130 @@ function buildPublicRoomState(room, extra = {}) {
     playbackRate: clampRate(room.playbackRate),
     serverNowMs: nowMs,
     hostUserId: room.hostUserId || '',
+    localStream: (room.sourceKind === 'local' && room.localStream && room.participants.has(room.localStream.ownerSocketId))
+      ? {
+          fileId: room.localStream.fileId,
+          name: room.localStream.name,
+          mimeType: room.localStream.mimeType,
+          size: room.localStream.size,
+          streamKey: room.localStream.streamKey,
+          ownerSocketId: room.localStream.ownerSocketId
+        }
+      : null,
     participantCount: participants.length,
     participants,
     ...extra
   };
+}
+
+function abortPendingRangesForRoom(roomId) {
+  for (const [reqId, entry] of pendingStreamRanges.entries()) {
+    if (entry.roomId === roomId) {
+      clearTimeout(entry.timer);
+      pendingStreamRanges.delete(reqId);
+      try {
+        if (!entry.res.headersSent) entry.res.status(404).end();
+        else entry.res.end();
+      } catch (_) {}
+    }
+  }
+}
+
+function handleWatchStreamRequest(req, res, io) {
+  try {
+    const roomId = sanitizeRoomId(req.params.roomId);
+    const fileId = String(req.params.fileId || '').trim();
+    const key = String(req.query.k || '').trim();
+
+    const room = roomId ? ephemeralWatchRooms.get(roomId) : null;
+    const ls = room?.localStream;
+    if (
+      !ls ||
+      !fileId ||
+      ls.fileId !== fileId ||
+      !key ||
+      ls.streamKey !== key ||
+      !room.participants.has(ls.ownerSocketId) ||
+      !ls.size ||
+      ls.size <= 0
+    ) {
+      return res.status(404).end();
+    }
+
+    const totalSize = Number(ls.size);
+    const contentType = ls.mimeType || 'video/mp4';
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', contentType);
+
+    if (req.method === 'HEAD') {
+      res.setHeader('Content-Length', String(totalSize));
+      return res.status(200).end();
+    }
+
+    let start = 0;
+    let reqEnd = Math.min(totalSize - 1, STREAM_RANGE_CHUNK_BYTES - 1);
+    const rangeHeader = String(req.headers.range || '');
+
+    if (rangeHeader) {
+      const m = rangeHeader.match(/bytes=(\d*)-(\d*)/i);
+      if (!m) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        return res.status(416).end();
+      }
+      if (m[1] !== '') {
+        start = Number(m[1]);
+        reqEnd = m[2] !== '' ? Number(m[2]) : (totalSize - 1);
+      } else if (m[2] !== '') {
+        const suffix = Number(m[2]);
+        start = Math.max(0, totalSize - suffix);
+        reqEnd = totalSize - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(reqEnd) || start < 0 || start >= totalSize || reqEnd < start) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        return res.status(416).end();
+      }
+    }
+
+    const end = Math.min(reqEnd, start + STREAM_RANGE_CHUNK_BYTES - 1, totalSize - 1);
+    const reqId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+
+    const timer = setTimeout(() => {
+      const entry = pendingStreamRanges.get(reqId);
+      if (entry) {
+        pendingStreamRanges.delete(reqId);
+        try {
+          if (!entry.res.headersSent) entry.res.status(504).end();
+          else entry.res.end();
+        } catch (_) {}
+      }
+    }, 15000);
+
+    pendingStreamRanges.set(reqId, { res, roomId, ownerSocketId: ls.ownerSocketId, start, end, totalSize, contentType, timer });
+
+    req.on('close', () => {
+      const entry = pendingStreamRanges.get(reqId);
+      if (entry) {
+        clearTimeout(entry.timer);
+        pendingStreamRanges.delete(reqId);
+      }
+    });
+
+    io.to(ls.ownerSocketId).emit('watch_party_range_request', {
+      reqId,
+      roomId,
+      fileId,
+      start,
+      end
+    });
+  } catch (_) {
+    try {
+      if (!res.headersSent) res.status(500).end();
+    } catch (_) {}
+  }
 }
 
 // Background sweep of idle/expired watch rooms (.unref() avoids blocking test exit)
@@ -135,9 +259,14 @@ function registerWatchPartySocket(io, socket) {
       if (!room) continue;
       room.participants.delete(socket.id);
       room.updatedAt = Date.now();
+      if (room.localStream?.ownerSocketId === socket.id) {
+        room.localStream = null;
+        abortPendingRangesForRoom(roomId);
+      }
 
       if (room.participants.size === 0) {
         ephemeralWatchRooms.delete(roomId);
+        abortPendingRangesForRoom(roomId);
       } else {
         io.to(socketRoom).emit('watch_party_participants', {
           roomId,
@@ -287,11 +416,15 @@ function registerWatchPartySocket(io, socket) {
           room.sourceKind = 'youtube';
           room.videoId = ytId;
           room.mediaUrl = '';
+          room.localStream = null;
+          abortPendingRangesForRoom(roomId);
         } else if (kind === 'video' || kind === 'iframe') {
           if (!safeUrl) return;
           room.sourceKind = kind;
           room.videoId = '';
           room.mediaUrl = safeUrl;
+          room.localStream = null;
+          abortPendingRangesForRoom(roomId);
         } else if (kind === 'local') {
           room.sourceKind = 'local';
           room.videoId = '';
@@ -429,45 +562,6 @@ function registerWatchPartySocket(io, socket) {
     } catch (_) {}
   });
 
-  // Ephemeral chunk relay fallback when mobile CGNAT/firewall blocks WebRTC P2P DataChannel (0 DB/disk storage)
-  socket.on('watch_party_file_relay', (payload = {}, callback) => {
-    try {
-      const roomId = sanitizeRoomId(payload.roomId);
-      if (!roomId) {
-        if (typeof callback === 'function') callback({ ok: false });
-        return;
-      }
-      const room = ephemeralWatchRooms.get(roomId);
-      if (!room || !room.participants.has(socket.id)) {
-        if (typeof callback === 'function') callback({ ok: false });
-        return;
-      }
-
-      const toSocketId = payload.toSocketId ? String(payload.toSocketId).trim() : '';
-      const relayMsg = {
-        roomId,
-        fromSocketId: socket.id,
-        kind: String(payload.kind || ''),
-        fileId: String(payload.fileId || ''),
-        name: payload.name ? String(payload.name).slice(0, 120) : undefined,
-        mimeType: payload.mimeType ? String(payload.mimeType).slice(0, 64) : undefined,
-        size: typeof payload.size === 'number' ? payload.size : undefined,
-        totalChunks: typeof payload.totalChunks === 'number' ? payload.totalChunks : undefined,
-        seq: typeof payload.seq === 'number' ? payload.seq : undefined,
-        chunk: payload.chunk
-      };
-
-      if (toSocketId && room.participants.has(toSocketId)) {
-        io.to(toSocketId).emit('watch_party_file_relay', relayMsg);
-      } else {
-        socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_file_relay', relayMsg);
-      }
-      if (typeof callback === 'function') callback({ ok: true });
-    } catch (_) {
-      if (typeof callback === 'function') callback({ ok: false });
-    }
-  });
-
   socket.on('watch_party_media_state', (payload = {}) => {
     try {
       const roomId = sanitizeRoomId(payload.roomId);
@@ -512,6 +606,86 @@ function registerWatchPartySocket(io, socket) {
     } catch (_) {}
   });
 
+  // Ephemeral HTTP 206 Range streaming registration & byte-slice handler (0 server disk/DB storage)
+  socket.on('watch_party_register_stream', (payload = {}, callback) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      const room = roomId ? ephemeralWatchRooms.get(roomId) : null;
+      if (!room || !room.participants.has(socket.id)) {
+        if (typeof callback === 'function') callback({ ok: false });
+        return;
+      }
+      const fileId = String(payload.fileId || '').trim().slice(0, 80);
+      const size = Number(payload.size || 0);
+      if (!fileId || !Number.isFinite(size) || size <= 0) {
+        if (typeof callback === 'function') callback({ ok: false });
+        return;
+      }
+
+      abortPendingRangesForRoom(roomId);
+
+      const safeMime = String(payload.mimeType || 'video/mp4').slice(0, 64) || 'video/mp4';
+      const safeName = String(payload.name || 'Device Video').slice(0, 120);
+      const streamKey = crypto.randomBytes(16).toString('hex');
+      const sender = room.participants.get(socket.id);
+
+      room.sourceKind = 'local';
+      room.videoId = '';
+      room.mediaUrl = '';
+      room.videoTitle = safeName;
+      room.localStream = {
+        fileId,
+        name: safeName,
+        mimeType: safeMime,
+        size,
+        ownerSocketId: socket.id,
+        streamKey
+      };
+      room.updatedAt = Date.now();
+
+      const info = {
+        roomId,
+        actorSocketId: socket.id,
+        actorName: sender?.name || 'Partner',
+        fileId,
+        name: safeName,
+        mimeType: safeMime,
+        size,
+        streamKey
+      };
+      socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_local_stream', info);
+      if (typeof callback === 'function') callback({ ok: true, streamKey });
+    } catch (_) {
+      if (typeof callback === 'function') callback({ ok: false });
+    }
+  });
+
+  socket.on('watch_party_range_response', (payload = {}) => {
+    try {
+      const reqId = String(payload.reqId || '');
+      const entry = pendingStreamRanges.get(reqId);
+      if (!entry || entry.ownerSocketId !== socket.id) return;
+      clearTimeout(entry.timer);
+      pendingStreamRanges.delete(reqId);
+
+      if (!payload.ok || !payload.data) {
+        if (!entry.res.headersSent) entry.res.status(404).end();
+        return;
+      }
+
+      const buf = Buffer.isBuffer(payload.data) ? payload.data : Buffer.from(payload.data);
+      if (!buf || buf.length === 0) {
+        if (!entry.res.headersSent) entry.res.status(416).end();
+        return;
+      }
+      const actualEnd = entry.start + buf.length - 1;
+      entry.res.setHeader('Content-Range', `bytes ${entry.start}-${actualEnd}/${entry.totalSize}`);
+      entry.res.setHeader('Content-Length', String(buf.length));
+      entry.res.setHeader('Content-Type', entry.contentType || 'video/mp4');
+      entry.res.status(206).send(buf);
+    } catch (_) {}
+  });
+
   socket.on('watch_party_leave', ({ roomId } = {}) => {
     const cleanId = sanitizeRoomId(roomId);
     if (!cleanId) {
@@ -525,8 +699,13 @@ function registerWatchPartySocket(io, socket) {
     if (room) {
       room.participants.delete(socket.id);
       room.updatedAt = Date.now();
+      if (room.localStream?.ownerSocketId === socket.id) {
+        room.localStream = null;
+        abortPendingRangesForRoom(cleanId);
+      }
       if (room.participants.size === 0) {
         ephemeralWatchRooms.delete(cleanId);
+        abortPendingRangesForRoom(cleanId);
       } else {
         io.to(socketRoom).emit('watch_party_participants', {
           roomId: cleanId,
@@ -544,6 +723,7 @@ function registerWatchPartySocket(io, socket) {
 
 module.exports = {
   registerWatchPartySocket,
+  handleWatchStreamRequest,
   ephemeralWatchRooms,
   computeEffectivePositionSec
 };
