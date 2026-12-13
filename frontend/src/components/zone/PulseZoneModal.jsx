@@ -123,7 +123,10 @@ export const ZoneLeaderboardRow = React.memo(function ZoneLeaderboardRow({
     }
   }, [item.userId, item.id, onSelectPlayer]);
 
-  const detailText = item.detail || item.gameName || 'Pulse Player';
+  const rawDetail = String(item.detail || item.gameName || '').trim();
+  const levelDetailMatch = rawDetail.match(/^Level\s+(\d+)(?:\s*•\s*(.+))?$/i);
+  const displayLevel = levelDetailMatch ? Number(levelDetailMatch[1]) : (item.level || 1);
+  const detailText = levelDetailMatch ? (levelDetailMatch[2] || '').trim() : rawDetail;
 
   return (
     <div
@@ -248,11 +251,13 @@ export const ZoneLeaderboardRow = React.memo(function ZoneLeaderboardRow({
             textOverflow: 'ellipsis'
           }}>
             <span style={{ color: '#38bdf8', fontWeight: 800, background: 'rgba(56, 189, 248, 0.15)', padding: '1px 5px', borderRadius: '4px', flexShrink: 0 }}>
-              Lv {item.level || 1}
+              Lv {displayLevel}
             </span>
-            <span style={{ color: '#fbbf24', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              • {detailText}
-            </span>
+            {detailText && (
+              <span style={{ color: '#fbbf24', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                • {detailText}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -653,70 +658,70 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
               borderRadius: '14px'
             }}>
               <button
+                type="button"
                 onClick={() => { setActiveTab('games'); setSelectedPlayerId(null); }}
+                title="Mini-Games"
+                aria-label="Mini-Games"
                 style={{
                   flex: 1,
-                  padding: '8px',
+                  padding: '9px',
                   borderRadius: '10px',
                   border: 'none',
                   background: activeTab === 'games' ? 'linear-gradient(90deg, #2563eb, #3b82f6)' : 'transparent',
                   color: activeTab === 'games' ? '#fff' : 'rgba(255,255,255,0.7)',
-                  fontWeight: 800,
-                  fontSize: '0.82rem',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px'
+                  justifyContent: 'center'
                 }}
               >
-                <Gamepad2 size={15} /> Mini-Games
+                <Gamepad2 size={19} />
               </button>
 
               <button
+                type="button"
                 onClick={() => { setActiveTab('couples'); setSelectedPlayerId(null); setSelectedGame(null); }}
+                title="Couples"
+                aria-label="Couples"
                 style={{
                   flex: 1,
-                  padding: '8px',
+                  padding: '9px',
                   borderRadius: '10px',
                   border: 'none',
                   background: activeTab === 'couples' ? 'linear-gradient(90deg, #f43f5e, #ec4899)' : 'transparent',
                   color: activeTab === 'couples' ? '#fff' : 'rgba(255,255,255,0.7)',
-                  fontWeight: 800,
-                  fontSize: '0.82rem',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px'
+                  justifyContent: 'center'
                 }}
               >
-                <Heart size={15} color={activeTab === 'couples' ? '#fff' : '#f43f5e'} fill={activeTab === 'couples' ? '#fff' : '#f43f5e'} /> Couples 💖
+                <Heart size={19} color={activeTab === 'couples' ? '#fff' : '#f43f5e'} fill={activeTab === 'couples' ? '#fff' : '#f43f5e'} />
               </button>
 
               <button
+                type="button"
                 onClick={() => {
                   setActiveTab('leaderboard');
                   setSelectedPlayerId(null);
                   fetchLeaderboard(leaderboardCategoryRef.current);
                 }}
+                title="Leaderboard"
+                aria-label="Leaderboard"
                 style={{
                   flex: 1,
-                  padding: '8px',
+                  padding: '9px',
                   borderRadius: '10px',
                   border: 'none',
                   background: activeTab === 'leaderboard' ? 'linear-gradient(90deg, #6366f1, #a855f7)' : 'transparent',
                   color: activeTab === 'leaderboard' ? '#fff' : 'rgba(255,255,255,0.7)',
-                  fontWeight: 800,
-                  fontSize: '0.82rem',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '5px'
+                  justifyContent: 'center'
                 }}
               >
-                <Trophy size={15} /> Leaderboard
+                <Trophy size={19} />
               </button>
             </div>
           </div>

@@ -49,7 +49,7 @@ export default function ActivityNotificationsModal({
         ? `${BACKEND_URL}/api/friends/accept/${requestId}`
         : `${BACKEND_URL}/api/friends/reject/${requestId}`;
       const res = await fetch(endpoint, {
-        method: 'PUT',
+        method: 'POST',
         headers: { Authorization: `Bearer ${curToken}` }
       });
       const data = await parseSafeJson(res);
