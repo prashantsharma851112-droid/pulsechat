@@ -1849,43 +1849,80 @@ export default function WatchPartyModal({
         style={{ display: 'none' }}
       />
 
-      {/* Clean, Decluttered Theater Topbar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '6px',
-          padding: 'calc(6px + env(safe-area-inset-top, 0px)) 12px 6px 12px',
-          borderBottom: '1px solid rgba(255,255,255,0.07)',
-          background: 'rgba(10, 14, 24, 0.92)',
-          flexShrink: 0,
-          flexWrap: 'wrap'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0, flexWrap: 'wrap' }}>
+      <style>{`
+        .wp-topbar {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px 12px;
+          border-bottom: 1px solid rgba(255,255,255,0.07);
+          background: rgba(10, 14, 24, 0.92);
+          flex-shrink: 0;
+          flex-wrap: wrap;
+        }
+        .wp-topbar-left {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+          margin-right: auto;
+          order: 1;
+        }
+        .wp-topbar-utils {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          order: 2;
+        }
+        .wp-topbar-corner {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          order: 3;
+          flex-shrink: 0;
+        }
+        @media (max-width: 680px) {
+          .wp-topbar {
+            gap: 6px;
+            padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px 10px;
+          }
+          .wp-topbar-corner {
+            order: 2;
+          }
+          .wp-topbar-utils {
+            order: 3;
+            flex-basis: 100%;
+            padding-top: 2px;
+          }
+        }
+      `}</style>
+
+      {/* Clean, Responsive Theater Topbar */}
+      <div className="wp-topbar">
+        <div className="wp-topbar-left">
           <div style={{
-            width: '28px',
-            height: '28px',
-            borderRadius: '9px',
+            width: '26px',
+            height: '26px',
+            borderRadius: '8px',
             background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             flexShrink: 0
           }}>
-            <Tv size={15} color="#fff" />
+            <Tv size={14} color="#fff" />
           </div>
-          <span style={{ fontSize: '0.84rem', fontWeight: 800 }}>Watch Party</span>
+          <span style={{ fontSize: '0.8rem', fontWeight: 800, whiteSpace: 'nowrap' }}>Watch Party</span>
           <span style={{
-            fontSize: '0.64rem',
-            padding: '2px 6px',
+            fontSize: '0.62rem',
+            padding: '2px 5px',
             borderRadius: '8px',
             background: socketConnected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
             color: socketConnected ? '#34d399' : '#fbbf24',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '3px'
+            gap: '3px',
+            flexShrink: 0
           }}>
             <Users size={10} /> {Math.max(1, participants.length)}
           </span>
@@ -1898,43 +1935,23 @@ export default function WatchPartyModal({
             }}
             title="Tap to Copy Room Code"
             style={{
-              fontSize: '0.66rem',
+              fontSize: '0.64rem',
               fontWeight: 800,
-              padding: '3px 8px',
+              padding: '3px 7px',
               borderRadius: '8px',
               border: '1px solid rgba(255,255,255,0.12)',
               background: copiedRoomCode ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.06)',
               color: copiedRoomCode ? '#6ee7b7' : '#e2e8f0',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             {copiedRoomCode ? 'Copied!' : normalizedRoomId.toUpperCase()}
           </button>
-          <button
-            type="button"
-            onClick={() => setShowJoinRoomInput((v) => !v)}
-            title="Enter your friend's Watch Party room code"
-            style={{
-              fontSize: '0.68rem',
-              fontWeight: 800,
-              padding: '4px 9px',
-              borderRadius: '9px',
-              border: '1px solid rgba(168,85,247,0.6)',
-              background: showJoinRoomInput ? 'rgba(168,85,247,0.34)' : 'rgba(168,85,247,0.18)',
-              color: '#e9d5ff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              cursor: 'pointer'
-            }}
-          >
-            <KeyRound size={11} />
-            <span>{showJoinRoomInput ? 'Close' : "Enter Friend's Code"}</span>
-          </button>
         </div>
 
-        {/* Right Controls: Data Saver + Mic + Speaker + Invite + Close */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        {/* Utility Controls: Data Saver + Mic + Speaker */}
+        <div className="wp-topbar-utils">
           {Object.values(remotePeers).map((peer) => (
             <RemotePeerAudio
               key={peer.socketId}
@@ -1974,9 +1991,9 @@ export default function WatchPartyModal({
             onClick={() => setDataSaver((v) => !v)}
             title={dataSaver ? 'Data Saver ON (Low data usage for long movies)' : 'Data Saver OFF (Standard HD)'}
             style={{
-              height: '32px',
+              height: '30px',
               padding: '0 9px',
-              borderRadius: '16px',
+              borderRadius: '15px',
               border: dataSaver ? '1px solid rgba(34, 197, 94, 0.55)' : '1px solid rgba(255,255,255,0.15)',
               background: dataSaver ? 'rgba(34, 197, 94, 0.18)' : 'rgba(255,255,255,0.06)',
               color: dataSaver ? '#86efac' : '#cbd5e1',
@@ -1997,8 +2014,8 @@ export default function WatchPartyModal({
             onClick={handleToggleMic}
             title={isMicOn ? 'Mute Mic' : 'Turn On Mic'}
             style={{
-              width: '32px',
-              height: '32px',
+              width: '30px',
+              height: '30px',
               borderRadius: '50%',
               border: isMicOn ? '1.5px solid #22c55e' : '1px solid rgba(239, 68, 68, 0.55)',
               background: isMicOn ? 'rgba(34, 197, 94, 0.24)' : 'rgba(239, 68, 68, 0.16)',
@@ -2009,7 +2026,7 @@ export default function WatchPartyModal({
               cursor: 'pointer'
             }}
           >
-            {isMicOn ? <Mic size={15} /> : <MicOff size={15} />}
+            {isMicOn ? <Mic size={14} /> : <MicOff size={14} />}
           </button>
 
           <button
@@ -2017,8 +2034,8 @@ export default function WatchPartyModal({
             onClick={handleToggleDeafen}
             title={isDeafened ? 'Unmute Partner Audio' : 'Mute Partner Audio'}
             style={{
-              width: '32px',
-              height: '32px',
+              width: '30px',
+              height: '30px',
               borderRadius: '50%',
               border: isDeafened ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(56, 189, 248, 0.45)',
               background: isDeafened ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.16)',
@@ -2029,21 +2046,24 @@ export default function WatchPartyModal({
               cursor: 'pointer'
             }}
           >
-            {isDeafened ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            {isDeafened ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </button>
+        </div>
 
+        {/* Top-Right Corner Controls: Invite + Close (X) */}
+        <div className="wp-topbar-corner">
           <button
             type="button"
             onClick={handleCopyInvite}
             title="Copy Watch Room Link / Share"
             style={{
-              height: '32px',
-              padding: '0 10px',
-              borderRadius: '16px',
+              height: '30px',
+              padding: '0 9px',
+              borderRadius: '15px',
               border: '1px solid rgba(56, 189, 248, 0.4)',
               background: copiedLink ? 'rgba(16, 185, 129, 0.28)' : 'rgba(56, 189, 248, 0.16)',
               color: copiedLink ? '#6ee7b7' : '#7dd3fc',
-              fontSize: '0.72rem',
+              fontSize: '0.68rem',
               fontWeight: 800,
               display: 'inline-flex',
               alignItems: 'center',
@@ -2051,7 +2071,7 @@ export default function WatchPartyModal({
               cursor: 'pointer'
             }}
           >
-            {copiedLink ? <Check size={13} /> : <Share2 size={13} />}
+            {copiedLink ? <Check size={12} /> : <Share2 size={12} />}
             <span>{copiedLink ? 'Copied' : 'Invite'}</span>
           </button>
 
@@ -2060,8 +2080,8 @@ export default function WatchPartyModal({
             onClick={handleCloseModal}
             title="Close Watch Party"
             style={{
-              width: '32px',
-              height: '32px',
+              width: '30px',
+              height: '30px',
               borderRadius: '50%',
               border: '1px solid rgba(255,255,255,0.14)',
               background: 'rgba(255,255,255,0.08)',
@@ -2072,7 +2092,7 @@ export default function WatchPartyModal({
               cursor: 'pointer'
             }}
           >
-            <X size={17} />
+            <X size={16} />
           </button>
         </div>
       </div>
@@ -2151,7 +2171,7 @@ export default function WatchPartyModal({
           <button
             type="submit"
             style={{
-              padding: '8px 13px',
+              padding: '8px 16px',
               borderRadius: '11px',
               border: 'none',
               background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
@@ -2163,28 +2183,6 @@ export default function WatchPartyModal({
             }}
           >
             Play
-          </button>
-          <button
-            type="button"
-            onClick={() => galleryInputRef.current?.click()}
-            title="Play video directly from Phone Gallery / Files (0 MB Data)"
-            style={{
-              padding: '8px 11px',
-              borderRadius: '11px',
-              border: '1px solid rgba(56, 189, 248, 0.45)',
-              background: 'rgba(56, 189, 248, 0.14)',
-              color: '#7dd3fc',
-              fontSize: '0.74rem',
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <FolderOpen size={14} />
-            <span>Gallery</span>
           </button>
         </form>
         {urlError && (
