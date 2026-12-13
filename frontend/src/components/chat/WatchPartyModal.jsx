@@ -435,6 +435,7 @@ export default function WatchPartyModal({
   const remoteTheaterStreamRef = useRef(null);
   const isLiveMseStreamRef = useRef(false);
   const theaterRecordersRef = useRef(new Set());
+  const theaterPumpStopsRef = useRef(new Set());
   const mseStateRef = useRef(null);
   const camFrameTimerRef = useRef(null);
   const arBubbleTimerRef = useRef(null);
@@ -496,6 +497,10 @@ export default function WatchPartyModal({
 
   const closeAllTheaterPeers = useCallback((clearLocalFile = false) => {
     transferSeqRef.current += 1;
+    for (const stopPump of theaterPumpStopsRef.current.values()) {
+      try { stopPump(); } catch (_) {}
+    }
+    theaterPumpStopsRef.current.clear();
     for (const rec of theaterRecordersRef.current.values()) {
       try {
         if (rec.state !== 'inactive') rec.stop();
@@ -1072,7 +1077,7 @@ export default function WatchPartyModal({
       }
     };
 
-    const FAST_FILE_BYTES = 10 * 1024 * 1024; // <= 10 MB transfers whole file quickly; > 10 MB (up to GB+ movies) streams LIVE instantly!
+    const FAST_FILE_BYTES = 18 * 1024 * 1024; // <= 18 MB sends native MP4 chunks fast (0 lag, original audio); > 18 MB (up to multi-GB) streams live!
     const MAX_RELAY_FILE_BYTES = 100 * 1024 * 1024;
     const mySeq = transferSeqRef.current;
 
@@ -1087,27 +1092,36 @@ export default function WatchPartyModal({
 
     const videoElReady = () => Boolean(
       htmlVideoRef.current &&
-      htmlVideoRef.current.readyState >= 1 &&
+      htmlVideoRef.current.readyState >= 3 &&
       (htmlVideoRef.current.captureStream || htmlVideoRef.current.mozCaptureStream)
     );
 
-    // Wait briefly for <video> metadata to see if instant live captureStream() is ready
+    // Wait until <video> has buffered decoded frames AND audio tracks before capturing stream
     if (fileInfo.size > FAST_FILE_BYTES) {
       let tries = 0;
-      while (!videoElReady() && tries < 20) {
+      while (!videoElReady() && tries < 30) {
         if (transferSeqRef.current !== mySeq) return;
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 120));
         tries += 1;
+      }
+      // Extra brief settle so audio decoder attaches audio track cleanly
+      if (htmlVideoRef.current && !htmlVideoRef.current.paused) {
+        await new Promise((r) => setTimeout(r, 150));
       }
     }
 
-    const canCaptureLive = fileInfo.size > FAST_FILE_BYTES && videoElReady();
+    const canCaptureLive = fileInfo.size > FAST_FILE_BYTES && Boolean(
+      htmlVideoRef.current &&
+      htmlVideoRef.current.readyState >= 2 &&
+      (htmlVideoRef.current.captureStream || htmlVideoRef.current.mozCaptureStream)
+    );
 
     if (canCaptureLive) {
-      // INSTANT LIVE STREAMING FOR MOVIES (10 MB to multi-GB files start playing in ~1s!)
+      // INSTANT LIVE STREAMING FOR MOVIES (18 MB to multi-GB)
       let liveTransport = '';
       let recorderFallbackTimer = null;
-      const fps = dataSaverRef.current ? 15 : 24;
+      const isMob = typeof window !== 'undefined' && window.innerWidth < 900;
+      const fps = dataSaverRef.current ? 18 : 24;
       const videoEl = htmlVideoRef.current;
       let capStream = null;
       try {
@@ -1123,19 +1137,77 @@ export default function WatchPartyModal({
           recorderFallbackTimer = null;
         }
 
-        const candidateMimes = [
-          'video/webm;codecs=vp8,opus',
-          'video/webm;codecs=vp9,opus',
-          'video/webm'
-        ];
+        // Re-read fresh captureStream right before starting MediaRecorder so audio track is guaranteed if present
+        let freshAudioTracks = [];
+        try {
+          const fresh = videoEl.captureStream ? videoEl.captureStream(fps) : videoEl.mozCaptureStream(fps);
+          freshAudioTracks = fresh?.getAudioTracks?.() || [];
+          if (freshAudioTracks.length === 0) {
+            freshAudioTracks = capStream.getAudioTracks?.() || [];
+          }
+        } catch (_) {
+          freshAudioTracks = capStream.getAudioTracks?.() || [];
+        }
+
+        // Downscale 1080p/4K videos cleanly to <=480p on canvas so mobile CPU encodes smoothly without stutter
+        let recordStream = capStream;
+        let stopCanvasPump = null;
+        const vw = videoEl.videoWidth || 640;
+        const vh = videoEl.videoHeight || 360;
+        const maxSide = dataSaverRef.current ? 640 : 854;
+        if (vw > 0 && vh > 0 && (vw > maxSide || vh > 480)) {
+          try {
+            const scale = Math.min(maxSide / vw, 480 / vh, 1);
+            const tw = Math.max(2, Math.round((vw * scale) / 2) * 2);
+            const th = Math.max(2, Math.round((vh * scale) / 2) * 2);
+            const c = document.createElement('canvas');
+            c.width = tw;
+            c.height = th;
+            const ctx = c.getContext('2d', { alpha: false });
+            let pumpActive = true;
+            const frameInterval = 1000 / fps;
+            let lastDraw = 0;
+            let rafId = null;
+
+            const drawLoop = (now) => {
+              if (!pumpActive || transferSeqRef.current !== mySeq) return;
+              if (now - lastDraw >= frameInterval && !videoEl.paused && videoEl.readyState >= 2) {
+                lastDraw = now;
+                try { ctx.drawImage(videoEl, 0, 0, tw, th); } catch (_) {}
+              }
+              rafId = requestAnimationFrame(drawLoop);
+            };
+            rafId = requestAnimationFrame(drawLoop);
+
+            stopCanvasPump = () => {
+              pumpActive = false;
+              if (rafId) cancelAnimationFrame(rafId);
+            };
+            theaterPumpStopsRef.current.add(stopCanvasPump);
+
+            const canvasStream = c.captureStream(fps);
+            const vTracks = canvasStream.getVideoTracks();
+            recordStream = new MediaStream([...vTracks, ...freshAudioTracks]);
+          } catch (_) {}
+        } else if (freshAudioTracks.length > 0 && capStream.getAudioTracks().length === 0) {
+          recordStream = new MediaStream([...capStream.getVideoTracks(), ...freshAudioTracks]);
+        }
+
+        const hasAudio = recordStream.getAudioTracks().length > 0;
+        const candidateMimes = hasAudio
+          ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+          : ['video/webm;codecs=vp8', 'video/webm'];
         const mimeType = candidateMimes.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-        if (!mimeType) return;
+        if (!mimeType) {
+          if (stopCanvasPump) stopCanvasPump();
+          return;
+        }
 
         try {
-          const recorder = new MediaRecorder(capStream, {
+          const recorder = new MediaRecorder(recordStream, {
             mimeType,
-            videoBitsPerSecond: dataSaverRef.current ? 320000 : 850000,
-            audioBitsPerSecond: 64000
+            videoBitsPerSecond: dataSaverRef.current ? 360000 : 800000,
+            ...(hasAudio ? { audioBitsPerSecond: 96000 } : {})
           });
           theaterRecordersRef.current.add(recorder);
           let chunkSeq = 0;
@@ -1172,16 +1244,32 @@ export default function WatchPartyModal({
 
           recorder.onstop = () => {
             theaterRecordersRef.current.delete(recorder);
+            if (stopCanvasPump) {
+              stopCanvasPump();
+              theaterPumpStopsRef.current.delete(stopCanvasPump);
+            }
           };
 
-          recorder.start(420);
-        } catch (_) {}
+          recorder.start(800);
+        } catch (_) {
+          if (stopCanvasPump) stopCanvasPump();
+        }
       };
 
       if (capStream) {
         try {
           capStream.getTracks().forEach((track) => {
-            pc.addTrack(track, capStream);
+            const sender = pc.addTrack(track, capStream);
+            try {
+              if (track.kind === 'video' && typeof sender?.getParameters === 'function') {
+                const params = sender.getParameters() || {};
+                if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+                params.encodings[0].scaleResolutionDownBy = isMob ? 1.5 : 1.0;
+                params.encodings[0].maxBitrate = dataSaverRef.current ? 450000 : 1200000;
+                params.encodings[0].maxFramerate = fps;
+                sender.setParameters(params).catch(() => {});
+              }
+            } catch (_) {}
           });
         } catch (_) {}
       }
@@ -1190,7 +1278,7 @@ export default function WatchPartyModal({
         if (!liveTransport && pc.connectionState !== 'connected' && transferSeqRef.current === mySeq) {
           startRecorderRelay();
         }
-      }, 1400);
+      }, 2200);
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected' && !liveTransport) {
@@ -1566,7 +1654,6 @@ export default function WatchPartyModal({
           if (mseStateRef.current !== nextMse) return;
           try {
             const sb = ms.addSourceBuffer(mimeType);
-            sb.mode = 'sequence';
             nextMse.sourceBuffer = sb;
             sb.addEventListener('updateend', () => {
               nextMse.updating = false;
@@ -1716,14 +1803,23 @@ export default function WatchPartyModal({
             };
 
             pc.ontrack = (evt) => {
-              const stream = evt.streams?.[0] || new MediaStream([evt.track]);
+              const existingTracks = remoteTheaterStreamRef.current ? remoteTheaterStreamRef.current.getTracks() : [];
+              const incomingTracks = evt.streams?.[0]?.getTracks?.() || [evt.track];
+              const merged = [...existingTracks];
+              for (const t of incomingTracks) {
+                if (t && !merged.some((x) => x.id === t.id)) {
+                  merged.push(t);
+                }
+              }
+              const liveStream = new MediaStream(merged);
               destroyYtPlayer();
               revokeLocalBlob();
               setPartnerLocalNotice('');
               setSourceKind('local');
               setVideoId('');
               setMediaUrl('');
-              setRemoteTheaterStream(stream);
+              setRemoteTheaterStream(liveStream);
+              setIsPlaying(true);
               setSyncBanner('Streaming partner movie live!');
             };
 
@@ -2091,8 +2187,8 @@ export default function WatchPartyModal({
         if (isLiveMseStreamRef.current) {
           if (htmlEl.buffered && htmlEl.buffered.length > 0) {
             const liveEnd = htmlEl.buffered.end(htmlEl.buffered.length - 1);
-            if (liveEnd - t > 2.8) {
-              try { htmlEl.currentTime = liveEnd - 0.4; } catch (_) {}
+            if (liveEnd - t > 5.0) {
+              try { htmlEl.currentTime = liveEnd - 0.8; } catch (_) {}
             }
           }
         } else if (!remoteTheaterStreamRef.current) {
@@ -2554,7 +2650,7 @@ export default function WatchPartyModal({
   if (!isOpen || typeof document === 'undefined') return null;
 
   const activeArItem = AR_BADGES[selectedArIdx] || AR_BADGES[0];
-  const hasMedia = Boolean(videoId || mediaUrl);
+  const hasMedia = Boolean(videoId || mediaUrl || remoteTheaterStream);
   const shouldCssRotateLandscape = isFullscreen && isForceLandscape && isViewportPortrait;
 
   const seekToVal = (val) => {
