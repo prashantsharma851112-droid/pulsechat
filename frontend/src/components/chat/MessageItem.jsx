@@ -1747,10 +1747,14 @@ function MessageItem({
     );
   }
 
+  const hasMessageReactions = Boolean(
+    message.reactions && Object.values(message.reactions).some(u => Array.isArray(u) && u.length > 0)
+  );
+
   return (
     <div
       id={`msg-${message.id || message._id || message.clientTempId}`}
-      className={`message-item-contain ${isSelectedForAction ? 'selected-for-action' : ''}`}
+      className={`message-item-contain ${isSelectedForAction ? 'selected-for-action' : ''} ${hasMessageReactions ? 'has-reactions' : ''}`}
       onClick={(e) => {
         if (isInActionSelectionMode) {
           e.stopPropagation();
@@ -1781,7 +1785,7 @@ function MessageItem({
         alignSelf: isMine ? 'flex-end' : 'flex-start',
         maxWidth: '78%',
         minWidth: message.pollData ? '230px' : '68px',
-        marginBottom: (message.reactions && Object.values(message.reactions).some(u => Array.isArray(u) && u.length > 0)) ? '14px' : undefined,
+        paddingBottom: hasMessageReactions ? '14px' : undefined,
         position: 'relative',
         cursor: (isMultiSelectMode || isInActionSelectionMode) ? 'pointer' : 'default',
         touchAction: isInActionSelectionMode ? 'auto' : 'pan-y',
@@ -3031,10 +3035,10 @@ function MessageItem({
           <div
             style={{
               position: 'absolute',
-              bottom: '-12px',
+              bottom: '1px',
               [isMine ? 'right' : 'left']: '8px',
               display: 'inline-flex',
-              flexWrap: 'wrap',
+              flexWrap: 'nowrap',
               alignItems: 'center',
               gap: '3px',
               zIndex: 8,

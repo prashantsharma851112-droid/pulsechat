@@ -2986,9 +2986,14 @@ a,
   -webkit-transform: translateZ(0);
 }
 
+.message-item-contain.selected-for-action,
+.message-item-contain.has-reactions {
+  contain: layout style !important;
+  content-visibility: visible !important;
+}
+
 .message-item-contain.selected-for-action {
   contain: none !important;
-  content-visibility: visible !important;
   z-index: 100 !important;
 }
 
