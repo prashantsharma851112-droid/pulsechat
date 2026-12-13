@@ -680,19 +680,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     };
   }, [showSelectionMoreMenu]);
 
-  // Back button handling: exits selection mode first, or exits archived view
+  // Single-step Back button hierarchy: exits selection mode, or exits archived view
+  useBackHandler(() => setIsArchivedView(false), isArchivedView);
   useBackHandler(() => {
-    if (selectedChatIds.length > 0) {
-      setSelectedChatIds([]);
-      setShowSelectionMoreMenu(false);
-      return true;
-    }
-    if (isArchivedView) {
-      setIsArchivedView(false);
-      return true;
-    }
-    return false;
-  }, selectedChatIds.length > 0 || isArchivedView);
+    setSelectedChatIds([]);
+    setShowSelectionMoreMenu(false);
+  }, selectedChatIds.length > 0);
 
   useBackHandler(() => setSelectedUserForInfo(null), Boolean(selectedUserForInfo));
   useBackHandler(() => setSelectedGroupForInfo(null), Boolean(selectedGroupForInfo));
@@ -1343,6 +1336,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useBackHandler(() => setShowMusicPickerModal(false), showMusicPickerModal);
   useBackHandler(() => setShowTopMenu(false), showTopMenu);
   useBackHandler(() => setShowSwitchAccountMenu(false), showSwitchAccountMenu);
+  useBackHandler(() => setShowNotificationsModal(false), showNotificationsModal);
+  useBackHandler(() => setShowWatchPartyModal(false), showWatchPartyModal);
+  useBackHandler(() => setShowSnapCameraModal(false), showSnapCameraModal);
+  useBackHandler(() => setPendingSnapToSend(null), Boolean(pendingSnapToSend));
+  useBackHandler(() => setShowPanicModal(false), showPanicModal);
+  useBackHandler(() => setShowAdminModal(false), showAdminModal);
   useBackHandler(() => setSearchQuery(''), Boolean(searchQuery));
   const topMenuRef = useRef(null);
   const switchAccountMenuRef = useRef(null);
@@ -1970,11 +1969,15 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     if (!e.touches || e.touches.length === 0) return;
     const touch = e.touches[0];
     const isAtTop = listContainerRef.current ? listContainerRef.current.scrollTop <= 2 : true;
+    const isBlockedZone = Boolean(
+      e.target && e.target.closest && e.target.closest('.no-tab-swipe, input, textarea, [data-no-tab-swipe="true"]')
+    );
     touchStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
       time: Date.now(),
-      isTop: isAtTop
+      isTop: isAtTop,
+      blockedSwipe: isBlockedZone
     };
   }, []);
 
@@ -2011,15 +2014,43 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       applyPullDomStyle(0, false, false);
     }
 
-    // Horizontal Swipe for Tabs (CHATS <-> GROUPS <-> GAME <-> SYNCED <-> REQUEST)
+    // Horizontal Swipe for Tabs (strictly isolated from Vibes tray, modals, games & accidental diagonal drags)
+    const hasOpenModal = Boolean(
+      isArchivedView ||
+      selectedChatIds.length > 0 ||
+      showCreateVibe ||
+      selectedVibeGroup ||
+      showPulseZone ||
+      showSparksWallet ||
+      showProModal ||
+      showVibeSelector ||
+      showFeatureTourModal ||
+      showReferEarnModal ||
+      showMusicPickerModal ||
+      showSnapCameraModal ||
+      showWatchPartyModal ||
+      showNotificationsModal ||
+      showCreateGroupModal ||
+      showAdminModal ||
+      showPanicModal ||
+      pendingSnapToSend
+    );
+    if (hasOpenModal || touchStartRef.current.blockedSwipe) return;
+
     const tabOrder = ['chats', 'groups', 'game', 'synced', 'request'];
-    if (Math.abs(deltaX) > 38 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15 && elapsed < 900) {
+    if (Math.abs(deltaX) > 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 750) {
       const idx = tabOrder.indexOf(activeTab);
       if (idx !== -1) {
-        if (deltaX < -38 && idx < tabOrder.length - 1) {
+        if (deltaX < -64 && idx < tabOrder.length - 1) {
           setActiveTab(tabOrder[idx + 1]);
-        } else if (deltaX > 38 && touchStartRef.current.x >= 55 && idx > 0) {
+          if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
+            listContainerRef.current.scrollTop = 0;
+          }
+        } else if (deltaX > 64 && touchStartRef.current.x >= 32 && idx > 0) {
           setActiveTab(tabOrder[idx - 1]);
+          if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
+            listContainerRef.current.scrollTop = 0;
+          }
         }
       }
     }
@@ -3192,31 +3223,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     });
   }, [allUsers, recentChats, user?.id, user?.username, hiddenChatIdsState]);
 
-  // Instagram-style swipe right from left edge to open Story camera
-  const swipeStartXRef = useRef(0);
-  const swipeStartYRef = useRef(0);
-
-  const handleSidebarTouchStart = (e) => {
-    if (activeChat || !e.touches || e.touches.length === 0) return;
-    swipeStartXRef.current = e.touches[0].clientX;
-    swipeStartYRef.current = e.touches[0].clientY;
-  };
-
-  const handleSidebarTouchEnd = (e) => {
-    if (activeChat || !e.changedTouches || e.changedTouches.length === 0) return;
-    const deltaX = e.changedTouches[0].clientX - swipeStartXRef.current;
-    const deltaY = Math.abs(e.changedTouches[0].clientY - swipeStartYRef.current);
-    // If started from left edge (< 70px) and swiped right (> 65px) horizontally
-    if (swipeStartXRef.current < 70 && deltaX > 65 && deltaY < 80) {
-      setShowCreateVibe(true);
-    }
-  };
-
   return (
     <div
       className={`sidebar-container ${activeChat ? 'mobile-hidden' : ''}`}
-      onTouchStart={handleSidebarTouchStart}
-      onTouchEnd={handleSidebarTouchEnd}
     >
       {/* Pinned Header only for Selection Action Bar or Archived View */}
       {selectedChatIds.length > 0 ? (

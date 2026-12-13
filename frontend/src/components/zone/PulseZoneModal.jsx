@@ -284,13 +284,9 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   const [isCoupleGameActive, setIsCoupleGameActive] = useState(false);
   const [selectedGame, setSelectedGame] = useState(null); // null = games launcher hub, 'racer' | 'arrow' | 'tapper'
 
-  useBackHandler(() => {
-    if (selectedGame) {
-      setSelectedGame(null);
-      return;
-    }
-    onClose?.();
-  }, !isCoupleGameActive && (!inlineMode || Boolean(selectedGame)));
+  useBackHandler(() => onClose?.(), !inlineMode);
+  useBackHandler(() => setSelectedPlayerId(null), Boolean(selectedPlayerId));
+  useBackHandler(() => setSelectedGame(null), Boolean(selectedGame));
 
   // Speed Tapper Game State
   const [tapperState, setTapperState] = useState('idle'); // 'idle' | 'playing' | 'ended'
@@ -559,6 +555,9 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
     <div
       className={isAnyGameActive || isInlineContainer ? '' : 'modal-overlay'}
       onClick={isAnyGameActive || isInlineContainer ? undefined : onClose}
+      onTouchStart={(isAnyGameActive || selectedPlayerId) ? (e) => e.stopPropagation() : undefined}
+      onTouchMove={(isAnyGameActive || selectedPlayerId) ? (e) => e.stopPropagation() : undefined}
+      onTouchEnd={(isAnyGameActive || selectedPlayerId) ? (e) => e.stopPropagation() : undefined}
       style={isAnyGameActive ? {
         position: 'fixed',
         inset: 0,
@@ -568,7 +567,8 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
         height: '100dvh',
         zIndex: 99990,
         background: '#090d16',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        overscrollBehavior: 'contain'
       } : isInlineContainer ? {
         display: 'flex',
         flexDirection: 'column',
@@ -1219,7 +1219,13 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                 </div>
 
                 {/* Game Filter Pills */}
-                <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px', scrollbarWidth: 'none' }}>
+                <div
+                  className="no-tab-swipe"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onTouchMove={(e) => e.stopPropagation()}
+                  onTouchEnd={(e) => e.stopPropagation()}
+                  style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px', scrollbarWidth: 'none' }}
+                >
                   {[
                     { id: 'all', label: 'All Games' },
                     { id: 'temple', label: '🗿 Temple Run' },

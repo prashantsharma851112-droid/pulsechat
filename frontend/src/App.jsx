@@ -464,37 +464,6 @@ export default function App() {
     setActiveChat(null);
   }, [user?.id]);
 
-  useEffect(() => {
-    const handlePopState = () => {
-      if (document.querySelector('.message-action-backdrop') || document.querySelector('.message-action-overlay')) {
-        window.dispatchEvent(new CustomEvent('pulsechat_dismiss_message_action'));
-        window.history.pushState({ chatOpen: true }, '');
-        return;
-      }
-      handleCloseChat();
-    };
-
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        if (document.querySelector('.message-action-backdrop') || document.querySelector('.message-action-overlay')) {
-          window.dispatchEvent(new CustomEvent('pulsechat_dismiss_message_action'));
-          return;
-        }
-        if (activeChatRef.current) {
-          handleCloseChat();
-        }
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [handleCloseChat]);
-
   // Global Capacitor and Browser back event listener for closing active chat
   useEffect(() => {
     initBackListeners();

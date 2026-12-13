@@ -477,17 +477,24 @@ export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOp
       overflow: 'visible'
     }}>
       {/* Story Bubbles Horizontal Scroll Tray */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '18px',
-        overflowX: 'auto',
-        overflowY: 'visible',
-        paddingTop: '74px',
-        paddingBottom: '8px',
-        WebkitOverflowScrolling: 'touch',
-        scrollbarWidth: 'none'
-      }}>
+      <div
+        className="no-tab-swipe"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '18px',
+          overflowX: 'auto',
+          overflowY: 'visible',
+          paddingTop: '74px',
+          paddingBottom: '8px',
+          WebkitOverflowScrolling: 'touch',
+          scrollbarWidth: 'none',
+          touchAction: 'pan-x pan-y'
+        }}
+      >
         {/* User's own Story Item (Isolated React.memo + 0ms GPU Feedback) */}
         <MyVibeStoryBubble
           user={user}

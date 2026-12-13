@@ -1503,17 +1503,12 @@ export default function SettingsModal({
     }
   };
 
-  // Hardware/Swipe Back button hierarchy:
-  // Sub-modals -> Active category section -> Close Settings modal
-  useBackHandler(() => {
-    if (legalViewTab) { setLegalViewTab(null); return; }
-    if (showDeleteModal) { setShowDeleteModal(false); return; }
-    if (showBlockedModal) { setShowBlockedModal(false); return; }
-    if (showTourModal) { setShowTourModal(false); return; }
-    if (showProModal) { setShowProModal(false); return; }
-    if (activeSection) { setActiveSection(null); return; }
-    onClose();
-  }, true);
+  // Hardware/Swipe Back button hierarchy (strictly 1 step per back press):
+  // Legal / AppLock / Pro / Tour handle themselves; here we layer Settings -> Section -> Subsheet
+  useBackHandler(onClose, true);
+  useBackHandler(() => setActiveSection(null), Boolean(activeSection));
+  useBackHandler(() => setShowBlockedModal(false), showBlockedModal);
+  useBackHandler(() => setShowDeleteModal(false), showDeleteModal);
 
   const handleDeleteAccountSubmit = async (e) => {
     if (e) e.preventDefault();

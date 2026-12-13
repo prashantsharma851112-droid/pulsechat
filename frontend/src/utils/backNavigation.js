@@ -106,17 +106,17 @@ export function initBackListeners() {
   // 1. Capacitor Android Hardware / Swipe Back Button
   try {
     CapApp.addListener('backButton', ({ canGoBack }) => {
+      // Check for message action overlay or sheet first (dismiss 1 layer at a time)
+      const actionOverlay = document.querySelector('.message-action-backdrop') || document.querySelector('.message-action-overlay');
+      if (actionOverlay) {
+        window.dispatchEvent(new CustomEvent('pulsechat_dismiss_message_action'));
+        return;
+      }
+
       // Check if any registered modal/view handler can handle this
       const handled = popBackHandler();
       if (handled) {
         // Handled successfully, do NOT exit app!
-        return;
-      }
-
-      // Check for message action overlay or sheet
-      const actionOverlay = document.querySelector('.message-action-backdrop') || document.querySelector('.message-action-overlay');
-      if (actionOverlay) {
-        window.dispatchEvent(new CustomEvent('pulsechat_dismiss_message_action'));
         return;
       }
 
@@ -142,14 +142,14 @@ export function initBackListeners() {
 
   // 2. Browser popstate (for mobile web and PWA)
   window.addEventListener('popstate', (e) => {
-    const handled = popBackHandler();
-    if (handled) return;
-
     const actionOverlay = document.querySelector('.message-action-backdrop') || document.querySelector('.message-action-overlay');
     if (actionOverlay) {
       window.dispatchEvent(new CustomEvent('pulsechat_dismiss_message_action'));
       return;
     }
+
+    const handled = popBackHandler();
+    if (handled) return;
 
     // Otherwise close active chat
     window.dispatchEvent(new CustomEvent('pulsechat_close_active_chat'));

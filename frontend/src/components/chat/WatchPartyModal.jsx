@@ -634,7 +634,8 @@ export default function WatchPartyModal({
     onClose?.();
   }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, clearLocalGalleryFile, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
 
-  useBackHandler(isFullscreen ? exitFullscreen : handleCloseModal, isOpen);
+  useBackHandler(handleCloseModal, isOpen);
+  useBackHandler(exitFullscreen, isOpen && isFullscreen);
 
   // Sync incoming initialUrl if modal opened with a link
   useEffect(() => {

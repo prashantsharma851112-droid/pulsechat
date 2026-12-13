@@ -4,6 +4,7 @@ import { Heart, ShieldCheck, Play, Tv, Copy, Check, Link2, Lock, Unlock, LogOut 
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
 import { playSound } from '../../utils/audio';
+import { useBackHandler } from '../../utils/backNavigation';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
@@ -346,6 +347,8 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
     setSelectedGame(null);
     setActiveGameRoomCode('');
   };
+
+  useBackHandler(handleExitGame, Boolean(selectedGame));
 
   const renderFullViewportGame = (gameEl) => {
     const wrapper = (
