@@ -20,7 +20,8 @@ import {
   Share2,
   MessageSquare,
   Maximize2,
-  Minimize2
+  Minimize2,
+  RotateCw
 } from 'lucide-react';
 
 export default function CoupleMazeQuestGame({
@@ -44,12 +45,78 @@ export default function CoupleMazeQuestGame({
   const [connectionError, setConnectionError] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
+  ));
+  const [manualLayout, setManualLayout] = useState(null); // null | 'landscape' | 'portrait'
+  const [boardSize, setBoardSize] = useState(320);
+  const canvasWrapRef = useRef(null);
 
   // Game state
   const [keysCollected, setKeysCollected] = useState(0);
   const [gatesUnlocked, setGatesUnlocked] = useState(0);
   const [hasEscaped, setHasEscaped] = useState(false);
   const [partnerNear, setPartnerNear] = useState(false);
+
+  const effectiveLandscape = manualLayout ? manualLayout === 'landscape' : isLandscape;
+
+  useEffect(() => {
+    const updateOrient = () => {
+      if (typeof window === 'undefined') return;
+      setIsLandscape(window.innerWidth > window.innerHeight);
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    window.addEventListener('resize', updateOrient, { passive: true });
+    window.addEventListener('orientationchange', updateOrient, { passive: true });
+    return () => {
+      window.removeEventListener('resize', updateOrient);
+      window.removeEventListener('orientationchange', updateOrient);
+      try {
+        if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.unlock) {
+          screen.orientation.unlock();
+        }
+      } catch (_) {}
+    };
+  }, []);
+
+  // Dynamically fit square maze canvas to container width & height (never cropped on mobile!)
+  useEffect(() => {
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const rect = wrap.getBoundingClientRect();
+      const pad = 10;
+      const avail = Math.floor(Math.min(rect.width - pad, rect.height - pad));
+      if (avail > 80) {
+        setBoardSize(avail);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(wrap);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure, { passive: true });
+    return () => window.removeEventListener('resize', measure);
+  }, [effectiveLandscape]);
+
+  const toggleOrientationMode = async () => {
+    const nextLandscape = !effectiveLandscape;
+    setManualLayout(nextLandscape ? 'landscape' : 'portrait');
+    try {
+      if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      }
+      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock(nextLandscape ? 'landscape' : 'portrait');
+        setManualLayout(null);
+        showToast(nextLandscape ? 'Landscape Mode' : 'Vertical Mode');
+        return;
+      }
+    } catch (_) {}
+    showToast(nextLandscape ? 'Landscape Layout' : 'Vertical Layout');
+  };
 
   // Position refs (Grid coords: 15x15 maze)
   const localPosRef = useRef(
@@ -512,117 +579,124 @@ export default function CoupleMazeQuestGame({
     }
   };
 
+  const renderDpad = (btnSize = 42) => {
+    const btnStyle = {
+      ...dpadBtnStyle,
+      width: `${btnSize}px`,
+      height: `${btnSize}px`
+    };
+    return (
+      <div style={{
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        gap: '6px',
+        touchAction: 'manipulation'
+      }}>
+        <button type="button" onClick={() => handleMoveDir(-1, 0)} style={btnStyle} aria-label="Move Left">◀</button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+          <button type="button" onClick={() => handleMoveDir(0, -1)} style={btnStyle} aria-label="Move Up">▲</button>
+          <button type="button" onClick={() => handleMoveDir(0, 1)} style={btnStyle} aria-label="Move Down">▼</button>
+        </div>
+        <button type="button" onClick={() => handleMoveDir(1, 0)} style={btnStyle} aria-label="Move Right">▶</button>
+      </div>
+    );
+  };
+
   return (
     <div style={{
       width: '100%',
       height: '100%',
-      minHeight: '520px',
+      minHeight: 0,
       position: 'relative',
       background: 'linear-gradient(135deg, #090d16 0%, #17112c 100%)',
-      borderRadius: '20px',
       overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
       userSelect: 'none',
       fontFamily: 'system-ui, -apple-system, sans-serif'
     }}>
-      {/* Top Header */}
+      {/* Top Header (Compact & Responsive) */}
       <div style={{
-        padding: '12px 14px',
+        padding: '8px 10px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '6px',
         borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-        background: 'rgba(15, 23, 42, 0.9)'
+        background: 'rgba(15, 23, 42, 0.92)',
+        flexShrink: 0
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
           <button
+            type="button"
             onClick={onBack}
             style={{
               background: 'rgba(255, 255, 255, 0.1)',
               border: 'none',
               color: '#fff',
               borderRadius: '10px',
-              padding: '6px 12px',
+              padding: '6px 10px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
-              fontSize: '0.82rem',
+              gap: '4px',
+              fontSize: '0.76rem',
               fontWeight: 800
             }}
           >
-            <ArrowLeft size={16} /> Exit
+            <ArrowLeft size={15} /> Exit
           </button>
+
           {roomCode && (
-            <>
-              <button
-                onClick={copyRoomCode}
-                title="Tap to copy Room Code"
-                style={{
-                  background: 'rgba(244, 63, 94, 0.2)',
-                  border: '1px solid rgba(244, 63, 94, 0.5)',
-                  color: '#fbcfe8',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '0.75rem',
-                  fontWeight: 900
-                }}
-              >
-                <Heart size={13} color="#f43f5e" fill="#f43f5e" />
-                {roomCode}
-                {copiedCode ? <Check size={13} color="#34d399" /> : <Copy size={12} />}
-              </button>
-
-              <button
-                onClick={handleShareLink}
-                title="Share Direct Link"
-                style={{
-                  background: 'rgba(56, 189, 248, 0.2)',
-                  border: '1px solid rgba(56, 189, 248, 0.5)',
-                  color: '#38bdf8',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '0.75rem',
-                  fontWeight: 800
-                }}
-              >
-                <Share2 size={13} />
-                <span>Link</span>
-              </button>
-
-              <button
-                onClick={handleShareInChat}
-                title="Copy Chat Invitation"
-                style={{
-                  background: 'rgba(168, 85, 247, 0.2)',
-                  border: '1px solid rgba(168, 85, 247, 0.5)',
-                  color: '#c084fc',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '0.75rem',
-                  fontWeight: 800
-                }}
-              >
-                <MessageSquare size={13} />
-                <span>Chat</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={copyRoomCode}
+              title="Tap to copy Room Code"
+              style={{
+                background: 'rgba(244, 63, 94, 0.2)',
+                border: '1px solid rgba(244, 63, 94, 0.5)',
+                color: '#fbcfe8',
+                borderRadius: '10px',
+                padding: '5px 9px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '0.72rem',
+                fontWeight: 900
+              }}
+            >
+              <Heart size={12} color="#f43f5e" fill="#f43f5e" />
+              {roomCode.replace(/-(ISLAND|MAZE|HEARTS)$/, '')}
+              {copiedCode ? <Check size={12} color="#34d399" /> : <Copy size={11} />}
+            </button>
           )}
 
           <button
+            type="button"
+            onClick={toggleOrientationMode}
+            title={effectiveLandscape ? 'Switch to Vertical Mode' : 'Switch to Landscape Mode'}
+            style={{
+              background: 'rgba(56, 189, 248, 0.18)',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              color: '#38bdf8',
+              borderRadius: '10px',
+              padding: '5px 9px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '0.72rem',
+              fontWeight: 800
+            }}
+          >
+            <RotateCw size={13} />
+            <span>{effectiveLandscape ? 'Vertical' : 'Landscape'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={toggleFullscreen}
             title="Toggle Fullscreen"
             style={{
@@ -630,7 +704,7 @@ export default function CoupleMazeQuestGame({
               border: 'none',
               color: '#fff',
               borderRadius: '10px',
-              padding: '6px 9px',
+              padding: '6px 8px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -642,7 +716,7 @@ export default function CoupleMazeQuestGame({
         </div>
 
         {/* Live Free Fire Style Voice Chat HUD */}
-        <div>
+        <div style={{ flexShrink: 0 }}>
           {roomCode && (
             <GameVoiceChat
               chatId={`couple_${roomCode}`}
@@ -658,15 +732,15 @@ export default function CoupleMazeQuestGame({
       {toastMessage && (
         <div style={{
           position: 'absolute',
-          top: '56px',
+          top: '50px',
           left: '50%',
           transform: 'translateX(-50%)',
           background: 'linear-gradient(135deg, #059669, #10b981)',
           color: '#fff',
-          padding: '6px 18px',
+          padding: '6px 16px',
           borderRadius: '20px',
           fontWeight: 800,
-          fontSize: '0.8rem',
+          fontSize: '0.78rem',
           zIndex: 100,
           boxShadow: '0 8px 20px rgba(16, 185, 129, 0.5)',
           pointerEvents: 'none',
@@ -676,59 +750,147 @@ export default function CoupleMazeQuestGame({
         </div>
       )}
 
-      {/* Quest Objective Ribbon */}
-      <div style={{
-        padding: '8px 16px',
-        background: 'rgba(0,0,0,0.3)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        fontSize: '0.78rem',
-        color: '#cbd5e1',
-        fontWeight: 700
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <Sparkles size={14} color="#f59e0b" />
-          <span>Find each other & meet at Sanctuary (💖)</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span>🗝️ Keys: <b style={{ color: '#fbbf24' }}>{keysCollected}/4</b></span>
-          <span>{partnerNear ? '💖 Close Together!' : '🧭 Exploring...'}</span>
-        </div>
-      </div>
+      {effectiveLandscape ? (
+        /* LANDSCAPE LAYOUT: Full-Height Square Maze Left + Controls/Status Right */
+        <div style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'stretch',
+          overflow: 'hidden'
+        }}>
+          <div
+            ref={canvasWrapRef}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '6px'
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              width={450}
+              height={450}
+              style={{
+                width: `${boardSize}px`,
+                height: `${boardSize}px`,
+                borderRadius: '14px',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.8)',
+                border: '1.5px solid rgba(99, 102, 241, 0.45)',
+                display: 'block'
+              }}
+            />
+          </div>
 
-      {/* 2D Canvas Area */}
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px' }}>
-        <canvas
-          ref={canvasRef}
-          width={420}
-          height={420}
-          style={{
-            maxWidth: '100%',
-            maxHeight: '100%',
-            borderRadius: '16px',
-            boxShadow: '0 10px 30px rgba(0,0,0,0.8)',
-            border: '1.5px solid rgba(99, 102, 241, 0.4)'
-          }}
-        />
-      </div>
+          <div style={{
+            width: '164px',
+            flexShrink: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '10px 8px',
+            background: 'rgba(15, 23, 42, 0.65)',
+            borderLeft: '1px solid rgba(255, 255, 255, 0.08)'
+          }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#fbcfe8', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <Sparkles size={13} color="#f59e0b" />
+                <span>Meet at 💖</span>
+              </div>
+              <div style={{
+                background: 'rgba(0,0,0,0.35)',
+                borderRadius: '10px',
+                padding: '6px 8px',
+                fontSize: '0.74rem',
+                color: '#cbd5e1',
+                fontWeight: 700,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px'
+              }}>
+                <span>🗝️ Keys: <b style={{ color: '#fbbf24' }}>{keysCollected}/4</b></span>
+                <span style={{ color: partnerNear ? '#f472b6' : '#94a3b8' }}>
+                  {partnerNear ? '💖 Close!' : '🧭 Exploring...'}
+                </span>
+              </div>
+            </div>
 
-      {/* D-Pad Controls for Mobile Users */}
-      <div style={{
-        padding: '10px',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        gap: '6px',
-        background: 'rgba(15, 23, 42, 0.6)'
-      }}>
-        <button onClick={() => handleMoveDir(-1, 0)} style={dpadBtnStyle}>◀</button>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <button onClick={() => handleMoveDir(0, -1)} style={dpadBtnStyle}>▲</button>
-          <button onClick={() => handleMoveDir(0, 1)} style={dpadBtnStyle}>▼</button>
+            {renderDpad(40)}
+          </div>
         </div>
-        <button onClick={() => handleMoveDir(1, 0)} style={dpadBtnStyle}>▶</button>
-      </div>
+      ) : (
+        /* VERTICAL (PORTRAIT) LAYOUT: Ribbon Top + Exact-Fit Square Maze + D-Pad Bottom */
+        <>
+          <div style={{
+            padding: '6px 12px',
+            background: 'rgba(0,0,0,0.3)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            fontSize: '0.74rem',
+            color: '#cbd5e1',
+            fontWeight: 700,
+            flexShrink: 0
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+              <Sparkles size={13} color="#f59e0b" style={{ flexShrink: 0 }} />
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Meet at Sanctuary (💖)
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+              <span>🗝️ <b style={{ color: '#fbbf24' }}>{keysCollected}/4</b></span>
+              <span>{partnerNear ? '💖 Close!' : '🧭 Exploring'}</span>
+            </div>
+          </div>
+
+          <div
+            ref={canvasWrapRef}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '6px'
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              width={450}
+              height={450}
+              style={{
+                width: `${boardSize}px`,
+                height: `${boardSize}px`,
+                borderRadius: '14px',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.8)',
+                border: '1.5px solid rgba(99, 102, 241, 0.45)',
+                display: 'block'
+              }}
+            />
+          </div>
+
+          <div style={{
+            padding: '8px 10px calc(8px + env(safe-area-inset-bottom, 0px))',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            background: 'rgba(15, 23, 42, 0.65)',
+            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+            flexShrink: 0
+          }}>
+            {renderDpad(40)}
+          </div>
+        </>
+      )}
 
       {/* Escape Victory Modal */}
       {hasEscaped && (

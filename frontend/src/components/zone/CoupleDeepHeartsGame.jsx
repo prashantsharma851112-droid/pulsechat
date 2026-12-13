@@ -91,6 +91,47 @@ export default function CoupleDeepHeartsGame({
   const [copiedCode, setCopiedCode] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
+  ));
+  const [manualLayout, setManualLayout] = useState(null);
+  const effectiveLandscape = manualLayout ? manualLayout === 'landscape' : isLandscape;
+
+  useEffect(() => {
+    const updateOrient = () => {
+      if (typeof window === 'undefined') return;
+      setIsLandscape(window.innerWidth > window.innerHeight);
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    window.addEventListener('resize', updateOrient, { passive: true });
+    window.addEventListener('orientationchange', updateOrient, { passive: true });
+    return () => {
+      window.removeEventListener('resize', updateOrient);
+      window.removeEventListener('orientationchange', updateOrient);
+      try {
+        if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.unlock) {
+          screen.orientation.unlock();
+        }
+      } catch (_) {}
+    };
+  }, []);
+
+  const toggleOrientationMode = async () => {
+    const nextLandscape = !effectiveLandscape;
+    setManualLayout(nextLandscape ? 'landscape' : 'portrait');
+    try {
+      if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      }
+      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock(nextLandscape ? 'landscape' : 'portrait');
+        setManualLayout(null);
+        showToast(nextLandscape ? 'Landscape Mode' : 'Vertical Mode');
+        return;
+      }
+    } catch (_) {}
+    showToast(nextLandscape ? 'Landscape Layout' : 'Vertical Layout');
+  };
 
   const [activeCategory, setActiveCategory] = useState('spark');
   const [cardIndex, setCardIndex] = useState(0);
@@ -290,10 +331,9 @@ export default function CoupleDeepHeartsGame({
     <div style={{
       width: '100%',
       height: '100%',
-      minHeight: '520px',
+      minHeight: 0,
       position: 'relative',
       background: 'linear-gradient(135deg, #090d16 0%, #1e112a 100%)',
-      borderRadius: '20px',
       overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
@@ -302,101 +342,84 @@ export default function CoupleDeepHeartsGame({
     }}>
       {/* Top Header */}
       <div style={{
-        padding: '12px 14px',
+        padding: '8px 10px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '6px',
         borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-        background: 'rgba(15, 23, 42, 0.9)'
+        background: 'rgba(15, 23, 42, 0.92)',
+        flexShrink: 0
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
           <button
+            type="button"
             onClick={onBack}
             style={{
               background: 'rgba(255, 255, 255, 0.1)',
               border: 'none',
               color: '#fff',
               borderRadius: '10px',
-              padding: '6px 12px',
+              padding: '6px 10px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
-              fontSize: '0.82rem',
+              gap: '4px',
+              fontSize: '0.76rem',
               fontWeight: 800
             }}
           >
-            <ArrowLeft size={16} /> Exit
+            <ArrowLeft size={15} /> Exit
           </button>
           {roomCode && (
-            <>
-              <button
-                onClick={copyRoomCode}
-                title="Tap to copy Room Code"
-                style={{
-                  background: 'rgba(244, 63, 94, 0.2)',
-                  border: '1px solid rgba(244, 63, 94, 0.5)',
-                  color: '#fbcfe8',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '0.75rem',
-                  fontWeight: 900
-                }}
-              >
-                <Heart size={13} color="#f43f5e" fill="#f43f5e" />
-                {roomCode}
-                {copiedCode ? <Check size={13} color="#34d399" /> : <Copy size={12} />}
-              </button>
-
-              <button
-                onClick={handleShareLink}
-                title="Share Direct Link"
-                style={{
-                  background: 'rgba(56, 189, 248, 0.2)',
-                  border: '1px solid rgba(56, 189, 248, 0.5)',
-                  color: '#38bdf8',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '0.75rem',
-                  fontWeight: 800
-                }}
-              >
-                <Share2 size={13} />
-                <span>Link</span>
-              </button>
-
-              <button
-                onClick={handleShareInChat}
-                title="Copy Chat Invitation"
-                style={{
-                  background: 'rgba(168, 85, 247, 0.2)',
-                  border: '1px solid rgba(168, 85, 247, 0.5)',
-                  color: '#c084fc',
-                  borderRadius: '10px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '0.75rem',
-                  fontWeight: 800
-                }}
-              >
-                <MessageSquare size={13} />
-                <span>Chat</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={copyRoomCode}
+              title="Tap to copy Room Code"
+              style={{
+                background: 'rgba(244, 63, 94, 0.2)',
+                border: '1px solid rgba(244, 63, 94, 0.5)',
+                color: '#fbcfe8',
+                borderRadius: '10px',
+                padding: '5px 9px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '0.72rem',
+                fontWeight: 900
+              }}
+            >
+              <Heart size={12} color="#f43f5e" fill="#f43f5e" />
+              {roomCode.replace(/-(ISLAND|MAZE|HEARTS)$/, '')}
+              {copiedCode ? <Check size={12} color="#34d399" /> : <Copy size={11} />}
+            </button>
           )}
 
           <button
+            type="button"
+            onClick={toggleOrientationMode}
+            title={effectiveLandscape ? 'Switch to Vertical Mode' : 'Switch to Landscape Mode'}
+            style={{
+              background: 'rgba(56, 189, 248, 0.18)',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              color: '#38bdf8',
+              borderRadius: '10px',
+              padding: '5px 9px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '0.72rem',
+              fontWeight: 800
+            }}
+          >
+            <RotateCw size={13} />
+            <span>{effectiveLandscape ? 'Vertical' : 'Landscape'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={toggleFullscreen}
             title="Toggle Fullscreen"
             style={{
@@ -404,7 +427,7 @@ export default function CoupleDeepHeartsGame({
               border: 'none',
               color: '#fff',
               borderRadius: '10px',
-              padding: '6px 9px',
+              padding: '6px 8px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -416,7 +439,7 @@ export default function CoupleDeepHeartsGame({
         </div>
 
         {/* Free Fire Style Voice Chat HUD */}
-        <div>
+        <div style={{ flexShrink: 0 }}>
           {roomCode && (
             <GameVoiceChat
               chatId={`couple_${roomCode}`}
@@ -432,15 +455,15 @@ export default function CoupleDeepHeartsGame({
       {toastMessage && (
         <div style={{
           position: 'absolute',
-          top: '56px',
+          top: '50px',
           left: '50%',
           transform: 'translateX(-50%)',
           background: 'linear-gradient(135deg, #059669, #10b981)',
           color: '#fff',
-          padding: '6px 18px',
+          padding: '6px 16px',
           borderRadius: '20px',
           fontWeight: 800,
-          fontSize: '0.8rem',
+          fontSize: '0.78rem',
           zIndex: 100,
           boxShadow: '0 8px 20px rgba(16, 185, 129, 0.5)',
           pointerEvents: 'none',
@@ -452,11 +475,12 @@ export default function CoupleDeepHeartsGame({
 
       {/* 4 Deck Category Tabs */}
       <div style={{
-        padding: '10px 14px',
+        padding: effectiveLandscape ? '6px 12px' : '10px 12px',
         display: 'flex',
         gap: '6px',
         overflowX: 'auto',
-        background: 'rgba(0,0,0,0.2)'
+        background: 'rgba(0,0,0,0.2)',
+        flexShrink: 0
       }}>
         {Object.entries(DECKS).map(([k, d]) => (
           <button
@@ -464,14 +488,14 @@ export default function CoupleDeepHeartsGame({
             onClick={() => selectDeck(k)}
             style={{
               flex: 1,
-              minWidth: '90px',
-              padding: '8px 10px',
+              minWidth: '88px',
+              padding: effectiveLandscape ? '6px 8px' : '8px 10px',
               borderRadius: '12px',
               border: activeCategory === k ? `1.5px solid ${d.color}` : '1px solid rgba(255, 255, 255, 0.1)',
               background: activeCategory === k ? d.gradient : 'rgba(255, 255, 255, 0.05)',
               color: '#fff',
               fontWeight: 800,
-              fontSize: '0.75rem',
+              fontSize: '0.74rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -487,22 +511,25 @@ export default function CoupleDeepHeartsGame({
         ))}
       </div>
 
-      {/* Main Interactive Card */}
+      {/* Main Interactive Card (Fits cleanly in Vertical & Landscape without cropping) */}
       <div style={{
         flex: 1,
+        minHeight: 0,
+        overflowY: 'auto',
         display: 'flex',
-        flexDirection: 'column',
+        flexDirection: effectiveLandscape ? 'row' : 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px'
+        gap: effectiveLandscape ? '18px' : '14px',
+        padding: effectiveLandscape ? '10px 16px' : '14px'
       }}>
         <div
           onClick={toggleFlip}
           style={{
             width: '100%',
-            maxWidth: '380px',
-            minHeight: '220px',
-            borderRadius: '24px',
+            maxWidth: effectiveLandscape ? '420px' : '360px',
+            minHeight: effectiveLandscape ? '160px' : '210px',
+            borderRadius: '22px',
             background: isFlipped
               ? currentDeck.gradient
               : 'linear-gradient(145deg, rgba(30, 27, 75, 0.95), rgba(15, 23, 42, 0.95))',
@@ -512,7 +539,7 @@ export default function CoupleDeepHeartsGame({
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '24px',
+            padding: effectiveLandscape ? '18px 20px' : '22px',
             cursor: 'pointer',
             textAlign: 'center',
             position: 'relative',
@@ -520,54 +547,54 @@ export default function CoupleDeepHeartsGame({
             transition: 'transform 0.25s ease, background 0.3s ease'
           }}
         >
-          <div style={{ position: 'absolute', top: '14px', left: '16px', fontSize: '0.72rem', fontWeight: 800, color: '#fbcfe8' }}>
+          <div style={{ position: 'absolute', top: '12px', left: '14px', fontSize: '0.7rem', fontWeight: 800, color: '#fbcfe8' }}>
             Card {cardIndex + 1}/{currentDeck.cards.length}
           </div>
-          <div style={{ position: 'absolute', top: '14px', right: '16px', fontSize: '1.2rem' }}>
+          <div style={{ position: 'absolute', top: '12px', right: '14px', fontSize: '1.1rem' }}>
             {currentDeck.icon}
           </div>
 
           {!isFlipped ? (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-              <div style={{ fontSize: '2.5rem' }}>💌</div>
-              <div style={{ fontSize: '1.1rem', fontWeight: 900, color: '#fff' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+              <div style={{ fontSize: effectiveLandscape ? '2rem' : '2.4rem' }}>💌</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#fff' }}>
                 Tap to Reveal
               </div>
-              <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+              <div style={{ fontSize: '0.76rem', color: '#94a3b8' }}>
                 Ask your partner over mic
               </div>
             </div>
           ) : (
-            <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#fff', lineHeight: 1.45 }}>
+            <div style={{ fontSize: effectiveLandscape ? '1rem' : '1.08rem', fontWeight: 800, color: '#fff', lineHeight: 1.45, marginTop: '12px' }}>
               "{currentQuestion}"
             </div>
           )}
         </div>
 
-        {/* Next Card Button */}
-        <button
-          onClick={nextCard}
-          style={{
-            marginTop: '20px',
-            background: 'linear-gradient(135deg, #f43f5e, #be185d)',
-            border: 'none',
-            color: '#fff',
-            borderRadius: '14px',
-            padding: '12px 28px',
-            fontWeight: 900,
-            fontSize: '0.88rem',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: '0 4px 18px rgba(244, 63, 94, 0.4)'
-          }}
-        >
-          <RotateCw size={16} /> Next Question
-        </button>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          <button
+            onClick={nextCard}
+            style={{
+              background: 'linear-gradient(135deg, #f43f5e, #be185d)',
+              border: 'none',
+              color: '#fff',
+              borderRadius: '14px',
+              padding: effectiveLandscape ? '10px 22px' : '12px 28px',
+              fontWeight: 900,
+              fontSize: '0.86rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: '0 4px 18px rgba(244, 63, 94, 0.4)'
+            }}
+          >
+            <RotateCw size={16} /> Next Question
+          </button>
 
-        <div style={{ marginTop: '12px', fontSize: '0.68rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <ShieldCheck size={12} color="#10b981" /> 100% Ephemeral & Private (Zero DB Storage)
+          <div style={{ fontSize: '0.68rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px', textAlign: 'center' }}>
+            <ShieldCheck size={12} color="#10b981" /> 100% Ephemeral & Private
+          </div>
         </div>
       </div>
     </div>

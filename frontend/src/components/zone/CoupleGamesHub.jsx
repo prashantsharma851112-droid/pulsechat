@@ -59,16 +59,6 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   }, [selectedGame, onGameActiveChange]);
 
   const openGameView = (gameId, asRole, gameRoomCode) => {
-    if (gameId !== 'watch') {
-      try {
-        if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-          document.documentElement.requestFullscreen().catch(() => {});
-        }
-        if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
-          screen.orientation.lock('landscape').catch(() => {});
-        }
-      } catch (_) {}
-    }
     setRole(asRole);
     setActiveGameRoomCode(gameRoomCode);
     setSelectedGame(gameId);
@@ -322,6 +312,14 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
   };
 
   const handleExitGame = () => {
+    try {
+      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.unlock) {
+        screen.orientation.unlock();
+      }
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch (_) {}
     if (socket && lobbyCode) {
       socket.emit('couple_lobby_end_game', { roomCode: lobbyCode });
     }

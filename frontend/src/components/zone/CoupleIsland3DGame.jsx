@@ -165,22 +165,31 @@ export default function CoupleIsland3DGame({
     };
   }, []);
 
-  // Automatic Fullscreen & Landscape on mount
+  // Cleanup orientation lock / fullscreen on unmount
   useEffect(() => {
-    const enterLandscape = () => {
+    return () => {
       try {
-        if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-          document.documentElement.requestFullscreen().then(() => {
-            setIsFullscreen(true);
-            if (screen.orientation && screen.orientation.lock) {
-              screen.orientation.lock('landscape').catch(() => {});
-            }
-          }).catch(() => {});
+        if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.unlock) {
+          screen.orientation.unlock();
         }
       } catch (_) {}
     };
-    enterLandscape();
   }, []);
+
+  const toggleOrientationMode = async () => {
+    const targetLandscape = isPortrait;
+    try {
+      if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      }
+      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock(targetLandscape ? 'landscape' : 'portrait');
+        showToast(targetLandscape ? 'Landscape Mode' : 'Vertical Mode');
+        return;
+      }
+    } catch (_) {}
+    showToast(targetLandscape ? 'Rotate phone sideways for Landscape' : 'Rotate phone upright for Vertical');
+  };
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -1203,8 +1212,8 @@ export default function CoupleIsland3DGame({
         zIndex: 50,
         pointerEvents: 'none'
       }}>
-        {/* Left Side: Exit, Room Code / Invite Button, Fullscreen, Minimap */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', pointerEvents: 'auto' }}>
+        {/* Left Side: Exit, Room Code / Invite Button, Orientation, Fullscreen, Minimap */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', pointerEvents: 'auto', flexWrap: 'wrap', maxWidth: 'calc(100% - 54px)' }}>
           <button
             onClick={onBack}
             title="Exit Game"
@@ -1213,8 +1222,8 @@ export default function CoupleIsland3DGame({
               border: '1.5px solid rgba(255, 255, 255, 0.25)',
               color: '#fff',
               borderRadius: '50%',
-              width: '38px',
-              height: '38px',
+              width: '36px',
+              height: '36px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -1223,7 +1232,7 @@ export default function CoupleIsland3DGame({
               backdropFilter: 'blur(8px)'
             }}
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={17} />
           </button>
 
           {/* Clean Room Pill: Replaces the big bottom card */}
@@ -1236,33 +1245,59 @@ export default function CoupleIsland3DGame({
                 border: '1.5px solid rgba(244, 63, 94, 0.7)',
                 color: '#fff',
                 borderRadius: '20px',
-                padding: '6px 12px',
+                padding: '6px 10px',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                fontSize: '0.82rem',
+                gap: '5px',
+                fontSize: '0.76rem',
                 fontWeight: 900,
                 backdropFilter: 'blur(8px)',
                 boxShadow: '0 4px 14px rgba(244, 63, 94, 0.4)'
               }}
             >
-              <Users size={14} color="#f43f5e" />
-              <span>{roomCode}</span>
+              <Users size={13} color="#f43f5e" />
+              <span>{roomCode.replace(/-(ISLAND|MAZE|HEARTS)$/, '')}</span>
             </button>
           )}
 
-          {/* Fullscreen / Landscape Toggle */}
+          {/* Landscape / Vertical Orientation Toggle */}
+          <button
+            onClick={toggleOrientationMode}
+            title={isPortrait ? 'Switch to Landscape' : 'Switch to Vertical'}
+            style={{
+              background: 'rgba(15, 23, 42, 0.88)',
+              border: '1.5px solid rgba(56, 189, 248, 0.5)',
+              color: '#38bdf8',
+              borderRadius: '18px',
+              height: '36px',
+              padding: '0 10px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '4px',
+              fontSize: '0.7rem',
+              fontWeight: 800,
+              backdropFilter: 'blur(8px)',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.5)'
+            }}
+          >
+            <RotateCw size={14} />
+            <span>{isPortrait ? 'Landscape' : 'Vertical'}</span>
+          </button>
+
+          {/* Fullscreen Toggle */}
           <button
             onClick={toggleFullscreen}
-            title="Toggle Landscape Fullscreen"
+            title="Toggle Fullscreen"
             style={{
               background: 'rgba(15, 23, 42, 0.88)',
               border: '1.5px solid rgba(255, 255, 255, 0.25)',
               color: '#fff',
               borderRadius: '50%',
-              width: '38px',
-              height: '38px',
+              width: '36px',
+              height: '36px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -1271,7 +1306,7 @@ export default function CoupleIsland3DGame({
               boxShadow: '0 4px 12px rgba(0,0,0,0.5)'
             }}
           >
-            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
 
           {/* Minimap Toggle */}
@@ -1387,53 +1422,12 @@ export default function CoupleIsland3DGame({
         </button>
       </div>
 
-      {/* MOBILE PORTRAIT ROTATE TO LANDSCAPE REMINDER */}
-      {isPortrait && (
-        <div style={{
-          position: 'absolute',
-          top: '64px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          background: 'rgba(15, 23, 42, 0.94)',
-          border: '1px solid rgba(245, 158, 11, 0.6)',
-          borderRadius: '16px',
-          padding: '8px 14px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          zIndex: 60,
-          boxShadow: '0 6px 20px rgba(0,0,0,0.6)',
-          backdropFilter: 'blur(8px)',
-          maxWidth: '92%'
-        }}>
-          <RotateCw size={15} color="#f59e0b" className="animate-spin" />
-          <span style={{ fontSize: '0.74rem', color: '#fef08a', fontWeight: 800 }}>
-            Rotate sideways for Landscape mode
-          </span>
-          <button
-            onClick={toggleFullscreen}
-            style={{
-              background: 'linear-gradient(135deg, #f59e0b, #d97706)',
-              border: 'none',
-              color: '#fff',
-              borderRadius: '8px',
-              padding: '5px 12px',
-              fontSize: '0.72rem',
-              fontWeight: 900,
-              cursor: 'pointer'
-            }}
-          >
-            Landscape ⛶
-          </button>
-        </div>
-      )}
-
-      {/* MOBILE TOUCH VIRTUAL JOYSTICK & ACTION BUTTONS (NO OVERLAPPING CARDS) */}
+      {/* MOBILE TOUCH VIRTUAL JOYSTICK & ACTION BUTTONS (FITS PORTRAIT & LANDSCAPE) */}
       <div style={{
         position: 'absolute',
-        bottom: '16px',
-        left: '16px',
-        right: '16px',
+        bottom: '12px',
+        left: isPortrait ? '10px' : '16px',
+        right: isPortrait ? '10px' : '16px',
         display: 'flex',
         alignItems: 'flex-end',
         justifyContent: 'space-between',
@@ -1445,8 +1439,8 @@ export default function CoupleIsland3DGame({
           onTouchMove={handleJoystickMove}
           onTouchEnd={handleJoystickEnd}
           style={{
-            width: '96px',
-            height: '96px',
+            width: isPortrait ? '86px' : '96px',
+            height: isPortrait ? '86px' : '96px',
             borderRadius: '50%',
             background: 'rgba(255, 255, 255, 0.08)',
             border: '2px dashed rgba(255, 255, 255, 0.35)',
@@ -1458,8 +1452,8 @@ export default function CoupleIsland3DGame({
           }}
         >
           <div style={{
-            width: '42px',
-            height: '42px',
+            width: isPortrait ? '38px' : '42px',
+            height: isPortrait ? '38px' : '42px',
             borderRadius: '50%',
             background: 'linear-gradient(135deg, #38bdf8, #0284c7)',
             boxShadow: '0 0 12px rgba(56, 189, 248, 0.6)'
@@ -1467,7 +1461,7 @@ export default function CoupleIsland3DGame({
         </div>
 
         {/* Action Buttons: Hold Hands, Emote, Jump (Right) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', pointerEvents: 'auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isPortrait ? '6px' : '10px', pointerEvents: 'auto' }}>
           <button
             onClick={toggleHoldHands}
             style={{
