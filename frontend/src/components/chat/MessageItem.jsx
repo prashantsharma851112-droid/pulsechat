@@ -1896,26 +1896,26 @@ function MessageItem({
                   ? 'linear-gradient(155deg, color-mix(in srgb, var(--bubble-sent) 72%, #ffffff 28%) 0%, color-mix(in srgb, var(--bubble-sent) 84%, var(--accent) 16%) 48%, var(--bubble-sent) 100%)'
                   : 'linear-gradient(155deg, color-mix(in srgb, var(--bubble-received) 84%, #ffffff 16%) 0%, var(--bubble-received) 100%)')),
           color: isMine ? '#ffffff' : 'var(--text-main)',
-          padding: isPureMedia ? '3px' : ((message.type === 'gift' || message.type === '3d_text') ? '2px 4px' : '10px 16px'),
+          padding: isPureMedia ? '3px' : ((message.type === 'gift' || message.type === '3d_text') ? '2px 4px' : '8px 13px'),
           borderRadius: isPureMedia
-            ? '20px'
-            : (isMine ? '24px 28px 12px 26px / 22px 26px 18px 24px' : '28px 24px 26px 12px / 26px 22px 24px 18px'),
+            ? '16px'
+            : (isMine ? '20px 5px 18px 16px' : '5px 20px 16px 18px'),
           boxShadow: isSelectedForAction
             ? '0 0 22px rgba(99, 102, 241, 0.55), 0 6px 16px rgba(0,0,0,0.32)'
             : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
-              ? '0 4px 14px rgba(0,0,0,0.22)'
+              ? '0 4px 12px rgba(0,0,0,0.2)'
               : (isMine
-                ? '0 6px 18px rgba(0, 0, 0, 0.28), inset 0 2px 5px rgba(255, 255, 255, 0.22), inset 0 -3px 7px rgba(0, 0, 0, 0.18)'
-                : '0 6px 16px rgba(0, 0, 0, 0.24), inset 0 2px 5px rgba(255, 255, 255, 0.14), inset 0 -3px 6px rgba(0, 0, 0, 0.14)')),
+                ? '0 3px 10px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
+                : '0 3px 10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1)')),
           border: isSelectedForAction
             ? '1.5px solid var(--accent)'
             : (isSelected
               ? '1.5px solid var(--accent)'
               : (message.status === 'pending'
                 ? '1px dashed rgba(156, 163, 175, 0.45)'
-                : 'none')),
-          marginRight: (!isPureMedia && message.type !== 'gift' && message.type !== '3d_text' && isMine) ? '6px' : undefined,
-          marginLeft: (!isPureMedia && message.type !== 'gift' && message.type !== '3d_text' && !isMine) ? '6px' : undefined,
+                : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
+                  ? 'none'
+                  : (isMine ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid rgba(255, 255, 255, 0.08)')))),
           transform: `translateX(${dragX}px)`,
           transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), background 0.15s ease',
           userSelect: isDragging ? 'none' : 'auto',

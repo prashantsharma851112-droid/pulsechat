@@ -2862,47 +2862,9 @@ input, textarea {
   will-change: transform, opacity;
 }
 
-/* Sculpted Fluffy Cloud Message Bubble (GPU-Friendly, Theme-Inherited) */
+/* Sleek Sculpted Leaf Message Bubble (Clean, Compact, Zero Outside Clutter) */
 .pulse-cloud-bubble {
   isolation: isolate;
-}
-.pulse-cloud-bubble::before {
-  content: '';
-  position: absolute;
-  top: -5px;
-  width: 56%;
-  min-width: 28px;
-  max-width: 70px;
-  height: 12px;
-  border-radius: 999px;
-  background: inherit;
-  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.24);
-  pointer-events: none;
-  z-index: -1;
-}
-.pulse-cloud-bubble::after {
-  content: '';
-  position: absolute;
-  bottom: 2px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: inherit;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.26), inset 0 1px 2px rgba(255, 255, 255, 0.24);
-  pointer-events: none;
-  z-index: -1;
-}
-.pulse-cloud-mine::before {
-  right: 14px;
-}
-.pulse-cloud-mine::after {
-  right: -6px;
-}
-.pulse-cloud-theirs::before {
-  left: 14px;
-}
-.pulse-cloud-theirs::after {
-  left: -6px;
 }
 
 @keyframes watchReactionFloat {
