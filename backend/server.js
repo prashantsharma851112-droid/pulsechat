@@ -95,6 +95,7 @@ app.get('/api/ping', (req, res) => {
 });
 
 // Ephemeral on-demand HTTP 206 Byte-Range proxy for Watch Party gallery movies
+app.options('/api/watch/stream/:roomId/:fileId', (req, res) => handleWatchStreamRequest(req, res, io));
 app.get('/api/watch/stream/:roomId/:fileId', (req, res) => handleWatchStreamRequest(req, res, io));
 app.head('/api/watch/stream/:roomId/:fileId', (req, res) => handleWatchStreamRequest(req, res, io));
 

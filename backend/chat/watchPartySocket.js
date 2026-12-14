@@ -9,7 +9,8 @@ const WATCH_ROOM_PREFIX = 'watch_party_';
 const MAX_ROOMS = 1000;
 const MAX_PARTICIPANTS_PER_ROOM = 24;
 const IDLE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
-const STREAM_RANGE_CHUNK_BYTES = 512 * 1024; // 512 KB per HTTP 206 range response
+const INITIAL_STREAM_CHUNK_BYTES = 1024 * 1024; // 1 MB fast start for byte 0
+const STREAM_RANGE_CHUNK_BYTES = 1536 * 1024;   // 1.5 MB per sequential/seek HTTP 206 slice
 
 const ephemeralWatchRooms = new Map();
 const pendingStreamRanges = new Map(); // reqId -> { res, roomId, timer }
@@ -160,10 +161,16 @@ function handleWatchStreamRequest(req, res, io) {
     const contentType = ls.mimeType || 'video/mp4';
 
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
     res.setHeader('Content-Type', contentType);
+
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
 
     if (req.method === 'HEAD') {
       res.setHeader('Content-Length', String(totalSize));
@@ -171,7 +178,7 @@ function handleWatchStreamRequest(req, res, io) {
     }
 
     let start = 0;
-    let reqEnd = Math.min(totalSize - 1, STREAM_RANGE_CHUNK_BYTES - 1);
+    let reqEnd = Math.min(totalSize - 1, INITIAL_STREAM_CHUNK_BYTES - 1);
     const rangeHeader = String(req.headers.range || '');
 
     if (rangeHeader) {
@@ -194,7 +201,8 @@ function handleWatchStreamRequest(req, res, io) {
       }
     }
 
-    const end = Math.min(reqEnd, start + STREAM_RANGE_CHUNK_BYTES - 1, totalSize - 1);
+    const chunkCap = start === 0 ? INITIAL_STREAM_CHUNK_BYTES : STREAM_RANGE_CHUNK_BYTES;
+    const end = Math.min(reqEnd, start + chunkCap - 1, totalSize - 1);
     const reqId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
 
     const timer = setTimeout(() => {
@@ -218,7 +226,7 @@ function handleWatchStreamRequest(req, res, io) {
       }
     });
 
-    io.to(ls.ownerSocketId).emit('watch_party_range_request', {
+    io.to(ls.ownerSocketId).compress(false).emit('watch_party_range_request', {
       reqId,
       roomId,
       fileId,
@@ -562,6 +570,32 @@ function registerWatchPartySocket(io, socket) {
     } catch (_) {}
   });
 
+  // On-demand WebRTC Movie Mirror Signaling (automatic fallback when peer browser cannot decode gallery codec)
+  socket.on('watch_party_mirror_signal', (payload = {}) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) return;
+      const room = ephemeralWatchRooms.get(roomId);
+      if (!room || !room.participants.has(socket.id)) return;
+
+      const sender = room.participants.get(socket.id);
+      const toSocketId = payload.toSocketId ? String(payload.toSocketId).trim() : '';
+      const mirrorMsg = {
+        roomId,
+        fromSocketId: socket.id,
+        fromName: sender?.name || 'Partner',
+        type: String(payload.type || ''),
+        signal: payload.signal || null
+      };
+
+      if (toSocketId && room.participants.has(toSocketId)) {
+        io.to(toSocketId).emit('watch_party_mirror_signal', mirrorMsg);
+      } else {
+        socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_mirror_signal', mirrorMsg);
+      }
+    } catch (_) {}
+  });
+
   socket.on('watch_party_media_state', (payload = {}) => {
     try {
       const roomId = sanitizeRoomId(payload.roomId);
@@ -628,11 +662,17 @@ function registerWatchPartySocket(io, socket) {
       const safeName = String(payload.name || 'Device Video').slice(0, 120);
       const streamKey = crypto.randomBytes(16).toString('hex');
       const sender = room.participants.get(socket.id);
+      const preservePosition = Boolean(payload.preservePosition);
 
       room.sourceKind = 'local';
       room.videoId = '';
       room.mediaUrl = '';
       room.videoTitle = safeName;
+      if (!preservePosition) {
+        room.positionSec = 0;
+        room.isPlaying = payload.isPlaying !== undefined ? Boolean(payload.isPlaying) : true;
+        room.lastSyncServerMs = Date.now();
+      }
       room.localStream = {
         fileId,
         name: safeName,
@@ -645,6 +685,7 @@ function registerWatchPartySocket(io, socket) {
 
       const info = {
         roomId,
+        ownerSocketId: socket.id,
         actorSocketId: socket.id,
         actorName: sender?.name || 'Partner',
         fileId,
@@ -653,7 +694,18 @@ function registerWatchPartySocket(io, socket) {
         size,
         streamKey
       };
-      socket.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_local_stream', info);
+      const socketRoom = `${WATCH_ROOM_PREFIX}${roomId}`;
+      socket.to(socketRoom).emit('watch_party_local_stream', info);
+      if (!preservePosition) {
+        const stateSnapshot = buildPublicRoomState(room, {
+          action: 'load',
+          commandId: `${Date.now()}`,
+          actorSocketId: socket.id,
+          actorUserId: sender?.userId || '',
+          actorName: sender?.name || 'Partner'
+        });
+        io.to(socketRoom).emit('watch_party_state', stateSnapshot);
+      }
       if (typeof callback === 'function') callback({ ok: true, streamKey });
     } catch (_) {
       if (typeof callback === 'function') callback({ ok: false });

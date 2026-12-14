@@ -230,6 +230,42 @@ export function resolveWatchVideoSource(rawInput) {
     }
   }
 
+  // Ok.ru share link -> embed player
+  if (host === 'ok.ru' || host === 'odnoklassniki.ru') {
+    const m = path.match(/\/(?:video|videoembed)\/(\d+)/);
+    if (m && m[1]) {
+      return {
+        kind: 'iframe',
+        videoId: '',
+        mediaUrl: `https://ok.ru/videoembed/${m[1]}?autoplay=1`,
+        title: 'OK.ru Video'
+      };
+    }
+  }
+
+  // Twitch VOD / Channel link -> embed player
+  if (host === 'twitch.tv' || host === 'm.twitch.tv') {
+    const parentHost = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'localhost';
+    const vodMatch = path.match(/^\/videos\/(\d+)/);
+    if (vodMatch && vodMatch[1]) {
+      return {
+        kind: 'iframe',
+        videoId: '',
+        mediaUrl: `https://player.twitch.tv/?video=${vodMatch[1]}&parent=${encodeURIComponent(parentHost)}&autoplay=true`,
+        title: `Twitch VOD #${vodMatch[1]}`
+      };
+    }
+    const chMatch = path.match(/^\/([A-Za-z0-9_]+)\/?$/);
+    if (chMatch && chMatch[1] && !['directory', 'downloads', 'jobs', 'turbo'].includes(chMatch[1].toLowerCase())) {
+      return {
+        kind: 'iframe',
+        videoId: '',
+        mediaUrl: `https://player.twitch.tv/?channel=${chMatch[1]}&parent=${encodeURIComponent(parentHost)}&autoplay=true`,
+        title: `Twitch: ${chMatch[1]}`
+      };
+    }
+  }
+
   // Dropbox link -> raw direct stream
   if (host.endsWith('dropbox.com')) {
     parsed.searchParams.delete('dl');
@@ -243,12 +279,68 @@ export function resolveWatchVideoSource(rawInput) {
   }
 
   const fileName = decodeURIComponent(path.split('/').filter(Boolean).pop() || host);
+  if (/\.(html?|php|aspx|jsp)$/i.test(path)) {
+    return {
+      kind: 'iframe',
+      videoId: '',
+      mediaUrl: parsed.toString(),
+      title: fileName.slice(0, 80)
+    };
+  }
+
   return {
     kind: 'video',
     videoId: '',
     mediaUrl: parsed.toString(),
     title: fileName.slice(0, 80)
   };
+}
+
+function isHlsStreamUrl(url) {
+  return typeof url === 'string' && /\.m3u8(\?|#|$)/i.test(url.trim());
+}
+
+let hlsApiPromise = null;
+function loadHlsJs() {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsApiPromise) return hlsApiPromise;
+
+  hlsApiPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (ok, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(tid);
+      if (ok) resolve(val);
+      else {
+        hlsApiPromise = null;
+        reject(val);
+      }
+    };
+    const existing = document.querySelector('script[src*="hls.min.js"]');
+    if (!existing) {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+      s.async = true;
+      s.onload = () => done(Boolean(window.Hls), window.Hls || new Error('HLS missing'));
+      s.onerror = () => done(false, new Error('HLS script load failed'));
+      document.head.appendChild(s);
+    } else {
+      const poll = setInterval(() => {
+        if (window.Hls) {
+          clearInterval(poll);
+          done(true, window.Hls);
+        }
+      }, 100);
+      setTimeout(() => clearInterval(poll), 7000);
+    }
+    const tid = setTimeout(() => {
+      done(Boolean(window.Hls), window.Hls || new Error('HLS load timeout'));
+    }, 7500);
+  });
+
+  return hlsApiPromise;
 }
 
 const QUICK_REACTION_EMOJIS = ['❤️', '😂', '🔥', '😮', '🥹', '👏', '🍿'];
@@ -403,6 +495,8 @@ export default function WatchPartyModal({
   const [isMicOn, setIsMicOn] = useState(false);
   const [isDeafened, setIsDeafened] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [isMediaBuffering, setIsMediaBuffering] = useState(false);
+  const [remoteMirrorStream, setRemoteMirrorStream] = useState(null);
   const [remotePeers, setRemotePeers] = useState({}); // { [socketId]: { socketId, name, stream, hasVideoTrack, fallbackFrameUrl, micOn, camOn, connected } }
 
   const playerMountRef = useRef(null);
@@ -412,6 +506,13 @@ export default function WatchPartyModal({
   const stageContainerRef = useRef(null);
   const localBlobUrlRef = useRef('');
   const localFileRef = useRef(null);
+  const localStreamOwnerRef = useRef('');
+  const pendingHtmlSyncRef = useRef(null);
+  const hlsInstanceRef = useRef(null);
+  const codecWatchTimerRef = useRef(null);
+  const mirrorPeersRef = useRef(new Map());
+  const mirrorPendingIceRef = useRef(new Map());
+  const mirrorRequestedForUrlRef = useRef('');
   const fsControlsTimerRef = useRef(null);
   const clockOffsetMsRef = useRef(0);
   const remoteSyncBlockUntilRef = useRef(0);
@@ -435,6 +536,7 @@ export default function WatchPartyModal({
   const mediaUrlRef = useRef(mediaUrl);
   const videoIdRef = useRef(videoId);
   const dataSaverRef = useRef(dataSaver);
+  const remoteMirrorStreamRef = useRef(remoteMirrorStream);
 
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { currentSecRef.current = currentSec; }, [currentSec]);
@@ -446,6 +548,23 @@ export default function WatchPartyModal({
   useEffect(() => { mediaUrlRef.current = mediaUrl; }, [mediaUrl]);
   useEffect(() => { videoIdRef.current = videoId; }, [videoId]);
   useEffect(() => { dataSaverRef.current = dataSaver; }, [dataSaver]);
+  useEffect(() => { remoteMirrorStreamRef.current = remoteMirrorStream; }, [remoteMirrorStream]);
+
+  const closeAllMirrorPeers = useCallback(() => {
+    for (const pc of mirrorPeersRef.current.values()) {
+      try { pc.close(); } catch (_) {}
+    }
+    mirrorPeersRef.current.clear();
+    mirrorPendingIceRef.current.clear();
+    setRemoteMirrorStream(null);
+  }, []);
+
+  const destroyHls = useCallback(() => {
+    if (hlsInstanceRef.current) {
+      try { hlsInstanceRef.current.destroy(); } catch (_) {}
+      hlsInstanceRef.current = null;
+    }
+  }, []);
 
   const clearLocalGalleryFile = useCallback(() => {
     localFileRef.current = null;
@@ -617,9 +736,15 @@ export default function WatchPartyModal({
     stopCornerCam();
     stopMicStream();
     closeAllRtcPeers();
+    closeAllMirrorPeers();
     clearLocalGalleryFile();
+    destroyHls();
     destroyYtPlayer();
     revokeLocalBlob();
+    if (codecWatchTimerRef.current) {
+      clearTimeout(codecWatchTimerRef.current);
+      codecWatchTimerRef.current = null;
+    }
     if (arBubbleTimerRef.current) {
       clearTimeout(arBubbleTimerRef.current);
       arBubbleTimerRef.current = null;
@@ -632,7 +757,7 @@ export default function WatchPartyModal({
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     }
     onClose?.();
-  }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, clearLocalGalleryFile, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
+  }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, closeAllMirrorPeers, clearLocalGalleryFile, destroyHls, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
 
   useBackHandler(handleCloseModal, isOpen);
   useBackHandler(exitFullscreen, isOpen && isFullscreen);
@@ -663,6 +788,8 @@ export default function WatchPartyModal({
     const nextKind = state.sourceKind || (state.videoId ? 'youtube' : (state.mediaUrl ? 'video' : sourceKindRef.current));
     if (nextKind === 'youtube' && state.videoId) {
       if (sourceKindRef.current !== 'youtube') {
+        destroyHls();
+        closeAllMirrorPeers();
         revokeLocalBlob();
         setSourceKind('youtube');
       }
@@ -671,33 +798,42 @@ export default function WatchPartyModal({
         setMediaUrl('');
         setMediaTitle(state.videoTitle || '');
         setPartnerLocalNotice('');
+        setIsMediaBuffering(false);
       }
     } else if ((nextKind === 'video' || nextKind === 'iframe') && state.mediaUrl) {
       if (sourceKindRef.current === 'youtube') destroyYtPlayer();
       if (mediaUrlRef.current !== state.mediaUrl || sourceKindRef.current !== nextKind) {
+        destroyHls();
+        closeAllMirrorPeers();
         revokeLocalBlob();
         setSourceKind(nextKind);
         setVideoId('');
         setMediaUrl(state.mediaUrl);
         setMediaTitle(state.videoTitle || '');
         setPartnerLocalNotice('');
+        setIsMediaBuffering(nextKind === 'video');
       }
     } else if (nextKind === 'local') {
       const ls = state.localStream;
       if (ls && ls.fileId && ls.streamKey && ls.ownerSocketId && ls.ownerSocketId !== mySocketId) {
+        localStreamOwnerRef.current = ls.ownerSocketId;
         const streamUrl = `${BACKEND_URL}/api/watch/stream/${encodeURIComponent(normalizedRoomId)}/${encodeURIComponent(ls.fileId)}?k=${encodeURIComponent(ls.streamKey)}`;
         if (mediaUrlRef.current !== streamUrl) {
+          destroyHls();
           destroyYtPlayer();
+          closeAllMirrorPeers();
           revokeLocalBlob();
+          mirrorRequestedForUrlRef.current = '';
           setSourceKind('local');
           setVideoId('');
           setMediaUrl(streamUrl);
           setMediaTitle(ls.name || state.videoTitle || 'Partner Video');
           setPartnerLocalNotice('');
+          setIsMediaBuffering(true);
         }
-      } else if (state.action === 'load' && !isSelfOrigin && !mediaUrlRef.current) {
+      } else if (state.action === 'load' && !isSelfOrigin && !mediaUrlRef.current && (!ls || !ls.streamKey)) {
         setPartnerLocalNotice(
-          `Partner opened local video "${state.videoTitle || 'video'}" — select the same file from Gallery to sync with 0 MB data.`
+          `Waiting for ${state.actorName || 'Partner'}'s video stream...`
         );
       }
     }
@@ -712,7 +848,9 @@ export default function WatchPartyModal({
     const expectedSec = Math.max(0, Number(state.positionSec || 0) + elapsedSec * Number(state.playbackRate || 1));
 
     setIsPlaying(Boolean(state.isPlaying));
-    setCurrentSec(expectedSec);
+    if (nextKind === 'youtube' || nextKind === 'iframe' || (htmlVideoRef.current && htmlVideoRef.current.readyState >= 1)) {
+      setCurrentSec(expectedSec);
+    }
     if (state.actorName) {
       const verb = state.action === 'load'
         ? (nextKind === 'local' ? `loaded "${state.videoTitle || 'local video'}"` : 'loaded video')
@@ -731,8 +869,14 @@ export default function WatchPartyModal({
     remoteSyncBlockUntilRef.current = Date.now() + 1500;
 
     // Sync HTML5 Video element (direct link or local gallery movie)
-    const htmlEl = htmlVideoRef.current;
-    if ((nextKind === 'video' || nextKind === 'local' || sourceKindRef.current === 'local') && htmlEl) {
+    if (nextKind === 'video' || nextKind === 'local' || sourceKindRef.current === 'local') {
+      const htmlEl = htmlVideoRef.current;
+      if (!htmlEl || htmlEl.readyState < 1 || !Number.isFinite(htmlEl.duration)) {
+        // Queue until loadedmetadata/canplay fires so we never abort initial buffering!
+        pendingHtmlSyncRef.current = state;
+        return;
+      }
+      pendingHtmlSyncRef.current = null;
       try {
         if (typeof state.playbackRate === 'number' && htmlEl.playbackRate !== state.playbackRate) {
           htmlEl.playbackRate = state.playbackRate;
@@ -740,7 +884,7 @@ export default function WatchPartyModal({
         const dur = Number.isFinite(htmlEl.duration) ? htmlEl.duration : 0;
         const clampedTarget = dur > 1 && expectedSec >= dur - 0.5 ? 0 : expectedSec;
         const localTime = Number(htmlEl.currentTime || 0);
-        if (Math.abs(localTime - clampedTarget) > 0.75) {
+        if (Math.abs(localTime - clampedTarget) > 0.75 && !htmlEl.seeking) {
           htmlEl.currentTime = clampedTarget;
         }
         if (state.isPlaying && htmlEl.paused) {
@@ -802,7 +946,7 @@ export default function WatchPartyModal({
         player.pauseVideo?.();
       }
     } catch (_) {}
-  }, [socket?.id, revokeLocalBlob, destroyYtPlayer]);
+  }, [socket?.id, normalizedRoomId, revokeLocalBlob, destroyYtPlayer, destroyHls, closeAllMirrorPeers]);
 
   const emitWatchCommand = useCallback((action, overrides = {}) => {
     if (!normalizedRoomId) return;
@@ -812,7 +956,7 @@ export default function WatchPartyModal({
     let livePos = currentSecRef.current;
     if (activeKind === 'youtube' && player && typeof player.getCurrentTime === 'function') {
       livePos = Number(player.getCurrentTime() || 0);
-    } else if ((activeKind === 'video' || activeKind === 'local') && htmlEl) {
+    } else if ((activeKind === 'video' || activeKind === 'local') && htmlEl && !remoteMirrorStreamRef.current) {
       livePos = Number(htmlEl.currentTime || 0);
     }
 
@@ -1066,6 +1210,18 @@ export default function WatchPartyModal({
               : `Room ${normalizedRoomId.toUpperCase()} ready • Paste any video link or pick Gallery`);
           }
         }
+        // If Host reconnected while holding a local gallery movie, seamlessly re-bind stream without resetting playback
+        const lf = localFileRef.current;
+        if (lf && lf.file && lf.fileId && socket.connected) {
+          socket.emit('watch_party_register_stream', {
+            roomId: normalizedRoomId,
+            fileId: lf.fileId,
+            name: lf.name,
+            mimeType: lf.mimeType,
+            size: lf.size,
+            preservePosition: true
+          });
+        }
       });
     };
 
@@ -1098,10 +1254,14 @@ export default function WatchPartyModal({
 
     const onLocalStreamAvailable = (ls) => {
       if (!ls || !ls.fileId || !ls.streamKey || ls.ownerSocketId === socket.id || ls.actorSocketId === socket.id) return;
+      localStreamOwnerRef.current = ls.ownerSocketId || ls.actorSocketId || '';
       const streamUrl = `${BACKEND_URL}/api/watch/stream/${encodeURIComponent(normalizedRoomId)}/${encodeURIComponent(ls.fileId)}?k=${encodeURIComponent(ls.streamKey)}`;
       if (mediaUrlRef.current === streamUrl) return;
+      destroyHls();
       destroyYtPlayer();
+      closeAllMirrorPeers();
       revokeLocalBlob();
+      mirrorRequestedForUrlRef.current = '';
       setPartnerLocalNotice('');
       setUrlError('');
       setYtEmbedError('');
@@ -1109,6 +1269,7 @@ export default function WatchPartyModal({
       setVideoId('');
       setMediaTitle(ls.name || 'Partner Video');
       setMediaUrl(streamUrl);
+      setIsMediaBuffering(true);
       setIsPlaying(true);
       setSyncBanner(`Streaming "${ls.name || 'video'}" from ${ls.actorName || 'Partner'}!`);
     };
@@ -1116,14 +1277,14 @@ export default function WatchPartyModal({
     const onRangeRequest = async ({ reqId, fileId, start, end }) => {
       const local = localFileRef.current;
       if (!reqId || !local || !local.file || local.fileId !== fileId) {
-        socket.emit('watch_party_range_response', { reqId, ok: false });
+        socket.compress(false).emit('watch_party_range_response', { reqId, ok: false });
         return;
       }
       try {
         const buf = await local.file.slice(start, end + 1).arrayBuffer();
-        socket.emit('watch_party_range_response', { reqId, ok: true, data: buf });
+        socket.compress(false).emit('watch_party_range_response', { reqId, ok: true, data: buf });
       } catch (_) {
-        socket.emit('watch_party_range_response', { reqId, ok: false });
+        socket.compress(false).emit('watch_party_range_response', { reqId, ok: false });
       }
     };
 
@@ -1212,6 +1373,105 @@ export default function WatchPartyModal({
       });
     };
 
+    const onMirrorSignal = async ({ roomId: mRoom, fromSocketId, type, signal }) => {
+      if (!mRoom || canonicalWatchRoomId(mRoom) !== normalizedRoomId) return;
+      if (!fromSocketId || fromSocketId === socket.id) return;
+
+      try {
+        if (type === 'request_mirror') {
+          const vidEl = htmlVideoRef.current;
+          const lf = localFileRef.current;
+          if (!vidEl || !lf?.file) return;
+          const capFn = vidEl.captureStream || vidEl.mozCaptureStream;
+          if (typeof capFn !== 'function') return;
+          const captured = capFn.call(vidEl);
+          if (!captured || captured.getTracks().length === 0) return;
+
+          const oldPc = mirrorPeersRef.current.get(fromSocketId);
+          if (oldPc) { try { oldPc.close(); } catch (_) {} }
+          const pc = new RTCPeerConnection(WATCH_RTC_CONFIG);
+          mirrorPeersRef.current.set(fromSocketId, pc);
+          captured.getTracks().forEach((track) => {
+            try { pc.addTrack(track, captured); } catch (_) {}
+          });
+          pc.onicecandidate = (evt) => {
+            if (evt.candidate && socket.connected) {
+              socket.emit('watch_party_mirror_signal', {
+                roomId: normalizedRoomId,
+                toSocketId: fromSocketId,
+                type: 'candidate',
+                signal: evt.candidate
+              });
+            }
+          };
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          socket.emit('watch_party_mirror_signal', {
+            roomId: normalizedRoomId,
+            toSocketId: fromSocketId,
+            type: 'offer',
+            signal: pc.localDescription
+          });
+          return;
+        }
+
+        let pc = mirrorPeersRef.current.get(fromSocketId);
+        if (type === 'offer' && signal) {
+          if (pc) { try { pc.close(); } catch (_) {} }
+          pc = new RTCPeerConnection(WATCH_RTC_CONFIG);
+          mirrorPeersRef.current.set(fromSocketId, pc);
+          pc.ontrack = (evt) => {
+            const stream = evt.streams?.[0] || new MediaStream([evt.track]);
+            setRemoteMirrorStream(stream);
+            setIsMediaBuffering(false);
+            setPartnerLocalNotice('');
+            setSyncBanner('Live mirror stream active!');
+          };
+          pc.onicecandidate = (evt) => {
+            if (evt.candidate && socket.connected) {
+              socket.emit('watch_party_mirror_signal', {
+                roomId: normalizedRoomId,
+                toSocketId: fromSocketId,
+                type: 'candidate',
+                signal: evt.candidate
+              });
+            }
+          };
+          await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          const q = mirrorPendingIceRef.current.get(fromSocketId) || [];
+          while (q.length > 0) {
+            const cand = q.shift();
+            try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+          }
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          socket.emit('watch_party_mirror_signal', {
+            roomId: normalizedRoomId,
+            toSocketId: fromSocketId,
+            type: 'answer',
+            signal: pc.localDescription
+          });
+        } else if (type === 'answer' && signal && pc) {
+          if (pc.signalingState === 'have-local-offer') {
+            await pc.setRemoteDescription(new RTCSessionDescription(signal));
+            const q = mirrorPendingIceRef.current.get(fromSocketId) || [];
+            while (q.length > 0) {
+              const cand = q.shift();
+              try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+            }
+          }
+        } else if (type === 'candidate' && signal) {
+          if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+            try { await pc.addIceCandidate(new RTCIceCandidate(signal)); } catch (_) {}
+          } else {
+            const q = mirrorPendingIceRef.current.get(fromSocketId) || [];
+            q.push(signal);
+            mirrorPendingIceRef.current.set(fromSocketId, q);
+          }
+        }
+      } catch (_) {}
+    };
+
     const onReactionBurst = (evt) => {
       if (!evt || canonicalWatchRoomId(evt.roomId) !== normalizedRoomId) return;
       const item = {
@@ -1240,6 +1500,7 @@ export default function WatchPartyModal({
     socket.on('watch_party_local_stream', onLocalStreamAvailable);
     socket.on('watch_party_range_request', onRangeRequest);
     socket.on('watch_party_cam_frame', onCamFrame);
+    socket.on('watch_party_mirror_signal', onMirrorSignal);
     socket.on('watch_party_reaction_burst', onReactionBurst);
 
     return () => {
@@ -1251,12 +1512,14 @@ export default function WatchPartyModal({
       socket.off('watch_party_local_stream', onLocalStreamAvailable);
       socket.off('watch_party_range_request', onRangeRequest);
       socket.off('watch_party_cam_frame', onCamFrame);
+      socket.off('watch_party_mirror_signal', onMirrorSignal);
       socket.off('watch_party_reaction_burst', onReactionBurst);
       closeAllRtcPeers();
+      closeAllMirrorPeers();
       clearLocalGalleryFile();
       socket.emit('watch_party_leave', { roomId: normalizedRoomId });
     };
-  }, [isOpen, socket, normalizedRoomId, ensureRtcPeer, reconcileRtcPeers, closeAllRtcPeers, clearLocalGalleryFile, destroyYtPlayer, revokeLocalBlob]);
+  }, [isOpen, socket, normalizedRoomId, ensureRtcPeer, reconcileRtcPeers, closeAllRtcPeers, closeAllMirrorPeers, clearLocalGalleryFile, destroyHls, destroyYtPlayer, revokeLocalBlob]);
 
   // 2. Initialize YouTube IFrame Player lazily when sourceKind is YouTube
   useEffect(() => {
@@ -1401,9 +1664,48 @@ export default function WatchPartyModal({
     }
   }, [isOpen, destroyYtPlayer]);
 
+  // 2.5. Lazy HLS (.m3u8) attachment on non-Safari browsers
+  useEffect(() => {
+    destroyHls();
+    if (!isOpen || sourceKind !== 'video' || !mediaUrl || !isHlsStreamUrl(mediaUrl)) return;
+    const htmlEl = htmlVideoRef.current;
+    if (!htmlEl) return;
+    if (htmlEl.canPlayType && htmlEl.canPlayType('application/vnd.apple.mpegurl')) {
+      return; // Native HLS (Safari / iOS)
+    }
+
+    let cancelled = false;
+    loadHlsJs()
+      .then((Hls) => {
+        if (cancelled || !htmlVideoRef.current || !Hls?.isSupported?.()) return;
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        hlsInstanceRef.current = hls;
+        hls.loadSource(mediaUrl);
+        hls.attachMedia(htmlVideoRef.current);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          setIsMediaBuffering(false);
+          if (isPlayingRef.current) {
+            htmlVideoRef.current?.play()?.catch(() => {});
+          }
+        });
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (data?.fatal) {
+            setSourceKind('iframe');
+            setIsMediaBuffering(false);
+          }
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      destroyHls();
+    };
+  }, [isOpen, sourceKind, mediaUrl, destroyHls]);
+
   // 3. Lightweight playback progress ticker + passive drift guard (YouTube + HTML5 Video)
   useEffect(() => {
-    if (!isOpen || (!videoId && !mediaUrl)) return;
+    if (!isOpen || (!videoId && !mediaUrl && !remoteMirrorStream)) return;
     const timer = setInterval(() => {
       if (isSeeking) return;
       const player = playerRef.current;
@@ -1424,27 +1726,37 @@ export default function WatchPartyModal({
             player.seekTo?.(expected, true);
           }
         }
-      } else if ((sourceKindRef.current === 'video' || sourceKindRef.current === 'local') && htmlEl) {
-        const t = Number(htmlEl.currentTime || 0);
-        const dur = Number.isFinite(htmlEl.duration) ? htmlEl.duration : 0;
-        setCurrentSec(t);
-        if (dur > 0) setDurationSec(dur);
+      } else if ((sourceKindRef.current === 'video' || sourceKindRef.current === 'local') && htmlEl && !remoteMirrorStream) {
+        if (htmlEl.readyState >= 1) {
+          const t = Number(htmlEl.currentTime || 0);
+          const dur = Number.isFinite(htmlEl.duration) ? htmlEl.duration : 0;
+          setCurrentSec(t);
+          if (dur > 0) setDurationSec(dur);
 
-        const auth = lastRemoteStateRef.current;
-        if (auth && auth.isPlaying && Date.now() > remoteSyncBlockUntilRef.current + 1200) {
-          const expected = Number(auth.positionSec || 0) +
-            (Math.max(0, (Date.now() + clockOffsetMsRef.current - auth.serverNowMs) / 1000)) * (auth.playbackRate || 1);
-          if (Math.abs(t - expected) > 1.35) {
-            remoteSyncBlockUntilRef.current = Date.now() + 700;
-            try { htmlEl.currentTime = expected; } catch (_) {}
+          const auth = lastRemoteStateRef.current;
+          // Only drift-correct once video has buffered frames; never seek while buffering or readyState < 3
+          if (
+            auth &&
+            auth.isPlaying &&
+            htmlEl.readyState >= 3 &&
+            !htmlEl.paused &&
+            !htmlEl.seeking &&
+            Date.now() > remoteSyncBlockUntilRef.current + 1200
+          ) {
+            const expected = Number(auth.positionSec || 0) +
+              (Math.max(0, (Date.now() + clockOffsetMsRef.current - auth.serverNowMs) / 1000)) * (auth.playbackRate || 1);
+            if (Math.abs(t - expected) > 1.35 && (!dur || expected < dur - 0.5)) {
+              remoteSyncBlockUntilRef.current = Date.now() + 700;
+              try { htmlEl.currentTime = expected; } catch (_) {}
+            }
           }
         }
-      } else if (isPlayingRef.current) {
+      } else if (isPlayingRef.current && sourceKindRef.current === 'iframe') {
         setCurrentSec((prev) => prev + playbackRateRef.current * 0.5);
       }
     }, 500);
     return () => clearInterval(timer);
-  }, [isOpen, videoId, mediaUrl, ytReady, isSeeking]);
+  }, [isOpen, videoId, mediaUrl, remoteMirrorStream, ytReady, isSeeking]);
 
   const syncTracksWithAllPeers = useCallback(async () => {
     for (const [sid, pc] of rtcPeersRef.current.entries()) {
@@ -1564,12 +1876,17 @@ export default function WatchPartyModal({
       });
     } else {
       destroyYtPlayer();
+      destroyHls();
+      closeAllMirrorPeers();
+      clearLocalGalleryFile();
+      revokeLocalBlob();
       setSourceKind(resolved.kind);
       setVideoId('');
       setMediaUrl(resolved.mediaUrl);
       setMediaTitle(resolved.title || 'Web Video');
       setDurationSec(0);
       setCurrentSec(0);
+      setIsMediaBuffering(resolved.kind === 'video');
       setIsPlaying(true);
       emitWatchCommand('load', {
         sourceKind: resolved.kind,
@@ -1583,18 +1900,47 @@ export default function WatchPartyModal({
     setSyncBanner('Loaded & synced with room!');
   };
 
+  const requestMirrorFallback = useCallback(() => {
+    const ownerSid = localStreamOwnerRef.current;
+    const curUrl = mediaUrlRef.current;
+    if (!socket?.connected || !normalizedRoomId || !ownerSid || localBlobUrlRef.current) return false;
+    if (mirrorRequestedForUrlRef.current === curUrl) return false;
+    mirrorRequestedForUrlRef.current = curUrl;
+    socket.emit('watch_party_mirror_signal', {
+      roomId: normalizedRoomId,
+      toSocketId: ownerSid,
+      type: 'request_mirror'
+    });
+    setSyncBanner('Switching to Live Mirror stream...');
+    return true;
+  }, [socket, normalizedRoomId]);
+
   const handlePickGalleryFile = (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    destroyHls();
+    closeAllMirrorPeers();
     clearLocalGalleryFile();
     revokeLocalBlob();
     destroyYtPlayer();
     const blobUrl = URL.createObjectURL(file);
     localBlobUrlRef.current = blobUrl;
+    localStreamOwnerRef.current = '';
+    pendingHtmlSyncRef.current = null;
+    mirrorRequestedForUrlRef.current = '';
 
     const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
-    const inferredMime = file.type || (ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4');
+    const extMimeMap = {
+      mp4: 'video/mp4',
+      m4v: 'video/mp4',
+      webm: 'video/webm',
+      mov: 'video/quicktime',
+      mkv: 'video/x-matroska',
+      ogv: 'video/ogg',
+      avi: 'video/x-msvideo'
+    };
+    const inferredMime = file.type || extMimeMap[ext] || 'video/mp4';
     const fileId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     localFileRef.current = {
       file,
@@ -1610,6 +1956,7 @@ export default function WatchPartyModal({
     setAutoplayMuted(false);
     setPartnerLocalNotice('');
     setUrlInput('');
+    setIsMediaBuffering(false);
     setSourceKind('local');
     setVideoId('');
     setMediaUrl(blobUrl);
@@ -1618,14 +1965,6 @@ export default function WatchPartyModal({
     setCurrentSec(0);
     setIsPlaying(true);
     remoteSyncBlockUntilRef.current = Date.now() + 1400;
-    emitWatchCommand('load', {
-      sourceKind: 'local',
-      videoId: '',
-      mediaUrl: '',
-      videoTitle: file.name || 'Device Video',
-      positionSec: 0,
-      isPlaying: true
-    });
 
     if (socket?.connected && normalizedRoomId) {
       socket.emit('watch_party_register_stream', {
@@ -1633,10 +1972,13 @@ export default function WatchPartyModal({
         fileId,
         name: file.name || 'Device Video',
         mimeType: inferredMime,
-        size: Number(file.size || 0)
+        size: Number(file.size || 0),
+        isPlaying: true
       }, (res) => {
         if (res?.ok) {
           setSyncBanner(`Streaming "${file.name}" live to room!`);
+        } else {
+          setSyncBanner(`Playing locally: ${file.name}`);
         }
       });
     } else {
@@ -1651,7 +1993,7 @@ export default function WatchPartyModal({
     const activeKind = sourceKindRef.current;
     const pos = activeKind === 'youtube'
       ? (player?.getCurrentTime?.() ?? currentSec)
-      : ((activeKind === 'video' || activeKind === 'local') && htmlEl ? (htmlEl.currentTime || 0) : currentSec);
+      : ((activeKind === 'video' || activeKind === 'local') && htmlEl && !remoteMirrorStreamRef.current ? (htmlEl.currentTime || 0) : currentSec);
 
     remoteSyncBlockUntilRef.current = Date.now() + 1200;
     try {
@@ -1691,7 +2033,7 @@ export default function WatchPartyModal({
     const activeKind = sourceKindRef.current;
     const base = activeKind === 'youtube'
       ? (player?.getCurrentTime?.() ?? currentSec)
-      : ((activeKind === 'video' || activeKind === 'local') && htmlEl ? (htmlEl.currentTime || 0) : currentSec);
+      : ((activeKind === 'video' || activeKind === 'local') && htmlEl && !remoteMirrorStreamRef.current ? (htmlEl.currentTime || 0) : currentSec);
     const nextPos = Math.max(0, durationSec > 0 ? Math.min(durationSec, base + deltaSec) : base + deltaSec);
     remoteSyncBlockUntilRef.current = Date.now() + 1200;
     try {
@@ -1897,7 +2239,7 @@ export default function WatchPartyModal({
   if (!isOpen || typeof document === 'undefined') return null;
 
   const activeArItem = AR_BADGES[selectedArIdx] || AR_BADGES[0];
-  const hasMedia = Boolean(videoId || mediaUrl);
+  const hasMedia = Boolean(videoId || mediaUrl || remoteMirrorStream);
   const shouldCssRotateLandscape = isFullscreen && isForceLandscape && isViewportPortrait;
 
   const seekToVal = (val) => {
@@ -2314,6 +2656,19 @@ export default function WatchPartyModal({
         <div
           ref={stageContainerRef}
           onClick={() => {
+            if (autoplayMuted) {
+              try {
+                if (sourceKindRef.current === 'youtube') {
+                  playerRef.current?.unMute?.();
+                  playerRef.current?.playVideo?.();
+                } else if (htmlVideoRef.current) {
+                  htmlVideoRef.current.muted = false;
+                  htmlVideoRef.current.volume = 1;
+                  htmlVideoRef.current.play().catch(() => {});
+                }
+                setAutoplayMuted(false);
+              } catch (_) {}
+            }
             if (isFullscreen) {
               setShowFsControls((v) => !v);
             }
@@ -2394,25 +2749,14 @@ export default function WatchPartyModal({
                 </div>
               )}
             </>
-          ) : (sourceKind === 'video' || sourceKind === 'local') && mediaUrl ? (
+          ) : remoteMirrorStream ? (
             <video
-              ref={htmlVideoRef}
-              key={mediaUrl}
-              src={mediaUrl}
-              playsInline
-              autoPlay
-              controls={false}
-              preload={dataSaver ? 'metadata' : 'auto'}
-              onLoadedMetadata={(e) => {
-                const el = e.currentTarget;
-                const dur = Number.isFinite(el.duration) ? el.duration : 0;
-                if (dur > 0) setDurationSec(dur);
-                if (typeof playbackRateRef.current === 'number') {
-                  el.playbackRate = playbackRateRef.current;
-                }
-                if (lastRemoteStateRef.current) {
-                  applyRemoteState(lastRemoteStateRef.current, true);
-                } else if (isPlayingRef.current && el.paused) {
+              ref={(el) => {
+                htmlVideoRef.current = el;
+                if (el && el.srcObject !== remoteMirrorStream) {
+                  el.srcObject = remoteMirrorStream;
+                  el.muted = false;
+                  el.volume = 1;
                   el.play().catch(() => {
                     el.muted = true;
                     setAutoplayMuted(true);
@@ -2420,30 +2764,9 @@ export default function WatchPartyModal({
                   });
                 }
               }}
-              onPlay={(e) => {
-                if (Date.now() < remoteSyncBlockUntilRef.current) return;
-                setIsPlaying(true);
-                emitWatchCommand('play', { isPlaying: true, positionSec: e.currentTarget.currentTime || 0 });
-              }}
-              onPause={(e) => {
-                if (Date.now() < remoteSyncBlockUntilRef.current) return;
-                setIsPlaying(false);
-                emitWatchCommand('pause', { isPlaying: false, positionSec: e.currentTarget.currentTime || 0 });
-              }}
-              onSeeked={(e) => {
-                if (Date.now() < remoteSyncBlockUntilRef.current) return;
-                emitWatchCommand('seek', { positionSec: e.currentTarget.currentTime || 0, isPlaying: !e.currentTarget.paused });
-              }}
-              onError={() => {
-                // If an external website URL isn't a raw stream file, seamlessly switch to embedded iframe player
-                if (sourceKindRef.current === 'video' && /^https?:\/\//i.test(mediaUrlRef.current)) {
-                  setSourceKind('iframe');
-                } else if (sourceKindRef.current === 'local' && !localBlobUrlRef.current) {
-                  setPartnerLocalNotice('Stream paused or video codec unsupported — ask partner to replay or tap Pick File.');
-                } else {
-                  setUrlError('Video format not supported on this browser. Try MP4/WebM or YouTube link.');
-                }
-              }}
+              autoPlay
+              playsInline
+              controls={false}
               style={{
                 width: '100%',
                 height: '100%',
@@ -2451,6 +2774,140 @@ export default function WatchPartyModal({
                 background: '#000'
               }}
             />
+          ) : (sourceKind === 'video' || sourceKind === 'local') && mediaUrl ? (
+            <>
+              <video
+                ref={htmlVideoRef}
+                key={mediaUrl}
+                src={
+                  isHlsStreamUrl(mediaUrl) &&
+                  !(typeof document !== 'undefined' && document.createElement('video').canPlayType('application/vnd.apple.mpegurl'))
+                    ? undefined
+                    : mediaUrl
+                }
+                playsInline
+                autoPlay
+                controls={false}
+                preload="auto"
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  const dur = Number.isFinite(el.duration) ? el.duration : 0;
+                  if (dur > 0) setDurationSec(dur);
+                  if (typeof playbackRateRef.current === 'number') {
+                    el.playbackRate = playbackRateRef.current;
+                  }
+                  const targetState = pendingHtmlSyncRef.current || lastRemoteStateRef.current;
+                  if (targetState) {
+                    applyRemoteState(targetState, true);
+                  } else if (isPlayingRef.current && el.paused) {
+                    el.muted = false;
+                    el.volume = 1;
+                    el.play().catch(() => {
+                      el.muted = true;
+                      setAutoplayMuted(true);
+                      el.play().catch(() => {});
+                    });
+                  }
+                }}
+                onLoadedData={(e) => {
+                  const el = e.currentTarget;
+                  if (el.videoWidth > 0 && el.videoHeight > 0) {
+                    setIsMediaBuffering(false);
+                    if (codecWatchTimerRef.current) {
+                      clearTimeout(codecWatchTimerRef.current);
+                      codecWatchTimerRef.current = null;
+                    }
+                  } else if (sourceKindRef.current === 'local' && !localBlobUrlRef.current) {
+                    if (codecWatchTimerRef.current) clearTimeout(codecWatchTimerRef.current);
+                    codecWatchTimerRef.current = setTimeout(() => {
+                      const curEl = htmlVideoRef.current;
+                      if (curEl && curEl.videoWidth === 0 && curEl.videoHeight === 0) {
+                        requestMirrorFallback();
+                      }
+                    }, 2200);
+                  }
+                }}
+                onCanPlay={(e) => {
+                  const el = e.currentTarget;
+                  setIsMediaBuffering(false);
+                  if (el.videoWidth > 0 && codecWatchTimerRef.current) {
+                    clearTimeout(codecWatchTimerRef.current);
+                    codecWatchTimerRef.current = null;
+                  }
+                  if (pendingHtmlSyncRef.current) {
+                    applyRemoteState(pendingHtmlSyncRef.current, true);
+                  }
+                }}
+                onWaiting={() => {
+                  setIsMediaBuffering(true);
+                }}
+                onPlaying={() => {
+                  setIsMediaBuffering(false);
+                  setPartnerLocalNotice('');
+                }}
+                onPlay={(e) => {
+                  setIsMediaBuffering(false);
+                  if (Date.now() < remoteSyncBlockUntilRef.current) return;
+                  setIsPlaying(true);
+                  emitWatchCommand('play', { isPlaying: true, positionSec: e.currentTarget.currentTime || 0 });
+                }}
+                onPause={(e) => {
+                  if (Date.now() < remoteSyncBlockUntilRef.current) return;
+                  setIsPlaying(false);
+                  emitWatchCommand('pause', { isPlaying: false, positionSec: e.currentTarget.currentTime || 0 });
+                }}
+                onSeeked={(e) => {
+                  if (Date.now() < remoteSyncBlockUntilRef.current) return;
+                  emitWatchCommand('seek', { positionSec: e.currentTarget.currentTime || 0, isPlaying: !e.currentTarget.paused });
+                }}
+                onError={() => {
+                  // If an external website URL isn't a raw stream file, seamlessly switch to embedded iframe player
+                  if (sourceKindRef.current === 'video' && isHlsStreamUrl(mediaUrlRef.current)) {
+                    if (!hlsInstanceRef.current) {
+                      setIsMediaBuffering(false);
+                      setSourceKind('iframe');
+                    }
+                  } else if (sourceKindRef.current === 'video' && /^https?:\/\//i.test(mediaUrlRef.current)) {
+                    setIsMediaBuffering(false);
+                    setSourceKind('iframe');
+                  } else if (sourceKindRef.current === 'local' && !localBlobUrlRef.current) {
+                    const switched = requestMirrorFallback();
+                    if (!switched) {
+                      setIsMediaBuffering(false);
+                      setPartnerLocalNotice('Stream paused or video codec unsupported — ask partner to replay or tap Pick File.');
+                    }
+                  } else {
+                    setIsMediaBuffering(false);
+                    setUrlError('Video format not supported on this browser. Try MP4/WebM or YouTube link.');
+                  }
+                }}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'contain',
+                  background: '#000'
+                }}
+              />
+              {isMediaBuffering && !partnerLocalNotice && (
+                <div style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 22,
+                  padding: '8px 14px',
+                  borderRadius: '14px',
+                  background: 'rgba(0,0,0,0.75)',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  color: '#e2e8f0',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  pointerEvents: 'none'
+                }}>
+                  ⏳ Buffering video...
+                </div>
+              )}
+            </>
           ) : sourceKind === 'iframe' && mediaUrl ? (
             <div style={{ position: 'relative', width: '100%', height: '100%' }}>
               <iframe
