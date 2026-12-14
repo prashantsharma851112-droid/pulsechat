@@ -4826,7 +4826,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </div>
       </div>
 
-      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Synced, Watch) */}
+      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Watch, Synced) */}
       {!isArchivedView && (
       <nav
         className="sidebar-tabs sidebar-bottom-nav"
@@ -4864,15 +4864,15 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             badge: 0
           },
           {
-            key: 'synced',
-            label: 'Synced',
-            Icon: UserCheck,
-            badge: 0
-          },
-          {
             key: 'watch',
             label: 'Watch',
             Icon: Tv,
+            badge: 0
+          },
+          {
+            key: 'synced',
+            label: 'Synced',
+            Icon: UserCheck,
             badge: 0
           }
         ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
