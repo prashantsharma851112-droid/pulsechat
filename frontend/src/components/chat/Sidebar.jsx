@@ -4864,6 +4864,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           }
         ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
           const isActive = activeTab === key;
+          const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
+          const themeIconColor = isCustomTheme ? 'var(--accent)' : 'var(--text-main)';
           return (
             <button
               key={key}
@@ -4881,7 +4883,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 minWidth: 0,
                 padding: '2px 2px',
                 background: 'transparent',
-                color: isActive ? 'var(--text-main)' : 'var(--text-muted)',
+                color: themeIconColor,
                 border: 'none',
                 display: 'flex',
                 flexDirection: 'column',
@@ -4899,11 +4901,16 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 justifyContent: 'center',
                 padding: '4px 14px',
                 borderRadius: '999px',
-                background: isActive ? 'color-mix(in srgb, var(--accent) 24%, transparent)' : 'transparent',
-                color: isActive ? 'var(--accent)' : 'var(--text-muted)',
-                transition: 'background 0.16s ease, color 0.16s ease'
+                background: isActive
+                  ? (isCustomTheme
+                    ? 'color-mix(in srgb, var(--accent) 22%, transparent)'
+                    : 'color-mix(in srgb, var(--text-main) 14%, transparent)')
+                  : 'transparent',
+                color: themeIconColor,
+                opacity: isActive ? 1 : 0.72,
+                transition: 'background 0.16s ease, color 0.16s ease, opacity 0.16s ease'
               }}>
-                <Icon size={20} strokeWidth={isActive ? 2.4 : 1.9} />
+                <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
                 {badge > 0 && (
                   <span
                     className={badgeClass || undefined}
@@ -4935,7 +4942,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 fontWeight: isActive ? 700 : 500,
                 lineHeight: 1.1,
                 letterSpacing: '0.01em',
-                color: isActive ? 'var(--text-main)' : 'var(--text-muted)',
+                color: isActive ? themeIconColor : 'var(--text-muted)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
