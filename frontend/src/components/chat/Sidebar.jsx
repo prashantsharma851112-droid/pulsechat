@@ -4141,21 +4141,42 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* WhatsApp-Style Search Input (Shown only on Chats & Groups tabs) */}
-      {(activeTab === 'chats' || activeTab === 'groups') && (
-        <div style={{ padding: '0.65rem 1rem', background: 'var(--bg-sidebar)' }}>
-          <div style={{ position: 'relative' }}>
-            <Search size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder={isArchivedView ? "Search archived chats..." : "Search or start new chat..."}
-              className="form-input input-with-icon"
-              style={{ borderRadius: '24px', fontSize: '0.92rem', paddingBlock: '0.65rem' }}
-            />
+      {(activeTab === 'chats' || activeTab === 'groups') && (() => {
+        const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
+        return (
+          <div style={{ padding: '0.65rem 1rem', background: 'var(--bg-sidebar)' }}>
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={18}
+                style={{
+                  position: 'absolute',
+                  left: '14px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: isCustomTheme ? 'var(--accent)' : 'var(--text-main)',
+                  opacity: isCustomTheme ? 0.92 : 0.7,
+                  transition: 'color 0.16s ease'
+                }}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder={isArchivedView ? "Search archived chats..." : "Search or start new chat..."}
+                className="form-input input-with-icon"
+                style={{
+                  borderRadius: '24px',
+                  fontSize: '0.92rem',
+                  paddingBlock: '0.65rem',
+                  borderColor: isCustomTheme ? 'color-mix(in srgb, var(--accent) 42%, var(--border))' : 'var(--border)',
+                  background: isCustomTheme ? 'color-mix(in srgb, var(--accent) 8%, var(--bg-card))' : 'var(--bg-card)',
+                  color: 'var(--text-main)'
+                }}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* WhatsApp-Style Archived Row — positioned right below Search Input */}
       {!isArchivedView && totalArchivedCount > 0 && (activeTab === 'chats' || activeTab === 'groups') && (
