@@ -1,7 +1,8 @@
 import React, { useState, useContext, useEffect, useCallback, useMemo, useRef, useDeferredValue, startTransition } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
-import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, UserCheck, MessageCircle, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X } from 'lucide-react';
+import { ThemeContext } from '../../context/ThemeContext';
+import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, UserCheck, MessageCircle, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X, Heart } from 'lucide-react';
 import FriendsTab from './FriendsTab';
 import { useBackHandler } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
@@ -529,6 +530,7 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
 export default function Sidebar({ activeChat, setActiveChat, openProfileModal, openSettingsModal, onOpenFullDp }) {
   const { user, logout, token, savedAccounts, switchAccount, addAccount, removeSavedAccount, blockUser } = useContext(AuthContext);
   const { socket, onlineUsers, typingMap, lastNotification, vibeAuras } = useContext(SocketContext);
+  const { theme } = useContext(ThemeContext) || {};
   const { currentTrack: appMusicTrack, isPlaying: isAppMusicPlaying, togglePlayPause: toggleAppMusic, playTrack: playAppMusicTrack } = useAppMusic();
   const currentUid = user?.id || user?._id || getCachedUser()?.id || getCachedUser()?._id;
 
@@ -3974,9 +3976,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <Tv size={16} />
           </button>
 
-          {/* Topbar Instagram-style Activity Notifications Button */}
+          {/* Topbar Instagram-style Heart Notifications Button */}
           {(() => {
             const totalNotifBadge = (pendingRequestsCount || 0) + (unreadNotifCount || 0);
+            const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
             return (
               <button
                 onClick={() => {
@@ -3991,45 +3994,35 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                   width: '34px',
                   height: '34px',
                   borderRadius: '50%',
-                  background: totalNotifBadge > 0
-                    ? 'linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(236, 72, 153, 0.2))'
-                    : 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(239, 68, 68, 0.14))',
-                  border: totalNotifBadge > 0
-                    ? '1px solid rgba(244, 63, 94, 0.45)'
-                    : '1px solid rgba(245, 158, 11, 0.35)',
-                  color: totalNotifBadge > 0 ? '#fb7185' : '#f59e0b',
+                  background: 'transparent',
+                  border: 'none',
+                  color: isCustomTheme ? 'var(--accent)' : 'var(--text-main)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  transition: 'all 0.2s ease',
+                  transition: 'transform 0.15s ease',
                   cursor: 'pointer',
-                  flexShrink: 0
+                  flexShrink: 0,
+                  padding: 0
                 }}
                 onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
                 onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
               >
-                <Bell size={16} />
+                <Heart size={21} strokeWidth={2} />
                 {totalNotifBadge > 0 && (
-                  <span style={{
-                    position: 'absolute',
-                    top: '-3px',
-                    right: '-3px',
-                    minWidth: '16px',
-                    height: '16px',
-                    padding: '0 4px',
-                    borderRadius: '999px',
-                    background: '#ef4444',
-                    color: '#fff',
-                    fontSize: '0.62rem',
-                    fontWeight: 800,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    lineHeight: 1,
-                    border: '1.5px solid var(--bg-sidebar)'
-                  }}>
-                    {totalNotifBadge > 99 ? '99+' : totalNotifBadge}
-                  </span>
+                  <span
+                    aria-label={`${totalNotifBadge} unread notifications`}
+                    style={{
+                      position: 'absolute',
+                      top: '5px',
+                      right: '4px',
+                      width: '8px',
+                      height: '8px',
+                      borderRadius: '50%',
+                      background: '#ff3040',
+                      border: '1.5px solid var(--bg-sidebar)'
+                    }}
+                  />
                 )}
               </button>
             );
