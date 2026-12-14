@@ -1198,8 +1198,8 @@ input, textarea {
 
 .bottom-floating-actions {
   position: fixed !important;
-  bottom: calc(24px + env(safe-area-inset-bottom, 0px)) !important;
-  right: 24px !important;
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
+  right: 18px !important;
   z-index: 999 !important;
   display: flex;
   flex-direction: column;
@@ -1214,8 +1214,8 @@ input, textarea {
   }
   .bottom-floating-actions {
     position: absolute !important;
-    bottom: 24px !important;
-    right: 20px !important;
+    bottom: 80px !important;
+    right: 18px !important;
   }
 }
 
@@ -1238,7 +1238,7 @@ input, textarea {
     height: 100dvh !important;
     position: relative !important;
     border-right: none !important;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: 0;
   }
 
   .chat-window-container {
@@ -2887,6 +2887,21 @@ input, textarea {
   box-shadow: 0 -4px 16px rgba(250, 204, 21, 0.85), inset 0 2px 6px rgba(255, 255, 255, 0.75);
   animation: liquidCircleSlowFill 5.8s cubic-bezier(0.42, 0, 0.58, 1) infinite;
   animation-delay: -2.4s;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+.pulse-circle-liquid-watch-body {
+  position: absolute;
+  left: -25%;
+  right: -25%;
+  bottom: -6%;
+  height: 125%;
+  background: linear-gradient(180deg, #ffe4e6 0%, #fb7185 28%, #f43f5e 62%, #be123c 100%);
+  border-radius: 42% 42% 0 0 / 14px 14px 0 0;
+  box-shadow: 0 -4px 16px rgba(244, 63, 94, 0.85), inset 0 2px 6px rgba(255, 255, 255, 0.75);
+  animation: liquidCircleSlowFill 5.8s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  animation-delay: -1.2s;
   transform-origin: center bottom;
   will-change: transform, opacity;
 }

@@ -3947,34 +3947,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </div>
         </div>
 
-        {/* Topbar Actions: Watch Party + Hub (Mini-Games) + 3-Dot More Menu */}
+        {/* Topbar Actions: Heart Notifications + 3-Dot More Menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-
-          {/* Topbar Watch Party (Synced Mini-Theater) Button next to Game Button */}
-          <button
-            type="button"
-            onClick={() => setShowWatchPartyModal(true)}
-            title="Pulse Watch Party (Watch Together)"
-            className="icon-btn-ghost"
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(168, 85, 247, 0.2))',
-              border: '1px solid rgba(244, 63, 94, 0.45)',
-              color: '#fb7185',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'all 0.2s ease',
-              cursor: 'pointer',
-              flexShrink: 0
-            }}
-            onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.08)'}
-            onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-          >
-            <Tv size={16} />
-          </button>
 
           {/* Topbar Instagram-style Heart Notifications Button */}
           {(() => {
@@ -4144,117 +4118,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         />
       )}
 
-      {/* 5 Icon-Only Navigation Tabs: Chats, Groups, Games, Synced, Requests (Sticky at top while scrolling page like Instagram) */}
-      {!isArchivedView && (
-      <div
-        className="sidebar-tabs"
-        style={{
-          display: 'flex',
-          borderBottom: '2px solid var(--border)',
-          background: 'var(--bg-sidebar)',
-          touchAction: 'pan-y',
-          position: 'sticky',
-          top: 0,
-          paddingTop: 'env(safe-area-inset-top, 0px)',
-          zIndex: 30
-        }}
-      >
-        {[
-          {
-            key: 'chats',
-            label: 'Chats',
-            Icon: MessageCircle,
-            badge: recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0),
-            badgeClass: 'unread-badge'
-          },
-          {
-            key: 'groups',
-            label: 'Groups',
-            Icon: Users,
-            badge: groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0),
-            badgeClass: 'unread-badge'
-          },
-          {
-            key: 'game',
-            label: 'Games',
-            Icon: Gamepad2,
-            badge: 0
-          },
-          {
-            key: 'synced',
-            label: 'Synced',
-            Icon: UserCheck,
-            badge: 0
-          },
-          {
-            key: 'request',
-            label: 'Requests',
-            Icon: UserPlus,
-            badge: pendingRequestsCount || 0,
-            badgeColor: '#ef4444'
-          }
-        ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
-          const isActive = activeTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              title={label}
-              aria-label={label}
-              className={`tab-btn ${isActive ? 'active' : ''}`}
-              onClick={() => {
-                setActiveTab(key);
-                if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
-                  listContainerRef.current.scrollTop = 0;
-                }
-              }}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                padding: '0.78rem 0.25rem',
-                background: 'transparent',
-                color: isActive ? 'var(--accent)' : 'var(--text-muted)',
-                borderBottom: isActive ? '3px solid var(--accent)' : '3px solid transparent',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                position: 'relative',
-                cursor: 'pointer'
-              }}
-            >
-              <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
-                {badge > 0 && (
-                  <span
-                    className={badgeClass || undefined}
-                    style={{
-                      position: 'absolute',
-                      top: '-7px',
-                      right: '-11px',
-                      minWidth: '17px',
-                      height: '17px',
-                      padding: '0 4px',
-                      borderRadius: '999px',
-                      background: badgeColor || undefined,
-                      color: '#fff',
-                      fontSize: '0.65rem',
-                      fontWeight: 700,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      lineHeight: 1
-                    }}
-                  >
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      )}
-
       {/* Offline Indicator Banner — only shows "Offline mode · Waiting for network" */}
       {!isOnline && (
         <div style={{
@@ -4388,7 +4251,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* Active Tab Content Panel inside Unified Scroller */}
-      <div style={{ padding: '0.4rem 0.4rem calc(92px + env(safe-area-inset-bottom, 0px)) 0.4rem' }}>
+      <div style={{ padding: '0.4rem 0.4rem calc(196px + env(safe-area-inset-bottom, 0px)) 0.4rem' }}>
 
         {/* SEARCH RESULTS — shown when user types in search box (works offline too) */}
         {searchQuery.trim().length > 0 ? (
@@ -4949,7 +4812,144 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </div>
       </div>
 
-      {/* Attractive Round Floating Neon Vibe & Aura Button (Fixed in place, never scrolls) */}
+      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Synced, Requests) */}
+      {!isArchivedView && (
+      <nav
+        className="sidebar-tabs sidebar-bottom-nav"
+        aria-label="Primary Navigation"
+        style={{
+          display: 'flex',
+          alignItems: 'stretch',
+          borderTop: '1px solid var(--border)',
+          borderBottom: 'none',
+          background: 'var(--bg-sidebar)',
+          padding: '6px 4px calc(7px + env(safe-area-inset-bottom, 0px)) 4px',
+          flexShrink: 0,
+          zIndex: 40
+        }}
+      >
+        {[
+          {
+            key: 'chats',
+            label: 'Chats',
+            Icon: MessageCircle,
+            badge: recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0),
+            badgeClass: 'unread-badge'
+          },
+          {
+            key: 'groups',
+            label: 'Groups',
+            Icon: Users,
+            badge: groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0),
+            badgeClass: 'unread-badge'
+          },
+          {
+            key: 'game',
+            label: 'Games',
+            Icon: Gamepad2,
+            badge: 0
+          },
+          {
+            key: 'synced',
+            label: 'Synced',
+            Icon: UserCheck,
+            badge: 0
+          },
+          {
+            key: 'request',
+            label: 'Requests',
+            Icon: UserPlus,
+            badge: pendingRequestsCount || 0,
+            badgeColor: '#ef4444'
+          }
+        ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
+          const isActive = activeTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              title={label}
+              aria-label={label}
+              onClick={() => {
+                setActiveTab(key);
+                if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
+                  listContainerRef.current.scrollTop = 0;
+                }
+              }}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '2px 2px',
+                background: 'transparent',
+                color: isActive ? 'var(--text-main)' : 'var(--text-muted)',
+                border: 'none',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '3px',
+                position: 'relative',
+                cursor: 'pointer'
+              }}
+            >
+              <span style={{
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '4px 14px',
+                borderRadius: '999px',
+                background: isActive ? 'color-mix(in srgb, var(--accent) 24%, transparent)' : 'transparent',
+                color: isActive ? 'var(--accent)' : 'var(--text-muted)',
+                transition: 'background 0.16s ease, color 0.16s ease'
+              }}>
+                <Icon size={20} strokeWidth={isActive ? 2.4 : 1.9} />
+                {badge > 0 && (
+                  <span
+                    className={badgeClass || undefined}
+                    style={{
+                      position: 'absolute',
+                      top: '-2px',
+                      right: '4px',
+                      minWidth: '16px',
+                      height: '16px',
+                      padding: '0 4px',
+                      borderRadius: '999px',
+                      background: badgeColor || undefined,
+                      color: '#fff',
+                      fontSize: '0.62rem',
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      lineHeight: 1,
+                      border: '1.5px solid var(--bg-sidebar)'
+                    }}
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                )}
+              </span>
+              <span style={{
+                fontSize: '0.68rem',
+                fontWeight: isActive ? 700 : 500,
+                lineHeight: 1.1,
+                letterSpacing: '0.01em',
+                color: isActive ? 'var(--text-main)' : 'var(--text-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: '100%'
+              }}>
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+      )}
+
+      {/* Attractive Round Floating Watch Party, Camera & Music Orbs (Fixed above Bottom Nav) */}
       <div className="bottom-floating-actions">
         {activeTab === 'groups' && (
           <button
@@ -4975,6 +4975,58 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <Users size={20} />
           </button>
         )}
+
+        {/* 3D Attractive Watch Party Orb right above Snap Camera Button */}
+        <button
+          type="button"
+          className="bottom-round-cam-btn"
+          onClick={() => setShowWatchPartyModal(true)}
+          title="Pulse Watch Party (Watch Together)"
+          aria-label="Pulse Watch Party"
+          style={{
+            width: '54px',
+            height: '54px',
+            borderRadius: '50%',
+            overflow: 'hidden',
+            background: 'radial-gradient(circle at 30% 25%, #2b0d17 0%, #16060b 68%, #090305 100%)',
+            border: '2px solid rgba(251, 113, 133, 0.85)',
+            color: '#ffffff',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 18px rgba(244, 63, 94, 0.42), inset 0 2px 4px rgba(255, 255, 255, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.5)',
+            cursor: 'pointer',
+            position: 'relative',
+            padding: 0
+          }}
+        >
+          {/* GPU-composited continuous liquid rose shimmer fill */}
+          <div className="pulse-circle-liquid-layer">
+            <div className="pulse-circle-liquid-watch-body" />
+          </div>
+
+          {/* 3D top spherical glass highlight */}
+          <div style={{
+            position: 'absolute',
+            inset: '1px',
+            borderRadius: '50%',
+            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(0, 0, 0, 0.25) 100%)',
+            pointerEvents: 'none',
+            zIndex: 2
+          }} />
+
+          {/* Centered Watch Party icon with crisp 3D depth */}
+          <div style={{
+            position: 'relative',
+            zIndex: 3,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            filter: 'drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85))'
+          }}>
+            <Tv size={22} color="#ffffff" strokeWidth={2.4} />
+          </div>
+        </button>
 
         {/* 3D Attractive Snap Camera Orb right above Music Button */}
         <button
