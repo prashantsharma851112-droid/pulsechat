@@ -283,6 +283,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   });
   const [isCoupleGameActive, setIsCoupleGameActive] = useState(false);
   const [selectedGame, setSelectedGame] = useState(null); // null = games launcher hub, 'racer' | 'arrow' | 'tapper'
+  const [selectedPlayerId, setSelectedPlayerId] = useState(null);
 
   useBackHandler(() => onClose?.(), !inlineMode);
   useBackHandler(() => setSelectedPlayerId(null), Boolean(selectedPlayerId));
@@ -298,7 +299,6 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   // Leaderboard State & Daily Task
   const [leaderboard, setLeaderboard] = useState([]);
   const [dailyTask, setDailyTask] = useState(null);
-  const [selectedPlayerId, setSelectedPlayerId] = useState(null);
   const [leaderboardCategory, setLeaderboardCategory] = useState('all');
   const [cacheInfo, setCacheInfo] = useState({ cachedAt: null, ageMs: 0 });
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);

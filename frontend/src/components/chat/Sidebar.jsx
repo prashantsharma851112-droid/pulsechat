@@ -610,6 +610,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [pendingSnapToSend, setPendingSnapToSend] = useState(null);
   const [snapTargetSearch, setSnapTargetSearch] = useState('');
   const [showReferEarnModal, setShowReferEarnModal] = useState(false);
+  const [silentMode, setSilentMode] = useState(false);
+  const [showPanicModal, setShowPanicModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAdminModal, setShowAdminModal] = useState(false);
 
   const selectionMoreMenuRef = useRef(null);
   const snapGalleryInputRef = useRef(null);
@@ -941,18 +945,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   };
 
   const rowCallbacksRef = useRef({});
-  rowCallbacksRef.current = {
-    handleChatItemClick,
-    handleChatTouchStart,
-    handleChatTouchMove,
-    handleChatTouchEnd,
-    handleChatTouchCancel,
-    handleChatMouseDown,
-    handleChatMouseMove,
-    handleChatMouseUp,
-    handleAvatarStoryClick,
-    selectedChatIds
-  };
 
   const stableRowClick = useCallback((chatItem, e) => {
     rowCallbacksRef.current.handleChatItemClick(chatItem, chatItem.isGroup, e);
@@ -1930,11 +1922,20 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     }
   };
 
+  rowCallbacksRef.current = {
+    handleChatItemClick,
+    handleChatTouchStart,
+    handleChatTouchMove,
+    handleChatTouchEnd,
+    handleChatTouchCancel,
+    handleChatMouseDown,
+    handleChatMouseMove,
+    handleChatMouseUp,
+    handleAvatarStoryClick,
+    selectedChatIds
+  };
+
   // Next-Gen Feature States
-  const [silentMode, setSilentMode] = useState(false);
-  const [showPanicModal, setShowPanicModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [showAdminModal, setShowAdminModal] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Instagram-Style Pull-to-Refresh & Swipe Tabs (Ref-driven for 0 re-renders during drag)
