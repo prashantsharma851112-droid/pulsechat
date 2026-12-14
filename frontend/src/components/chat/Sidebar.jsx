@@ -1441,8 +1441,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useEffect(() => {
     const handleOpenTab = (e) => {
       if (e.detail?.tab) {
+        if (e.detail.tab === 'request' || (e.detail.tab === 'friends' && e.detail.subTab === 'requests')) {
+          setShowNotificationsModal(true);
+          return;
+        }
         if (e.detail.tab === 'friends') {
-          setActiveTab(e.detail.subTab === 'requests' ? 'request' : 'synced');
+          setActiveTab('synced');
         } else {
           setActiveTab(e.detail.tab);
         }
@@ -2040,7 +2044,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     );
     if (hasOpenModal || touchStartRef.current.blockedSwipe) return;
 
-    const tabOrder = ['chats', 'groups', 'game', 'synced', 'request'];
+    const tabOrder = ['chats', 'groups', 'game', 'synced'];
     if (Math.abs(deltaX) > 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 750) {
       const idx = tabOrder.indexOf(activeTab);
       if (idx !== -1) {
@@ -4272,7 +4276,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* Active Tab Content Panel inside Unified Scroller */}
-      <div style={{ padding: '0.4rem 0.4rem calc(196px + env(safe-area-inset-bottom, 0px)) 0.4rem' }}>
+      <div style={{ padding: '0.4rem 0.4rem calc(136px + env(safe-area-inset-bottom, 0px)) 0.4rem' }}>
 
         {/* SEARCH RESULTS — shown when user types in search box (works offline too) */}
         {searchQuery.trim().length > 0 ? (
@@ -4530,17 +4534,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             setActiveChat={handleSelectUser}
             onRequestsCountChange={setPendingRequestsCount}
             initialSubTab="friends"
-            hideSubNav={true}
-            onOpenFullDp={onOpenFullDp}
-          />
-
-        ) : activeTab === 'request' ? (
-          /* REQUESTS TAB */
-          <FriendsTab
-            key="requests-tab"
-            setActiveChat={handleSelectUser}
-            onRequestsCountChange={setPendingRequestsCount}
-            initialSubTab="requests"
             hideSubNav={true}
             onOpenFullDp={onOpenFullDp}
           />
@@ -4833,7 +4826,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </div>
       </div>
 
-      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Synced, Requests) */}
+      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Synced, Watch) */}
       {!isArchivedView && (
       <nav
         className="sidebar-tabs sidebar-bottom-nav"
@@ -4877,14 +4870,13 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             badge: 0
           },
           {
-            key: 'request',
-            label: 'Requests',
-            Icon: UserPlus,
-            badge: pendingRequestsCount || 0,
-            badgeColor: '#ef4444'
+            key: 'watch',
+            label: 'Watch',
+            Icon: Tv,
+            badge: 0
           }
         ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
-          const isActive = activeTab === key;
+          const isActive = key === 'watch' ? showWatchPartyModal : (!showWatchPartyModal && activeTab === key);
           const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
           const themeIconColor = isCustomTheme ? 'var(--accent)' : 'var(--text-main)';
           return (
@@ -4894,9 +4886,13 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               title={label}
               aria-label={label}
               onClick={() => {
-                setActiveTab(key);
-                if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
-                  listContainerRef.current.scrollTop = 0;
+                if (key === 'watch') {
+                  setShowWatchPartyModal(true);
+                } else {
+                  setActiveTab(key);
+                  if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
+                    listContainerRef.current.scrollTop = 0;
+                  }
                 }
               }}
               style={{
@@ -4977,7 +4973,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </nav>
       )}
 
-      {/* Attractive Round Floating Watch Party, Camera & Music Orbs (Fixed above Bottom Nav) */}
+      {/* Attractive Round Floating Camera & Music Orbs (Fixed above Bottom Nav) */}
       <div className="bottom-floating-actions">
         {activeTab === 'groups' && (
           <button
@@ -5003,58 +4999,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <Users size={20} />
           </button>
         )}
-
-        {/* 3D Attractive Watch Party Orb right above Snap Camera Button */}
-        <button
-          type="button"
-          className="bottom-round-cam-btn"
-          onClick={() => setShowWatchPartyModal(true)}
-          title="Pulse Watch Party (Watch Together)"
-          aria-label="Pulse Watch Party"
-          style={{
-            width: '54px',
-            height: '54px',
-            borderRadius: '50%',
-            overflow: 'hidden',
-            background: 'radial-gradient(circle at 30% 25%, #2b0d17 0%, #16060b 68%, #090305 100%)',
-            border: '2px solid rgba(251, 113, 133, 0.85)',
-            color: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 18px rgba(244, 63, 94, 0.42), inset 0 2px 4px rgba(255, 255, 255, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.5)',
-            cursor: 'pointer',
-            position: 'relative',
-            padding: 0
-          }}
-        >
-          {/* GPU-composited continuous liquid rose shimmer fill */}
-          <div className="pulse-circle-liquid-layer">
-            <div className="pulse-circle-liquid-watch-body" />
-          </div>
-
-          {/* 3D top spherical glass highlight */}
-          <div style={{
-            position: 'absolute',
-            inset: '1px',
-            borderRadius: '50%',
-            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(0, 0, 0, 0.25) 100%)',
-            pointerEvents: 'none',
-            zIndex: 2
-          }} />
-
-          {/* Centered Watch Party icon with crisp 3D depth */}
-          <div style={{
-            position: 'relative',
-            zIndex: 3,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            filter: 'drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85))'
-          }}>
-            <Tv size={22} color="#ffffff" strokeWidth={2.4} />
-          </div>
-        </button>
 
         {/* 3D Attractive Snap Camera Orb right above Music Button */}
         <button
