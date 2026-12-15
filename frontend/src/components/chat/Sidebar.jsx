@@ -320,8 +320,7 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
           size={14}
           style={{
             color: '#38bdf8',
-            flexShrink: 0,
-            filter: 'drop-shadow(0 0 2px rgba(56,189,248,0.5))'
+            flexShrink: 0
           }}
         />
       );
@@ -383,11 +382,11 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
           style={{ position: 'relative', flexShrink: 0 }}
         >
           {chat.hasKingCrown ? (
-            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(245, 158, 11, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 #1 Gold Leaderboard King">👑</div>
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 #1 Gold Leaderboard King">👑</div>
           ) : chat.hasSilverCrown ? (
-            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(203, 213, 225, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 #2 Silver Leaderboard Champion">👑</div>
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 #2 Silver Leaderboard Champion">👑</div>
           ) : chat.hasStreakCrown ? (
-            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(239, 68, 68, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
           ) : null}
           <img
             src={chat.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`}
@@ -527,6 +526,202 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
   );
 });
 
+const GroupItemRow = React.memo(function GroupItemRow({
+  group,
+  isPinned,
+  isSelected,
+  isActive,
+  onClick,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onTouchCancel,
+  onMouseDown,
+  onMouseMove,
+  onMouseUp,
+  onContextMenu
+}) {
+  return (
+    <div
+      onClick={(e) => onClick?.(group, e)}
+      onTouchStart={(e) => onTouchStart?.(group, e)}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
+      onMouseDown={(e) => onMouseDown?.(group, e)}
+      onMouseMove={onMouseMove}
+      onMouseUp={onMouseUp}
+      onContextMenu={(e) => onContextMenu?.(group, e)}
+      className={`chat-item-row ${isSelected ? 'selected' : (isActive ? 'active' : '')}`}
+      style={{
+        padding: '0.85rem 0.75rem',
+        gap: '0.85rem',
+        background: isSelected ? 'rgba(99, 102, 241, 0.16)' : undefined,
+        boxShadow: isSelected ? 'inset 3px 0 0 var(--accent)' : undefined,
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        touchAction: 'pan-y'
+      }}
+    >
+      <div style={{ position: 'relative', flexShrink: 0 }}>
+        <img
+          src={group.avatar}
+          alt="Group Avatar"
+          loading="lazy"
+          decoding="async"
+          onError={(e) => {
+            e.target.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(group.name || 'Group')}`;
+          }}
+          style={{ width: '48px', height: '48px', borderRadius: '14px', objectFit: 'cover' }}
+        />
+        {isSelected && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '-2px',
+              right: '-2px',
+              width: '20px',
+              height: '20px',
+              borderRadius: '50%',
+              background: 'var(--accent)',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+              zIndex: 5
+            }}
+          >
+            <Check size={12} strokeWidth={3.2} />
+          </div>
+        )}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <h4 style={{ fontSize: '1rem', fontWeight: group.unreadCount > 0 ? 700 : 600, margin: 0, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span>{group.name}</span>
+            {isPinned && (
+              <span title="Pinned Group" style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center' }}>
+                📌
+              </span>
+            )}
+          </h4>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            {group.unreadCount > 0 && (
+              <span className="unread-badge">
+                {group.unreadCount}
+              </span>
+            )}
+          </div>
+        </div>
+        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {(typeof group.lastMessage === 'string' ? group.lastMessage : group.lastMessage?.content) || group.description || `${group.members?.length || 0} members`}
+        </p>
+      </div>
+    </div>
+  );
+});
+
+const DiscoverPulseRow = React.memo(function DiscoverPulseRow({
+  contact,
+  isActive,
+  contactAura,
+  isOnline,
+  isFriend,
+  isPending,
+  onSelect,
+  onAvatarClick,
+  onSendSync,
+  onCancelSync
+}) {
+  return (
+    <div
+      onClick={() => onSelect?.(contact)}
+      className={`chat-item-row ${isActive ? 'active' : ''}`}
+      style={{ padding: '0.85rem 0.75rem', gap: '0.85rem' }}
+    >
+      <VibeAuraRing aura={contactAura} size={48} hasCrown={Boolean(contact.hasKingCrown || contact.hasSilverCrown || contact.hasStreakCrown)}>
+        <div
+          className={getProAuraRingClass(contactAura, contact.isPro)}
+          style={{ position: 'relative', flexShrink: 0 }}
+        >
+          {contact.hasKingCrown ? (
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 #1 Gold Leaderboard King">👑</div>
+          ) : contact.hasSilverCrown ? (
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 #2 Silver Leaderboard Champion">👑</div>
+          ) : contact.hasStreakCrown ? (
+            <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
+          ) : null}
+          <img
+            src={contact.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`}
+            alt="Avatar"
+            loading="lazy"
+            decoding="async"
+            onClick={(e) => onAvatarClick?.(e, contact)}
+            onError={(e) => {
+              e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`;
+            }}
+            style={{
+              width: '48px',
+              height: '48px',
+              borderRadius: '50%',
+              cursor: 'pointer',
+              objectFit: 'cover',
+              border: contact.hasKingCrown
+                ? '2.5px solid #fbbf24'
+                : contact.hasSilverCrown
+                ? '2.5px solid #cbd5e1'
+                : contact.hasStreakCrown
+                ? '2.5px solid #f97316'
+                : 'none'
+            }}
+            title="Click to view full screen DP"
+          />
+          {isOnline && <div className="online-indicator-dot" style={{ width: '12px', height: '12px' }} />}
+        </div>
+      </VibeAuraRing>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h4 style={{ fontSize: '1.02rem', fontWeight: 600, margin: 0, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span>{contact.displayName}</span>
+            {contact.isPro && (
+              <PulseVipBadge size={14} showLabel={false} />
+            )}
+          </h4>
+          {isFriend ? (
+            <span className="pulse-sync-btn synced" title="Pulse Frequency Synced">
+              <Sparkles size={12} /> Synced
+            </span>
+          ) : isPending ? (
+            <button
+              type="button"
+              className="pulse-sync-btn pending"
+              onClick={(e) => onCancelSync?.(e, contact.id)}
+              title="Click to cancel sync request"
+              style={{ cursor: 'pointer' }}
+            >
+              <Clock size={12} /> Beaming...
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="pulse-sync-btn sync"
+              onClick={(e) => onSendSync?.(e, contact.id)}
+              title="Sync Pulse Frequency to connect"
+            >
+              <Sparkles size={12} /> Sync
+            </button>
+          )}
+        </div>
+        <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          @{contact.username}
+        </p>
+      </div>
+    </div>
+  );
+});
+
 export default function Sidebar({ activeChat, setActiveChat, openProfileModal, openSettingsModal, onOpenFullDp }) {
   const { user, logout, token, savedAccounts, switchAccount, addAccount, removeSavedAccount, blockUser } = useContext(AuthContext);
   const { socket, onlineUsers, typingMap, lastNotification, vibeAuras } = useContext(SocketContext);
@@ -569,6 +764,26 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [allUsers, setAllUsers] = useState(() => getCachedAllUsers(currentUid));
   const [isOnline, setIsOnline] = useState(() => isDeviceOnline());
   const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'game' | 'synced' | 'request'
+  const [navTab, setNavTab] = useState('chats');
+  const [, startTabTransition] = React.useTransition();
+  const [chatsExpanded, setChatsExpanded] = useState(false);
+  useEffect(() => {
+    setNavTab(activeTab);
+    if (activeTab === 'chats') {
+      setChatsExpanded(false);
+      let r1 = null;
+      let r2 = null;
+      r1 = requestAnimationFrame(() => {
+        r2 = requestAnimationFrame(() => {
+          startTransition(() => setChatsExpanded(true));
+        });
+      });
+      return () => {
+        if (r1) cancelAnimationFrame(r1);
+        if (r2) cancelAnimationFrame(r2);
+      };
+    }
+  }, [activeTab]);
   const [friendsSubTab, setFriendsSubTab] = useState('friends');
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [incomingRequestsList, setIncomingRequestsList] = useState([]);
@@ -986,6 +1201,25 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     }
     rowCallbacksRef.current.handleAvatarStoryClick(e, chatItem);
   }, []);
+
+  const stableGroupRowClick = useCallback((groupItem, e) => {
+    rowCallbacksRef.current.handleChatItemClick(groupItem, true, e);
+  }, []);
+  const stableDiscoverClick = useCallback((contact) => {
+    rowCallbacksRef.current.handleSelectUser(contact);
+  }, []);
+  const stableDiscoverAvatarClick = useCallback((e, contact) => {
+    rowCallbacksRef.current.handleAvatarStoryClick(e, contact);
+  }, []);
+  const stableDiscoverSendSync = useCallback((e, id) => {
+    rowCallbacksRef.current.handleSendFriendRequest(e, id);
+  }, []);
+  const stableDiscoverCancelSync = useCallback((e, id) => {
+    rowCallbacksRef.current.handleCancelFriendRequest(e, id);
+  }, []);
+
+  const pinnedChatIdSet = useMemo(() => new Set(pinnedChatIds), [pinnedChatIds]);
+  const selectedChatIdSet = useMemo(() => new Set(selectedChatIds), [selectedChatIds]);
 
   const onlineUsersLookup = useMemo(() => {
     const exact = new Set();
@@ -3201,6 +3435,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     proceedSelectGroup(group);
   };
 
+  rowCallbacksRef.current.handleSelectUser = handleSelectUser;
+  rowCallbacksRef.current.handleSendFriendRequest = handleSendFriendRequest;
+  rowCallbacksRef.current.handleCancelFriendRequest = handleCancelFriendRequest;
+
   const handlePanicWipe = () => {
     if (socket && user) {
       socket.emit('panic_wipe', { userId: user.id });
@@ -3214,6 +3452,15 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const contactsNotInRecent = useMemo(() => {
     if (!Array.isArray(allUsers)) return [];
     const hiddenSet = new Set(hiddenChatIdsState);
+    const recentIds = new Set();
+    const recentUsernames = new Set();
+    for (let i = 0; i < recentChats.length; i++) {
+      const r = recentChats[i];
+      if (!r) continue;
+      if (r.id) recentIds.add(String(r.id));
+      if (r._id) recentIds.add(String(r._id));
+      if (r.username) recentUsernames.add(String(r.username));
+    }
     return allUsers.filter(u => {
       if (!u) return false;
       // Exclude logged in user themselves
@@ -3221,12 +3468,11 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       // Exclude if hidden
       const cid = user?.id ? [user.id, u.id || u._id].sort().join('_') : (u.id || u._id);
       if (hiddenSet.has(cid) || isChatHidden(cid)) return false;
-      // Exclude if already present in recent chats
-      return !recentChats.some(r =>
-        r.id === u.id ||
-        (r._id && u._id && r._id === u._id) ||
-        (r.username && u.username && r.username === u.username)
-      );
+      // Exclude if already present in recent chats — O(1) Set lookup
+      if (u.id && recentIds.has(String(u.id))) return false;
+      if (u._id && recentIds.has(String(u._id))) return false;
+      if (u.username && recentUsernames.has(String(u.username))) return false;
+      return true;
     });
   }, [allUsers, recentChats, user?.id, user?.username, hiddenChatIdsState]);
 
@@ -3590,7 +3836,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           padding: 0,
           position: 'relative',
           touchAction: 'pan-y',
-          WebkitOverflowScrolling: 'touch'
+          WebkitOverflowScrolling: 'touch',
+          willChange: 'scroll-position',
+          contain: 'layout style'
         }}
       >
         {/* Instagram-Style Pull-to-Refresh Spinner (Ref-Driven) */}
@@ -4554,94 +4802,25 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             {sortedGroups.length > 0 ? (
               sortedGroups.map(g => {
                 const gid = g.id || g._id;
-                const isPinned = pinnedChatIds.includes(gid);
-                const isSelected = selectedChatIds.includes(gid);
                 return (
-                <div
-                  key={gid}
-                  onClick={(e) => handleChatItemClick(g, true, e)}
-                  onTouchStart={(e) => handleChatTouchStart(g, e)}
-                  onTouchMove={handleChatTouchMove}
-                  onTouchEnd={handleChatTouchEnd}
-                  onTouchCancel={handleChatTouchCancel}
-                  onMouseDown={(e) => handleChatMouseDown(g, e)}
-                  onMouseMove={handleChatMouseMove}
-                  onMouseUp={handleChatMouseUp}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setSelectedChatIds(prev => prev.includes(gid) ? prev : [...prev, gid]);
-                  }}
-                  className={`chat-item-row ${isSelected ? 'selected' : (activeChat?.id === g.id ? 'active' : '')}`}
-                  style={{
-                    padding: '0.85rem 0.75rem',
-                    gap: '0.85rem',
-                    background: isSelected ? 'rgba(99, 102, 241, 0.16)' : undefined,
-                    boxShadow: isSelected ? 'inset 3px 0 0 var(--accent)' : undefined,
-                    userSelect: 'none',
-                    WebkitUserSelect: 'none',
-                    WebkitTouchCallout: 'none',
-                    touchAction: 'pan-y',
-                    transition: 'background 0.15s ease'
-                  }}
-                >
-                  <div style={{ position: 'relative', flexShrink: 0 }}>
-                    <img
-                      src={g.avatar}
-                      alt="Group Avatar"
-                      loading="lazy"
-                      decoding="async"
-                      onError={(e) => {
-                        e.target.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(g.name || 'Group')}`;
-                      }}
-                      style={{ width: '48px', height: '48px', borderRadius: '14px', objectFit: 'cover' }}
-                    />
-                    {isSelected && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          bottom: '-2px',
-                          right: '-2px',
-                          width: '20px',
-                          height: '20px',
-                          borderRadius: '50%',
-                          background: 'var(--accent)',
-                          color: '#ffffff',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
-                          zIndex: 5
-                        }}
-                      >
-                        <Check size={12} strokeWidth={3.2} />
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <h4 style={{ fontSize: '1rem', fontWeight: g.unreadCount > 0 ? 700 : 600, margin: 0, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        <span>{g.name}</span>
-                        {isPinned && (
-                          <span title="Pinned Group" style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center' }}>
-                            📌
-                          </span>
-                        )}
-                      </h4>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        {g.unreadCount > 0 && (
-                          <span className="unread-badge">
-                            {g.unreadCount}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {(typeof g.lastMessage === 'string' ? g.lastMessage : g.lastMessage?.content) || g.description || `${g.members?.length || 0} members`}
-                    </p>
-                  </div>
-                </div>
-              ); })
+                  <GroupItemRow
+                    key={gid}
+                    group={g}
+                    isPinned={pinnedChatIdSet.has(gid)}
+                    isSelected={selectedChatIdSet.has(gid)}
+                    isActive={activeChat?.id === g.id}
+                    onClick={stableGroupRowClick}
+                    onTouchStart={stableRowTouchStart}
+                    onTouchMove={stableRowTouchMove}
+                    onTouchEnd={stableRowTouchEnd}
+                    onTouchCancel={stableRowTouchCancel}
+                    onMouseDown={stableRowMouseDown}
+                    onMouseMove={stableRowMouseMove}
+                    onMouseUp={stableRowMouseUp}
+                    onContextMenu={stableRowContextMenu}
+                  />
+                );
+              })
             ) : (
               <div style={{ textAlign: 'center', padding: '3rem 1.5rem', color: 'var(--text-muted)', fontSize: '0.92rem' }}>
                 <Users size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
@@ -4663,11 +4842,11 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             {/* Recent Conversations */}
             {sortedRecentChats.length > 0 && (
               <>
-                {sortedRecentChats.map(u => {
+                {(chatsExpanded || sortedRecentChats.length <= 28 ? sortedRecentChats : sortedRecentChats.slice(0, 28)).map(u => {
                   const friendAura = resolveUserAura(u, vibeAuras);
                   const cid = u.id || u._id;
-                  const isPinned = pinnedChatIds.includes(cid);
-                  const isSelected = selectedChatIds.includes(cid);
+                  const isPinned = pinnedChatIdSet.has(cid);
+                  const isSelected = selectedChatIdSet.has(cid);
                   const isActive = activeChat?.id === u.id;
                   const contactChatId = u.isGroup ? u.id : (user?.id ? [user.id, u.id].sort().join('_') : u.id);
                   const isLocked = isChatLocked(contactChatId);
@@ -4724,92 +4903,22 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 </div>
                 {contactsNotInRecent.map(u => {
                   const contactAura = resolveUserAura(u, vibeAuras);
+                  const isContactOnline = !silentMode && Boolean(u.id && onlineUsersLookup.exact.has(String(u.id)));
                   return (
-                  <div
-                    key={u.id}
-                    onClick={() => handleSelectUser(u)}
-                    className={`chat-item-row ${activeChat?.id === u.id ? 'active' : ''}`}
-                    style={{ padding: '0.85rem 0.75rem', gap: '0.85rem' }}
-                  >
-                    <VibeAuraRing aura={contactAura} size={48} hasCrown={Boolean(u.hasKingCrown || u.hasSilverCrown || u.hasStreakCrown)}>
-                      <div
-                        className={getProAuraRingClass(contactAura, u.isPro)}
-                        style={{ position: 'relative', flexShrink: 0 }}
-                      >
-                        {u.hasKingCrown ? (
-                          <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(245, 158, 11, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 #1 Gold Leaderboard King">👑</div>
-                        ) : u.hasSilverCrown ? (
-                          <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(203, 213, 225, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 #2 Silver Leaderboard Champion">👑</div>
-                        ) : u.hasStreakCrown ? (
-                          <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', filter: 'drop-shadow(0 2px 5px rgba(239, 68, 68, 0.95))', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
-                        ) : null}
-                        <img
-                          src={u.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.username || u.displayName || 'User')}`}
-                          alt="Avatar"
-                          loading="lazy"
-                          decoding="async"
-                          onClick={(e) => handleAvatarStoryClick(e, u)}
-                          onError={(e) => {
-                            e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.username || u.displayName || 'User')}`;
-                          }}
-                          style={{
-                            width: '48px',
-                            height: '48px',
-                            borderRadius: '50%',
-                            cursor: 'pointer',
-                            objectFit: 'cover',
-                            border: u.hasKingCrown
-                              ? '2.5px solid #fbbf24'
-                              : u.hasSilverCrown
-                              ? '2.5px solid #cbd5e1'
-                              : u.hasStreakCrown
-                              ? '2.5px solid #f97316'
-                              : 'none'
-                          }}
-                          title="Click to view full screen DP"
-                        />
-                        {!silentMode && onlineUsers.includes(u.id) && <div className="online-indicator-dot" style={{ width: '12px', height: '12px' }} />}
-                      </div>
-                    </VibeAuraRing>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <h4 style={{ fontSize: '1.02rem', fontWeight: 600, margin: 0, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <span>{u.displayName}</span>
-                          {u.isPro && (
-                            <PulseVipBadge size={14} showLabel={false} />
-                          )}
-                        </h4>
-                        {friendIdsSet.has(u.id) ? (
-                          <span className="pulse-sync-btn synced" title="Pulse Frequency Synced">
-                            <Sparkles size={12} /> Synced
-                          </span>
-                        ) : outgoingPendingIds.has(u.id) ? (
-                          <button
-                            type="button"
-                            className="pulse-sync-btn pending"
-                            onClick={(e) => handleCancelFriendRequest(e, u.id)}
-                            title="Click to cancel sync request"
-                            style={{ cursor: 'pointer' }}
-                          >
-                            <Clock size={12} /> Beaming...
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="pulse-sync-btn sync"
-                            onClick={(e) => handleSendFriendRequest(e, u.id)}
-                            title="Sync Pulse Frequency to connect"
-                          >
-                            <Sparkles size={12} /> Sync
-                          </button>
-                        )}
-                      </div>
-                      <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        @{u.username}
-                      </p>
-                    </div>
-                  </div>
-                );
+                    <DiscoverPulseRow
+                      key={u.id}
+                      contact={u}
+                      isActive={activeChat?.id === u.id}
+                      contactAura={contactAura}
+                      isOnline={isContactOnline}
+                      isFriend={friendIdsSet.has(u.id)}
+                      isPending={outgoingPendingIds.has(u.id)}
+                      onSelect={stableDiscoverClick}
+                      onAvatarClick={stableDiscoverAvatarClick}
+                      onSendSync={stableDiscoverSendSync}
+                      onCancelSync={stableDiscoverCancelSync}
+                    />
+                  );
                 })}
               </>
             )}
@@ -4876,7 +4985,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             badge: 0
           }
         ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
-          const isActive = key === 'watch' ? showWatchPartyModal : (!showWatchPartyModal && activeTab === key);
+          const isActive = key === 'watch' ? showWatchPartyModal : (!showWatchPartyModal && navTab === key);
           const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
           const themeIconColor = isCustomTheme ? 'var(--accent)' : 'var(--text-main)';
           return (
@@ -4889,7 +4998,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 if (key === 'watch') {
                   setShowWatchPartyModal(true);
                 } else {
-                  setActiveTab(key);
+                  setNavTab(key);
+                  startTabTransition(() => setActiveTab(key));
                   if (listContainerRef.current && listContainerRef.current.scrollTop > 0) {
                     listContainerRef.current.scrollTop = 0;
                   }

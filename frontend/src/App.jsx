@@ -5,7 +5,7 @@ import Sidebar from './components/chat/Sidebar';
 import EntranceAnimation from './components/common/EntranceAnimation';
 import PandaHero from './components/common/PandaHero';
 
-import { lazyWithRetry } from './utils/lazyRetry';
+import { lazyWithRetry, scheduleIdlePreload } from './utils/lazyRetry';
 
 // Code-Splitting: Lazy load heavy views & modals for instant app cold start
 const Login = lazyWithRetry(() => import('./components/auth/Login'));
@@ -232,6 +232,13 @@ export default function App() {
     window.addEventListener('pulsechat_open_legal', handleOpenLegal);
     return () => window.removeEventListener('pulsechat_open_legal', handleOpenLegal);
   }, []);
+
+  // Preload ChatWindow & core modals in idle time after login so first chat tap feels instant
+  useEffect(() => {
+    if (user?.id) {
+      scheduleIdlePreload([ChatWindow, ProfileModal, SettingsModal]);
+    }
+  }, [user?.id]);
 
   // Auto-trigger feature walkthrough tour for new users (Strictly FIRST TIME ONLY)
   useEffect(() => {

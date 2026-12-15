@@ -2099,36 +2099,9 @@ io.on('connection', (socket) => {
       // If recipient confirmed media blob is durably saved on their phone (IndexedDB),
       // immediately purge the transit CDN copy if no other pending messages reference it.
       if (mediaCached === true && candidateDocs.length > 0) {
-        setImmediate(async () => {
-          try {
-            const PendingMedia = require('./models/PendingMedia');
-            const { deleteFromCloudinary, extractPublicIdFromUrl, isValidCloudinaryPublicId } = require('./utils/cloudinary');
-            const { extractR2KeyFromUrl, deleteFromR2 } = require('./utils/r2Storage');
-            const urlsToCheck = new Set();
-            for (const doc of candidateDocs) {
-              if (doc.mediaUrl) urlsToCheck.add(doc.mediaUrl);
-              if (doc.audioUrl) urlsToCheck.add(doc.audioUrl);
-              if (Array.isArray(doc.mediaUrls)) doc.mediaUrls.forEach(u => u && urlsToCheck.add(u));
-            }
-            for (const url of urlsToCheck) {
-              if (typeof url !== 'string' || (!url.startsWith('http://') && !url.startsWith('https://'))) continue;
-              const remainingRefs = await Message.countDocuments({
-                $or: [{ mediaUrl: url }, { audioUrl: url }, { mediaUrls: url }]
-              });
-              if (remainingRefs === 0) {
-                const pubId = extractPublicIdFromUrl(url);
-                if (pubId && isValidCloudinaryPublicId(pubId)) {
-                  const resType = url.includes('/raw/upload/') ? 'raw' : (url.includes('/video/upload/') ? 'video' : 'image');
-                  await deleteFromCloudinary(pubId, resType).catch(() => {});
-                }
-                const r2Key = extractR2KeyFromUrl(url);
-                if (r2Key) {
-                  await deleteFromR2(r2Key).catch(() => {});
-                }
-                await PendingMedia.deleteMany({ url }).catch(() => {});
-              }
-            }
-          } catch (_) {}
+        const { purgeOrphanedMediaFromDocs } = require('./utils/mediaCleanup');
+        setImmediate(() => {
+          purgeOrphanedMediaFromDocs(candidateDocs).catch(() => {});
         });
       }
 

@@ -484,10 +484,21 @@ input, textarea {
   padding: 0.75rem;
   border-radius: 12px;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.12s ease;
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: 72px;
+}
+
+/* Keep crisp Pro/VIP/Aura gradient borders inside chat list without spinning 80 infinite compositor animations */
+.chat-item-row .pro-neon-avatar::before,
+.chat-item-row .pro-neon-avatar::after,
+.chat-item-row .pro-neon-dragon::before,
+.chat-item-row .pro-neon-dragon::after,
+.chat-item-row .pro-neon-flame::before,
+.chat-item-row .pro-neon-flame::after {
+  animation: none !important;
+}
+.chat-item-row [style*="vibeAuraPulse"] {
+  animation: none !important;
 }
 
 .chat-item-row:hover, .chat-item-row.active {
@@ -1206,6 +1217,7 @@ input, textarea {
   align-items: center;
   gap: 10px;
   pointer-events: auto;
+  transform: translateZ(0);
 }
 
 @media (min-width: 1025px) {
@@ -1655,8 +1667,8 @@ input, textarea {
 }
 
 @keyframes pulseGlow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4); }
-  50% { box-shadow: 0 0 0 10px rgba(99, 102, 241, 0); }
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.03); }
 }
 
 .pulse-vibes-row {
@@ -1757,8 +1769,8 @@ input, textarea {
 }
 
 @keyframes proPulse {
-  0%, 100% { box-shadow: 0 0 8px rgba(245, 158, 11, 0.3); }
-  50% { box-shadow: 0 0 18px rgba(245, 158, 11, 0.6); }
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 1; }
 }
 
 .gift-spark-glow {
@@ -1823,19 +1835,18 @@ input, textarea {
 .pro-neon-avatar::after {
   content: '';
   position: absolute;
-  inset: -2px;
+  inset: -4px;
   border-radius: 50%;
   background: conic-gradient(
-    #00f2fe,
-    #3b82f6,
-    #8b5cf6,
-    #ec4899,
-    #f59e0b,
-    #10b981,
-    #00f2fe
+    rgba(0, 242, 254, 0.35),
+    rgba(59, 130, 246, 0.35),
+    rgba(139, 92, 246, 0.35),
+    rgba(236, 72, 153, 0.35),
+    rgba(245, 158, 11, 0.35),
+    rgba(16, 185, 129, 0.35),
+    rgba(0, 242, 254, 0.35)
   );
-  filter: blur(6px);
-  opacity: 0.85;
+  opacity: 0.55;
   animation: proNeonSpin 3.5s linear infinite;
   z-index: -2;
 }
@@ -1862,9 +1873,8 @@ input, textarea {
   inset: -2.5px;
 }
 .pro-neon-avatar-lg::after {
-  inset: -4.5px;
-  filter: blur(12px);
-  opacity: 0.95;
+  inset: -6px;
+  opacity: 0.6;
 }
 
 /* Ensure online indicators / badges stay above neon ring */
@@ -1886,19 +1896,19 @@ input, textarea {
     #ffd700 360deg
   ) !important;
   animation: dragonNeonSpin 2.6s linear infinite !important;
-  box-shadow: 0 0 12px #f59e0b, 0 0 24px #ef4444;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.65);
 }
 
 .pro-neon-dragon::after {
+  inset: -4px;
   background: conic-gradient(
-    #ffd700 0deg,
-    #ef4444 90deg,
-    #f59e0b 180deg,
-    #b91c1c 270deg,
-    #ffd700 360deg
+    rgba(255, 215, 0, 0.38) 0deg,
+    rgba(239, 68, 68, 0.38) 90deg,
+    rgba(245, 158, 11, 0.38) 180deg,
+    rgba(185, 28, 28, 0.38) 270deg,
+    rgba(255, 215, 0, 0.38) 360deg
   ) !important;
-  filter: blur(8px) !important;
-  opacity: 0.95 !important;
+  opacity: 0.65 !important;
   animation: dragonNeonSpin 2.6s linear infinite, dragonFlameFlicker 1.8s ease-in-out infinite alternate !important;
 }
 
@@ -1909,9 +1919,9 @@ input, textarea {
 }
 
 @keyframes dragonFlameFlicker {
-  0% { opacity: 0.75; filter: blur(6px); }
-  50% { opacity: 1; filter: blur(10px); }
-  100% { opacity: 0.85; filter: blur(7px); }
+  0% { opacity: 0.45; }
+  50% { opacity: 0.72; }
+  100% { opacity: 0.52; }
 }
 
 /* --- NEON FLAME STREAK RING --- */
@@ -1925,18 +1935,18 @@ input, textarea {
     #ff3b00 360deg
   ) !important;
   animation: flameNeonSpin 2.2s linear infinite !important;
-  box-shadow: 0 0 12px #ff0055, 0 0 22px #ff5500;
+  box-shadow: 0 0 10px rgba(255, 0, 85, 0.6);
 }
 
 .pro-neon-flame::after {
+  inset: -4px;
   background: conic-gradient(
-    #ff0055 0deg,
-    #ff5500 120deg,
-    #ff007f 240deg,
-    #ff0055 360deg
+    rgba(255, 0, 85, 0.36) 0deg,
+    rgba(255, 85, 0, 0.36) 120deg,
+    rgba(255, 0, 127, 0.36) 240deg,
+    rgba(255, 0, 85, 0.36) 360deg
   ) !important;
-  filter: blur(8px) !important;
-  opacity: 0.95 !important;
+  opacity: 0.62 !important;
   animation: flameNeonSpin 2.2s linear infinite, flameFlicker 1.5s ease-in-out infinite alternate !important;
 }
 
@@ -1946,8 +1956,8 @@ input, textarea {
 }
 
 @keyframes flameFlicker {
-  0% { opacity: 0.75; filter: blur(6px); }
-  100% { opacity: 1; filter: blur(10px); }
+  0% { opacity: 0.45; }
+  100% { opacity: 0.72; }
 }
 
 /* --- PULSECHAT MUSIC LIVE ANIMATIONS (GPU-Composited Only) --- */
@@ -2906,9 +2916,15 @@ input, textarea {
   will-change: transform, opacity;
 }
 
-/* Sleek Sculpted Leaf Message Bubble (Clean, Compact, Zero Outside Clutter) */
-.pulse-cloud-bubble {
-  isolation: isolate;
+/* Sleek Sculpted Leaf Message Bubble (Clean, Compact, Shared CSS Rules) */
+.pulse-cloud-mine {
+  background: var(--bubble-sent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.pulse-cloud-theirs {
+  background: var(--bubble-received);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
 @keyframes watchReactionFloat {
@@ -3002,12 +3018,8 @@ a,
   -webkit-tap-highlight-color: transparent;
 }
 
-/* 2. Hardware-accelerated GPU compositing for 120fps smooth scrolling */
-.chat-window-container,
-.chat-window-active,
+/* 2. Clean scroll compositing without forcing giant container backing textures */
 .pinned-message-banner {
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -3024,16 +3036,11 @@ a,
 
 .message-item-contain {
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: 0 60px;
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
 }
 
 .message-item-contain.selected-for-action,
 .message-item-contain.has-reactions {
   contain: layout style !important;
-  content-visibility: visible !important;
 }
 
 .message-item-contain.selected-for-action {
@@ -3049,46 +3056,7 @@ a,
   display: flex !important;
 }
 
-/* 4. Instagram/WhatsApp-Grade 120 FPS GPU-Accelerated Hardware Tap Physics */
-button,
-[role="button"],
-.btn-primary,
-.btn-secondary,
-.btn-decline,
-.btn-accept,
-.icon-btn-ghost,
-.chat-tab-btn,
-.emoji-btn,
-.action-btn,
-.chat-neon-streak-pill,
-.bottom-round-vibe-btn,
-.mobile-fab-btn,
-.action-grid-item,
-.interactive-action,
-.interactive-tap,
-.arrow-grid-cell,
-.candy-grid-cell,
-.tictactoe-cell,
-.whiteboard-tool-btn,
-.vibe-action-btn,
-.vibe-shutter-btn,
-.vibe-send-btn,
-.vibe-cancel-btn,
-.vibe-swatch-btn,
-.streak-flame-btn,
-.sidebar-menu-btn,
-.vibe-story-bubble,
-.auth-btn,
-.auth-back-btn,
-.auth-resend-btn,
-.auth-legal-link {
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  will-change: transform;
-}
-
+/* 4. Instagram/WhatsApp-Grade Snappy Tap Feedback (no global GPU layer bloat) */
 button:active:not(:disabled),
 [role="button"]:active,
 .btn-primary:active:not(:disabled),
@@ -3121,8 +3089,8 @@ button:active:not(:disabled),
 .auth-back-btn:active:not(:disabled),
 .auth-resend-btn:active:not(:disabled),
 .auth-legal-link:active {
-  transform: scale(0.96) translateZ(0) !important;
-  transition: transform 0.06s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transform: scale(0.96);
+  transition: transform 0.06s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Instagram Story Music Equalizer Visualizer Waves */

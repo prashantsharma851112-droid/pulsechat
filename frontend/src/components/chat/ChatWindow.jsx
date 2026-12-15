@@ -134,7 +134,7 @@ export const ChatStreakFlameButton = React.memo(function ChatStreakFlameButton({
         display: 'inline-flex',
         alignItems: 'center',
         gap: '4px',
-        background: 'linear-gradient(135deg, rgba(249, 115, 22, 0.22), rgba(239, 68, 68, 0.15))',
+        background: 'linear-gradient(135deg, rgba(249, 115, 22, 0.25), rgba(239, 68, 68, 0.18))',
         border: '1px solid rgba(249, 115, 22, 0.65)',
         borderRadius: '12px',
         padding: '2px 8px',
@@ -143,11 +143,7 @@ export const ChatStreakFlameButton = React.memo(function ChatStreakFlameButton({
         color: '#ff8a3d',
         cursor: 'pointer',
         whiteSpace: 'nowrap',
-        backdropFilter: 'blur(8px)',
-        WebkitBackdropFilter: 'blur(8px)',
-        boxShadow: '0 0 10px rgba(249, 115, 22, 0.25)',
-        transform: 'translateZ(0)',
-        willChange: 'transform'
+        boxShadow: '0 0 8px rgba(249, 115, 22, 0.22)'
       }}
       title="Pulse Streaks with Sparks Reward & Streak Freeze"
     >
@@ -261,6 +257,29 @@ export function getPeerKeyErrorMessage(peerKeyResult) {
     errorCode: err || 'NO_E2EE_KEY',
     toast: '🔒 Waiting for recipient E2EE key registration...'
   };
+}
+
+async function encryptPayloadForTarget(payloadObj, { userId, partnerId, token, backendUrl, identityRef }) {
+  let identity = identityRef?.current || null;
+  if (!identity && userId && token) {
+    identity = await ensureDeviceIdentityRegistered(userId, token, backendUrl);
+    if (identityRef) identityRef.current = identity;
+  }
+  const peerDevice = await fetchPeerDevicePublicKey(partnerId, token, backendUrl);
+  if (!peerDevice || !peerDevice.publicKeyJwk) {
+    const err = getPeerKeyErrorMessage(peerDevice);
+    const e = new Error(err.errorCode);
+    e.toast = err.toast;
+    throw e;
+  }
+  const envelope = await encryptMessageEnvelope(
+    payloadObj,
+    peerDevice,
+    identity?.deviceId,
+    peerDevice.deviceId,
+    identity?.publicKeyJwk
+  );
+  return { envelope, peerDevice, identity };
 }
 
 export function matchesConversation(incomingChatId, incomingCanonicalChatId, { isGroup, activeChatId, activeChat, currentUserId, user, chatId, partnerId } = {}) {
@@ -2390,14 +2409,46 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         if (pendingMsg.type === 'voice') {
           (async () => {
             try {
-              let finalAudio = pendingMsg.audioDataUrl || pendingMsg.audioUrl;
-              if (finalAudio && finalAudio.startsWith('data:')) {
+              const curToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
+              const sourceAudio = pendingMsg.audioDataUrl || pendingMsg.audioUrl;
+              let finalAudio = sourceAudio;
+              let mediaKey = pendingMsg.mediaKey || null;
+              let mediaIv = pendingMsg.mediaIv || null;
+              let isEncrypted = Boolean(pendingMsg.isEncrypted);
+              let envelope = pendingMsg.envelope || null;
+              const outboxTargetId = String(pendingMsg.receiverId || '').trim();
+
+              if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot') {
+                if (sourceAudio && (sourceAudio.startsWith('data:') || sourceAudio.startsWith('blob:'))) {
+                  const encRes = await uploadEncryptedMediaDirect(sourceAudio, 'pulsechat_voice', curToken, false);
+                  finalAudio = encRes.mediaUrl;
+                  mediaKey = encRes.mediaKey;
+                  mediaIv = encRes.mediaIv;
+                  if (encRes.plainBlob) {
+                    await cacheMediaBlobLocally(finalAudio, encRes.plainBlob, { encrypted: true }).catch(() => {});
+                  }
+                }
+                const enc = await encryptPayloadForTarget(
+                  {
+                    type: 'voice',
+                    audioUrl: finalAudio,
+                    mediaKey,
+                    mediaIv,
+                    voiceFilter: pendingMsg.voiceFilter || null,
+                    replyTo: pendingMsg.replyTo || null
+                  },
+                  { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                );
+                envelope = enc.envelope;
+                isEncrypted = true;
+              } else if (finalAudio && finalAudio.startsWith('data:')) {
                 try {
-                  finalAudio = await uploadMediaDirect(finalAudio, 'pulsechat_voice', token);
+                  finalAudio = await uploadMediaDirect(finalAudio, 'pulsechat_voice', curToken);
                 } catch (e) {
                   console.warn('Voice outbox upload error:', e);
                 }
               }
+
               socket.emit('send_message', {
                 ...getSenderPayload(),
                 chatId: pendingMsg.chatId,
@@ -2406,19 +2457,97 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 isGroup: pendingMsg.isGroup,
                 audioUrl: finalAudio,
                 type: 'voice',
+                isEncrypted,
+                envelope,
+                content: '',
                 voiceFilter: pendingMsg.voiceFilter || null,
                 clientTempId: msgKey,
-                replyTo: pendingMsg.replyTo
+                replyTo: isEncrypted ? null : pendingMsg.replyTo
               });
               if (pendingMsg.chatId && msgKey) {
-                updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'sent', audioUrl: finalAudio });
+                updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'sent', audioUrl: finalAudio, mediaKey, mediaIv, isEncrypted, envelope });
               }
               removeFromOutbox(user.id, msgKey);
               if (pendingMsg.id) removeFromOutbox(user.id, pendingMsg.id);
               if (pendingMsg.clientTempId) removeFromOutbox(user.id, pendingMsg.clientTempId);
               setMessages(prev => prev.map(m =>
-                (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'sent', audioUrl: finalAudio } : m
+                (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'sent', audioUrl: finalAudio, mediaKey, mediaIv, isEncrypted, envelope } : m
               ));
+            } catch (voiceOutboxErr) {
+              console.warn('Voice outbox encryption/upload error:', voiceOutboxErr);
+              if (pendingMsg.chatId && msgKey) updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'failed' });
+              setMessages(prev => prev.map(m => (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'failed' } : m));
+            } finally {
+              activeSyncIdsRef.current.delete(msgKey);
+            }
+          })();
+          return;
+        }
+
+        // Smart Offline Queue: If pending multi-photo needs upload
+        if (pendingMsg.needsUpload && Array.isArray(pendingMsg.mediaUrls) && pendingMsg.mediaUrls.length > 1) {
+          (async () => {
+            try {
+              const curToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
+              const outboxTargetId = String(pendingMsg.receiverId || '').trim();
+              let uploadedUrls = [];
+              let mediaItems = null;
+              let isEncrypted = false;
+              let envelope = null;
+
+              if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot') {
+                const encResults = await Promise.all(
+                  pendingMsg.mediaUrls.map((src) => uploadEncryptedMediaDirect(src, 'pulsechat_media', curToken, false))
+                );
+                uploadedUrls = encResults.map(r => r.mediaUrl);
+                mediaItems = encResults.map(r => ({ url: r.mediaUrl, mediaKey: r.mediaKey, mediaIv: r.mediaIv }));
+                await Promise.all(
+                  encResults.map(r => r.plainBlob ? cacheMediaBlobLocally(r.mediaUrl, r.plainBlob, { encrypted: true }) : Promise.resolve())
+                ).catch(() => {});
+                const enc = await encryptPayloadForTarget(
+                  { type: 'image_group', mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, replyTo: pendingMsg.replyTo || null },
+                  { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                );
+                envelope = enc.envelope;
+                isEncrypted = true;
+              } else {
+                uploadedUrls = await Promise.all(
+                  pendingMsg.mediaUrls.map((src) => uploadMediaDirect(src, 'pulsechat_media', curToken, false))
+                );
+                await Promise.all(
+                  uploadedUrls.map((u, idx) => cacheMediaBlobLocally(u, pendingMsg.mediaUrls[idx]))
+                ).catch(() => {});
+              }
+
+              socket.emit('send_message', {
+                ...getSenderPayload(),
+                chatId: pendingMsg.chatId,
+                senderId: pendingMsg.senderId || user.id,
+                receiverId: pendingMsg.receiverId,
+                isGroup: pendingMsg.isGroup,
+                mediaUrls: uploadedUrls,
+                mediaUrl: uploadedUrls[0],
+                type: 'image_group',
+                isEncrypted,
+                envelope,
+                content: '',
+                clientTempId: msgKey,
+                replyTo: isEncrypted ? null : pendingMsg.replyTo
+              }, (ack) => handleSendMessageAck(msgKey, ack));
+
+              if (pendingMsg.chatId && msgKey) {
+                updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'sent', mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, isEncrypted, envelope });
+              }
+              removeFromOutbox(user.id, msgKey);
+              if (pendingMsg.id) removeFromOutbox(user.id, pendingMsg.id);
+              if (pendingMsg.clientTempId) removeFromOutbox(user.id, pendingMsg.clientTempId);
+              setMessages(prev => prev.map(m =>
+                (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'sent', mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, isEncrypted, envelope } : m
+              ));
+            } catch (multiOutboxErr) {
+              console.warn('Multi-photo outbox upload/encryption error:', multiOutboxErr);
+              if (pendingMsg.chatId && msgKey) updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'failed' });
+              setMessages(prev => prev.map(m => (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'failed' } : m));
             } finally {
               activeSyncIdsRef.current.delete(msgKey);
             }
@@ -2534,50 +2663,87 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           return;
         }
 
-        // Standard text message queue
-        removeFromOutbox(user.id, msgKey);
-        if (pendingMsg.id) removeFromOutbox(user.id, pendingMsg.id);
-        if (pendingMsg.clientTempId) removeFromOutbox(user.id, pendingMsg.clientTempId);
-        if (pendingMsg.tempId) removeFromOutbox(user.id, pendingMsg.tempId);
-        activeSyncIdsRef.current.delete(msgKey);
+        // Standard text / deferred outbox queue (encrypt 1-on-1 items if not yet encrypted)
+        (async () => {
+          try {
+            const curToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
+            const outboxTargetId = String(pendingMsg.receiverId || '').trim();
+            let isEncrypted = Boolean(pendingMsg.isEncrypted);
+            let envelope = pendingMsg.envelope || null;
 
-        socket.emit('send_message', {
-          ...getSenderPayload(),
-          chatId: pendingMsg.chatId,
-          senderId: pendingMsg.senderId || user.id,
-          receiverId: pendingMsg.receiverId,
-          isGroup: pendingMsg.isGroup,
-          isForwarded: pendingMsg.isForwarded || false,
-          isEncrypted: Boolean(pendingMsg.isEncrypted),
-          envelope: pendingMsg.envelope || null,
-          content: pendingMsg.isEncrypted ? '' : pendingMsg.content,
-          type: pendingMsg.type || 'text',
-          textStyle: pendingMsg.textStyle,
-          audioUrl: pendingMsg.audioUrl,
-          mediaUrl: pendingMsg.mediaUrl,
-          fileName: pendingMsg.fileName,
-          fileSize: pendingMsg.fileSize,
-          pollData: pendingMsg.pollData,
-          replyTo: pendingMsg.replyTo,
-          isFogSnap: pendingMsg.isFogSnap,
-          isDustImage: pendingMsg.isDustImage,
-          fogSnapDuration: pendingMsg.fogSnapDuration,
-          fogSnapStatus: pendingMsg.fogSnapStatus,
-          isViewOnce: pendingMsg.isViewOnce,
-          isViewTwice: pendingMsg.isViewTwice,
-          viewLimit: pendingMsg.viewLimit,
-          clientTempId: pendingMsg.clientTempId || pendingMsg.tempId || pendingMsg.id
-        });
+            if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot' && (!isEncrypted || !envelope)) {
+              const enc = await encryptPayloadForTarget(
+                {
+                  content: pendingMsg.content || '',
+                  type: pendingMsg.type || 'text',
+                  textStyle: pendingMsg.textStyle || null,
+                  mediaUrl: pendingMsg.mediaUrl || null,
+                  mediaUrls: pendingMsg.mediaUrls || null,
+                  mediaItems: pendingMsg.mediaItems || null,
+                  audioUrl: pendingMsg.audioUrl || null,
+                  mediaKey: pendingMsg.mediaKey || null,
+                  mediaIv: pendingMsg.mediaIv || null,
+                  fileName: pendingMsg.fileName || null,
+                  fileSize: pendingMsg.fileSize || null,
+                  isForwarded: pendingMsg.isForwarded || false,
+                  replyTo: pendingMsg.replyTo || null
+                },
+                { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+              );
+              envelope = enc.envelope;
+              isEncrypted = true;
+            }
 
-        // Optimistically update message status to 'sent'
-        if (pendingMsg.chatId && msgKey) {
-          updateCachedMessageStatus(pendingMsg.chatId, msgKey, 'sent');
-        }
-        setMessages(prev => prev.map(m =>
-          (m.id === msgKey || m.clientTempId === msgKey || m.tempId === msgKey || (pendingMsg.id && m.id === pendingMsg.id))
-            ? { ...m, status: 'sent' }
-            : m
-        ));
+            removeFromOutbox(user.id, msgKey);
+            if (pendingMsg.id) removeFromOutbox(user.id, pendingMsg.id);
+            if (pendingMsg.clientTempId) removeFromOutbox(user.id, pendingMsg.clientTempId);
+            if (pendingMsg.tempId) removeFromOutbox(user.id, pendingMsg.tempId);
+
+            socket.emit('send_message', {
+              ...getSenderPayload(),
+              chatId: pendingMsg.chatId,
+              senderId: pendingMsg.senderId || user.id,
+              receiverId: pendingMsg.receiverId,
+              isGroup: pendingMsg.isGroup,
+              isForwarded: pendingMsg.isForwarded || false,
+              isEncrypted,
+              envelope,
+              content: isEncrypted ? '' : pendingMsg.content,
+              type: pendingMsg.type || 'text',
+              textStyle: pendingMsg.textStyle,
+              audioUrl: pendingMsg.audioUrl,
+              mediaUrl: pendingMsg.mediaUrl,
+              mediaUrls: pendingMsg.mediaUrls,
+              fileName: isEncrypted ? null : pendingMsg.fileName,
+              fileSize: isEncrypted ? null : pendingMsg.fileSize,
+              pollData: pendingMsg.pollData,
+              replyTo: isEncrypted ? null : pendingMsg.replyTo,
+              isFogSnap: pendingMsg.isFogSnap,
+              isDustImage: pendingMsg.isDustImage,
+              fogSnapDuration: pendingMsg.fogSnapDuration,
+              fogSnapStatus: pendingMsg.fogSnapStatus,
+              isViewOnce: pendingMsg.isViewOnce,
+              isViewTwice: pendingMsg.isViewTwice,
+              viewLimit: pendingMsg.viewLimit,
+              clientTempId: pendingMsg.clientTempId || pendingMsg.tempId || pendingMsg.id
+            });
+
+            if (pendingMsg.chatId && msgKey) {
+              updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'sent', isEncrypted, envelope });
+            }
+            setMessages(prev => prev.map(m =>
+              (m.id === msgKey || m.clientTempId === msgKey || m.tempId === msgKey || (pendingMsg.id && m.id === pendingMsg.id))
+                ? { ...m, status: 'sent', isEncrypted, envelope }
+                : m
+            ));
+          } catch (e) {
+            console.warn('Outbox E2EE send failed:', e);
+            if (pendingMsg.chatId && msgKey) updateCachedMessageStatus(pendingMsg.chatId, msgKey, { status: 'failed' });
+            setMessages(prev => prev.map(m => (m.id === msgKey || m.clientTempId === msgKey) ? { ...m, status: 'failed' } : m));
+          } finally {
+            activeSyncIdsRef.current.delete(msgKey);
+          }
+        })();
       });
     } finally {
       isSyncingOutboxRef.current = false;
@@ -2626,7 +2792,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         localStorage.setItem('pulsechat_scheduled_messages', JSON.stringify(remaining));
         setScheduledList(remaining);
 
-        due.forEach(item => {
+        due.forEach(async (item) => {
           const clientTempId = 'sched_sent_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
           const isOnlineNow = isDeviceOnline() && Boolean(socket?.connected);
           const newMsg = {
@@ -2659,6 +2825,34 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             return;
           }
 
+          let isEncrypted = false;
+          let envelope = null;
+          const schedPartnerId = String(item.receiverId || '').trim();
+          if (!item.isGroup && schedPartnerId && schedPartnerId !== 'anonymous_pulse_bot') {
+            try {
+              const curToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
+              const enc = await encryptPayloadForTarget(
+                { content: item.text, type: 'text' },
+                { userId: user?.id || item.senderId, partnerId: schedPartnerId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+              );
+              envelope = enc.envelope;
+              isEncrypted = true;
+              updateCachedMessageStatus(item.chatId, clientTempId, { isEncrypted: true, envelope });
+              if (item.chatId === chatId) {
+                setMessages(prev => prev.map(m => m.clientTempId === clientTempId ? { ...m, isEncrypted: true, envelope } : m));
+              }
+            } catch (schedErr) {
+              console.warn('Scheduled message E2EE encryption failed:', schedErr);
+              updateCachedMessageStatus(item.chatId, clientTempId, { status: 'failed', error: schedErr.message || 'ENCRYPTION_FAILED' });
+              if (item.chatId === chatId) {
+                setMessages(prev => prev.map(m => m.clientTempId === clientTempId ? { ...m, status: 'failed', error: schedErr.message || 'ENCRYPTION_FAILED' } : m));
+              }
+              setActionToast(schedErr.toast || '🔒 Scheduled message encryption failed.');
+              setTimeout(() => setActionToast(''), 3500);
+              return;
+            }
+          }
+
           if (socket) {
             socket.emit('send_message', {
               ...getSenderPayload(),
@@ -2667,7 +2861,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               senderId: item.senderId,
               receiverId: item.receiverId,
               isGroup: item.isGroup,
-              content: item.text,
+              isEncrypted,
+              envelope,
+              content: isEncrypted ? '' : item.text,
               type: 'text'
             });
           }
@@ -4732,13 +4928,12 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
   const handleChatContainerScroll = (e) => {
     const target = e.currentTarget;
-    const scrollHeight = target.scrollHeight;
-    const scrollTop = target.scrollTop;
-    const clientHeight = target.clientHeight;
-
-    if (scrollRafRef.current) return;
+    if (!target || scrollRafRef.current) return;
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
+      const scrollHeight = target.scrollHeight;
+      const scrollTop = target.scrollTop;
+      const clientHeight = target.clientHeight;
       // Scroll Horizon Threshold: Trigger older messages ONLY when user scrolls near the top ceiling (<= 150px)
       if (scrollHeight > clientHeight + 150 && scrollTop <= 150 && hasMoreOlderMessages && !isLoadingOlderRef.current) {
         handleLoadOlderMessages();
@@ -5036,9 +5231,10 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       try {
         envelope = await encryptMessageEnvelope(
           { content: trimmed, type: '3d_text', textStyle: styleType || 'cyber-neon', replyTo: replyPayload },
-          peerDevice.publicKeyJwk,
+          peerDevice,
           identity?.deviceId,
-          peerDevice.deviceId
+          peerDevice.deviceId,
+          identity?.publicKeyJwk
         );
         isEncrypted = true;
       } catch (err) {
@@ -5522,8 +5718,36 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
   const handleSendDrawing = async (mediaUrl) => {
     setShowWhiteboard(false);
+    const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
+    const fileName = `pulsechat_drawing_${Date.now()}.png`;
     let finalMediaUrl = mediaUrl;
-    if (mediaUrl && mediaUrl.startsWith('data:')) {
+    let mediaKey = null;
+    let mediaIv = null;
+    let isEncrypted = false;
+    let envelope = null;
+
+    if (!isGroup && targetPartnerId && !isAnonymousBot) {
+      try {
+        const encRes = await uploadEncryptedMediaDirect(mediaUrl, 'pulsechat_drawings', token, false);
+        finalMediaUrl = encRes.mediaUrl;
+        mediaKey = encRes.mediaKey;
+        mediaIv = encRes.mediaIv;
+        if (encRes.plainBlob) {
+          await cacheMediaBlobLocally(finalMediaUrl, encRes.plainBlob, { encrypted: true }).catch(() => {});
+        }
+        const enc = await encryptPayloadForTarget(
+          { type: 'image', content: '🎨 Whiteboard Drawing', mediaUrl: finalMediaUrl, mediaKey, mediaIv, fileName, isDrawing: true },
+          { userId: user.id, partnerId: targetPartnerId, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+        );
+        envelope = enc.envelope;
+        isEncrypted = true;
+      } catch (e) {
+        console.warn('Drawing E2EE upload/encryption failed:', e);
+        setActionToast(e.toast || '🔒 Drawing encryption failed. Not sent.');
+        setTimeout(() => setActionToast(''), 3500);
+        return;
+      }
+    } else if (mediaUrl && mediaUrl.startsWith('data:')) {
       try {
         finalMediaUrl = await uploadMediaDirect(mediaUrl, 'pulsechat_drawings', token);
       } catch (e) {
@@ -5531,18 +5755,46 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       }
     }
 
+    const drawingClientId = 'temp_draw_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+    const localDrawingMsg = {
+      ...getSenderPayload(),
+      id: drawingClientId,
+      clientTempId: drawingClientId,
+      chatId,
+      senderId: user.id,
+      receiverId: isGroup ? '' : activeChat.id,
+      isGroup,
+      mediaUrl: finalMediaUrl,
+      mediaKey,
+      mediaIv,
+      type: 'image',
+      content: '🎨 Whiteboard Drawing',
+      fileName,
+      isDrawing: true,
+      isEncrypted,
+      envelope,
+      status: 'sent',
+      timestamp: new Date().toISOString(),
+      reactions: {}
+    };
+    setMessages(prev => [...prev, localDrawingMsg]);
+    appendCachedMessage(chatId, localDrawingMsg);
+
     socket.emit('send_message', {
       ...getSenderPayload(),
+      clientTempId: drawingClientId,
       chatId,
       senderId: user.id,
       receiverId: isGroup ? '' : activeChat.id,
       isGroup,
       mediaUrl: finalMediaUrl,
       type: 'image',
-      content: '🎨 Whiteboard Drawing',
-      fileName: `pulsechat_drawing_${Date.now()}.png`,
+      isEncrypted,
+      envelope,
+      content: isEncrypted ? '' : '🎨 Whiteboard Drawing',
+      fileName: isEncrypted ? null : fileName,
       isDrawing: true
-    });
+    }, (ack) => handleSendMessageAck(drawingClientId, ack));
     playSound('sent');
     setWhiteboardInitialImage(null);
     setWhiteboardInitialData(null);
@@ -5655,29 +5907,86 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     scrollToBottom('smooth');
     playSound('sent');
 
-    // Background upload all photos concurrently
+    // Background upload all photos concurrently (E2EE encrypted for 1-on-1 chats)
     (async () => {
       try {
-        const uploadPromises = files.map(file => uploadMediaDirect(file, 'pulsechat_media', token, false));
-        const uploadedUrls = await Promise.all(uploadPromises);
-        if (!uploadedUrls.length || uploadedUrls.some(u => !u)) {
-          throw new Error('MULTI_PHOTO_UPLOAD_FAILED');
-        }
+        const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
+        const shouldEncrypt = !isGroup && Boolean(targetPartnerId) && !isAnonymousBot;
+        let uploadedUrls = [];
+        let mediaItems = null;
+        let isEncrypted = false;
+        let envelope = null;
 
-        // Persist sender's own photos locally in phone IndexedDB
-        await Promise.all(
-          uploadedUrls.map((url, idx) => cacheMediaBlobLocally(url, files[idx]))
-        ).catch(() => {});
+        if (shouldEncrypt) {
+          // Verify peer E2EE public key BEFORE uploading any encrypted binary
+          let identity = myIdentityRef.current;
+          if (!identity && user?.id && token) {
+            identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
+            myIdentityRef.current = identity;
+          }
+          const peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
+          if (!peerDevice || !peerDevice.publicKeyJwk) {
+            const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
+            setMessages(prev => prev.map(m => m.id === tempMediaId ? { ...m, status: 'failed', error: errorCode, isUploading: false } : m));
+            updateCachedMessageStatus(chatId, tempMediaId, { status: 'failed', error: errorCode, isUploading: false });
+            setActionToast(toast);
+            setTimeout(() => setActionToast(''), 4000);
+            return;
+          }
+
+          const encResults = await Promise.all(
+            files.map(file => uploadEncryptedMediaDirect(file, 'pulsechat_media', token, false))
+          );
+          if (!encResults.length || encResults.some(r => !r?.mediaUrl)) {
+            throw new Error('MULTI_PHOTO_UPLOAD_FAILED');
+          }
+          uploadedUrls = encResults.map(r => r.mediaUrl);
+          mediaItems = encResults.map(r => ({
+            url: r.mediaUrl,
+            mediaKey: r.mediaKey,
+            mediaIv: r.mediaIv
+          }));
+
+          await Promise.all(
+            encResults.map((r) => r.plainBlob ? cacheMediaBlobLocally(r.mediaUrl, r.plainBlob, { encrypted: true }) : Promise.resolve())
+          ).catch(() => {});
+
+          envelope = await encryptMessageEnvelope(
+            {
+              type: 'image_group',
+              mediaUrls: uploadedUrls,
+              mediaUrl: uploadedUrls[0],
+              mediaItems,
+              replyTo: currentReplyTo
+            },
+            peerDevice,
+            identity?.deviceId,
+            peerDevice.deviceId,
+            identity?.publicKeyJwk
+          );
+          isEncrypted = true;
+        } else {
+          const uploadPromises = files.map(file => uploadMediaDirect(file, 'pulsechat_media', token, false));
+          uploadedUrls = await Promise.all(uploadPromises);
+          if (!uploadedUrls.length || uploadedUrls.some(u => !u)) {
+            throw new Error('MULTI_PHOTO_UPLOAD_FAILED');
+          }
+
+          // Persist sender's own photos locally in phone IndexedDB
+          await Promise.all(
+            uploadedUrls.map((url, idx) => cacheMediaBlobLocally(url, files[idx]))
+          ).catch(() => {});
+        }
 
         setMessages(prev => prev.map(m => {
           if (m.id === tempMediaId) {
-            const updated = { ...m, mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], status: 'sent', isUploading: false };
+            const updated = { ...m, mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, isEncrypted, envelope, status: 'sent', isUploading: false };
             saveMessagesToLocalDb(chatId, [updated]).catch(() => {});
             return updated;
           }
           return m;
         }));
-        updateCachedMessageStatus(chatId, tempMediaId, { mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], status: 'sent', isUploading: false });
+        updateCachedMessageStatus(chatId, tempMediaId, { mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, isEncrypted, envelope, status: 'sent', isUploading: false });
 
         socket.emit('send_message', {
           ...getSenderPayload(),
@@ -5689,7 +5998,10 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           mediaUrls: uploadedUrls,
           mediaUrl: uploadedUrls[0],
           type: 'image_group',
-          replyTo: currentReplyTo
+          isEncrypted,
+          envelope,
+          content: '',
+          replyTo: isEncrypted ? (currentReplyTo ? { id: currentReplyTo.id, type: currentReplyTo.type, senderId: currentReplyTo.senderId } : null) : currentReplyTo
         }, (ack) => handleSendMessageAck(tempMediaId, ack));
       } catch (err) {
         console.error('Multi-photo upload error:', err);
@@ -6314,6 +6626,47 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           return;
         }
 
+        if (!isGroup && targetPartnerId && !isAnonymousBot) {
+          try {
+            const enc = await encryptPayloadForTarget(
+              { content: msgToRetry.content || '', type: msgToRetry.type || 'text', textStyle: msgToRetry.textStyle || null, replyTo: msgToRetry.replyTo || null },
+              { userId: user.id, partnerId: targetPartnerId, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+            );
+            socket.emit('send_message', {
+              ...getSenderPayload(),
+              chatId,
+              receiverId: targetPartnerId,
+              isGroup: false,
+              isEncrypted: true,
+              envelope: enc.envelope,
+              content: '',
+              clientTempId: msgToRetry.clientTempId || msgId,
+              type: msgToRetry.type || 'text'
+            }, (ack) => {
+              if (ack && typeof ack === 'object' && ack.success === true && ack.message && typeof ack.message.id === 'string') {
+                handleSendMessageAck(msgId, ack);
+                setActionToast('✅ Message sent securely!');
+                setTimeout(() => setActionToast(''), 3000);
+              } else {
+                const errCode = ack?.error || 'SEND_RETRY_FAILED';
+                setMessages(prev => prev.map(m => {
+                  const isMatch = Boolean((m.clientTempId && m.clientTempId === msgId) || (m.id && m.id === msgId) || (m._id && m._id === msgId));
+                  return isMatch ? { ...m, status: 'failed', error: errCode } : m;
+                }));
+                updateCachedMessageStatus(chatId, msgId, { status: 'failed', error: errCode });
+                setActionToast('❌ Message send rejected by server.');
+                setTimeout(() => setActionToast(''), 3000);
+              }
+            });
+          } catch (retryErr) {
+            setMessages(prev => prev.map(m => ((m.clientTempId === msgId || m.id === msgId || m._id === msgId) ? { ...m, status: 'failed', error: retryErr.message || 'ENCRYPTION_FAILED' } : m)));
+            updateCachedMessageStatus(chatId, msgId, { status: 'failed', error: retryErr.message || 'ENCRYPTION_FAILED' });
+            setActionToast(retryErr.toast || '🔒 Encryption failed during retry.');
+            setTimeout(() => setActionToast(''), 3000);
+          }
+          return;
+        }
+
         socket.emit('send_message', {
           ...getSenderPayload(),
           chatId,
@@ -6513,12 +6866,61 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const handleForwardMessage = useCallback(async (selectedTargets, msg) => {
     if (!selectedTargets || !msg) return;
     const isOnlineNow = isDeviceOnline() && socket?.connected;
+    const { getMediaBlobFromLocalDb } = await import('../../utils/localDatabase');
 
     for (const target of selectedTargets) {
       const targetIsGroup = !!target.isGroup;
       const targetChatId = targetIsGroup ? target.id : [user.id, target.id].sort().join('_');
       const receiverId = targetIsGroup ? '' : target.id;
       const fwdTempId = 'fwd_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+
+      let fwdMediaUrl = msg.mediaUrl || null;
+      let fwdAudioUrl = msg.audioUrl || null;
+      let fwdMediaKey = msg.mediaKey || null;
+      let fwdMediaIv = msg.mediaIv || null;
+      let fwdMediaUrls = msg.mediaUrls || null;
+      let fwdMediaItems = msg.mediaItems || null;
+      let isEncrypted = false;
+      let envelope = null;
+
+      if (!targetIsGroup && receiverId && receiverId !== 'anonymous_pulse_bot' && isOnlineNow) {
+        try {
+          if (fwdMediaUrl && (fwdMediaKey || fwdMediaUrl.startsWith('http'))) {
+            const localBlob = await getMediaBlobFromLocalDb(`enc_${fwdMediaUrl}`) || await getMediaBlobFromLocalDb(fwdMediaUrl);
+            if (localBlob && localBlob.size > 0) {
+              const encRes = await uploadEncryptedMediaDirect(localBlob, 'pulsechat_media', token, msg.type === 'video');
+              fwdMediaUrl = encRes.mediaUrl;
+              fwdMediaKey = encRes.mediaKey;
+              fwdMediaIv = encRes.mediaIv;
+              await cacheMediaBlobLocally(fwdMediaUrl, localBlob, { encrypted: true }).catch(() => {});
+            }
+          }
+          const enc = await encryptPayloadForTarget(
+            {
+              content: msg.content || '',
+              type: msg.type || 'text',
+              textStyle: msg.textStyle || null,
+              mediaUrl: fwdMediaUrl,
+              mediaUrls: fwdMediaUrls,
+              mediaItems: fwdMediaItems,
+              audioUrl: fwdAudioUrl,
+              mediaKey: fwdMediaKey,
+              mediaIv: fwdMediaIv,
+              fileName: msg.fileName || null,
+              fileSize: msg.fileSize || null,
+              isForwarded: true
+            },
+            { userId: user.id, partnerId: receiverId, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+          );
+          envelope = enc.envelope;
+          isEncrypted = true;
+        } catch (fwdErr) {
+          console.warn('Forward E2EE encryption failed:', fwdErr);
+          setActionToast(fwdErr.toast || '🔒 Forward failed: recipient E2EE key unavailable.');
+          setTimeout(() => setActionToast(''), 3500);
+          continue;
+        }
+      }
 
       const fwdPayload = {
         ...getSenderPayload(),
@@ -6527,19 +6929,28 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         receiverId,
         isGroup: targetIsGroup,
         isForwarded: true,
-        content: msg.content || '',
+        isEncrypted,
+        envelope,
+        content: isEncrypted ? '' : (msg.content || ''),
         type: msg.type || 'text',
         textStyle: msg.textStyle || null,
-        mediaUrl: msg.mediaUrl || null,
-        audioUrl: msg.audioUrl || null,
-        fileName: msg.fileName || null,
-        fileSize: msg.fileSize || null,
+        mediaUrl: fwdMediaUrl,
+        mediaUrls: fwdMediaUrls,
+        audioUrl: fwdAudioUrl,
+        fileName: isEncrypted ? null : (msg.fileName || null),
+        fileSize: isEncrypted ? null : (msg.fileSize || null),
         clientTempId: fwdTempId,
         timestamp: new Date().toISOString()
       };
 
       const tempFwdMsg = {
         ...fwdPayload,
+        content: msg.content || '',
+        fileName: msg.fileName || null,
+        fileSize: msg.fileSize || null,
+        mediaKey: fwdMediaKey,
+        mediaIv: fwdMediaIv,
+        mediaItems: fwdMediaItems,
         id: fwdTempId,
         tempId: fwdTempId,
         clientTempId: fwdTempId,
@@ -6568,7 +6979,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     setActionToast(`Forwarded to ${selectedTargets.length} chat${selectedTargets.length > 1 ? 's' : ''} ➡️`);
     setTimeout(() => setActionToast(''), 2500);
     handleDismissActionMessage();
-  }, [user, socket, chatId, handleDismissActionMessage]);
+  }, [user, socket, chatId, token, handleDismissActionMessage]);
 
   const handleDeleteActionMessage = useCallback((msgOrMsgs) => {
     if (!msgOrMsgs) return;
@@ -6665,20 +7076,78 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     }
   }, [onStartGroupCall, activeChat]);
 
+  // Progressive first-paint windowing: paint latest 45 messages immediately on chat open, then hydrate older history on next rAF
+  const [initialWindowExpanded, setInitialWindowExpanded] = useState(false);
+  useEffect(() => {
+    setInitialWindowExpanded(false);
+    let raf1 = null;
+    let raf2 = null;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        React.startTransition(() => setInitialWindowExpanded(true));
+      });
+    });
+    return () => {
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [chatId]);
+
+  const visibleMessagesSlice = useMemo(() => {
+    if (initialWindowExpanded || showInChatSearch || deduplicatedMessages.length <= 45) {
+      return deduplicatedMessages;
+    }
+    return deduplicatedMessages.slice(-45);
+  }, [deduplicatedMessages, initialWindowExpanded, showInChatSearch]);
+
+  // O(1) lookup Sets so large message lists never scan arrays inside .map()
+  const selectedMsgIdSet = useMemo(() => new Set(selectedMsgIds), [selectedMsgIds]);
+  const actionSelectedIdSet = useMemo(
+    () => new Set(selectedActionMessages.map(m => m.id || m._id || m.clientTempId)),
+    [selectedActionMessages]
+  );
+  const starredMsgIdSet = useMemo(() => new Set(starredMsgIds), [starredMsgIds]);
+
   // Memoized Messages List: Prevents entire message history and DOM nodes from re-evaluating when typing in the input box
   const renderedMessagesList = useMemo(() => {
-    return deduplicatedMessages.map((msg, index) => {
+    const now = new Date();
+    const todayStr = now.toDateString();
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    const yesterdayStr = yest.toDateString();
+    const curYear = now.getFullYear();
+
+    const formatHeaderFast = (timestamp) => {
+      if (!timestamp) return 'Today';
+      const msgDate = new Date(timestamp);
+      if (isNaN(msgDate.getTime())) return 'Today';
+      const str = msgDate.toDateString();
+      if (str === todayStr) return 'Today';
+      if (str === yesterdayStr) return 'Yesterday';
+      return msgDate.toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: msgDate.getFullYear() === curYear ? undefined : 'numeric'
+      });
+    };
+
+    const myUid = String(user?.id || '');
+    const myMongo = String(user?._id || '');
+    const myUname = String(user?.username || '');
+    const actionCount = selectedActionMessages.length;
+    const isActionMode = actionCount > 0;
+    const searchHighlight = showInChatSearch ? inChatSearchQuery : '';
+
+    return visibleMessagesSlice.map((msg, index) => {
       const senderObj = groupMembersMap[msg.senderId];
-      const prevMsg = index > 0 ? deduplicatedMessages[index - 1] : null;
+      const prevMsg = index > 0 ? visibleMessagesSlice[index - 1] : null;
       const showDateHeader = index === 0 || isDifferentDay(prevMsg?.timestamp, msg.timestamp);
-      const dateLabel = formatMessageDateHeader(msg.timestamp);
+      const dateLabel = showDateHeader ? formatHeaderFast(msg.timestamp) : null;
+      const sid = msg?.senderId ? String(msg.senderId) : '';
       const isMsgMine = Boolean(
-        msg?.senderId && (
-          String(msg.senderId) === String(user?.id || '') ||
-          String(msg.senderId) === String(user?._id || '') ||
-          String(msg.senderId) === String(user?.username || '')
-        )
+        sid && (sid === myUid || sid === myMongo || sid === myUname)
       );
+      const msgLookupKey = msg.id || msg._id || msg.clientTempId;
 
       return (
         <React.Fragment key={msg.clientTempId || msg.id || index}>
@@ -6718,15 +7187,15 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             onDeleteTrigger={handleTriggerUndoToast}
             onRetryMessage={handleRetryMessage}
             isMultiSelectMode={isMultiSelectMode}
-            isSelected={selectedMsgIds.includes(msg.id || msg._id || msg.clientTempId)}
+            isSelected={selectedMsgIdSet.has(msgLookupKey)}
             onToggleSelect={handleToggleSelectMsg}
             onJoinGroupCall={handleJoinGroupCallCallback}
-            isSelectedForAction={selectedActionMessages.some(m => (m.id || m._id || m.clientTempId) === (msg.id || msg._id || msg.clientTempId))}
-            isInActionSelectionMode={selectedActionMessages.length > 0}
-            actionSelectedCount={selectedActionMessages.length}
+            isSelectedForAction={actionSelectedIdSet.has(msgLookupKey)}
+            isInActionSelectionMode={isActionMode}
+            actionSelectedCount={actionCount}
             onToggleActionSelect={handleToggleActionSelect}
             onSelectForAction={handleSelectForAction}
-            isStarred={starredMsgIds.includes(msg.id || msg._id || msg.clientTempId)}
+            isStarred={starredMsgIdSet.has(msgLookupKey)}
             onOpenUnlimitedEmoji={handleOpenUnlimitedEmojiCallback}
             onOpenCustomizeReactions={handleOpenCustomizeReactionsCallback}
             onDismissAction={handleDismissActionMessage}
@@ -6734,7 +7203,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             onOpenStory={handleOpenStory}
             onOpenSparksWallet={handleOpenSparksWalletCallback}
             onEditDrawing={handleOpenWhiteboardForEdit}
-            highlightSearchTerm={showInChatSearch ? inChatSearchQuery : ''}
+            highlightSearchTerm={searchHighlight}
             translationData={translationsByMsgId[msg.id]}
             onTranslateMessage={handleTranslateMessage}
             onToggleTranslation={handleToggleTranslation}
@@ -6744,7 +7213,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       );
     });
   }, [
-    deduplicatedMessages,
+    visibleMessagesSlice,
     groupMembersMap,
     user,
     chatId,
@@ -6758,13 +7227,14 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     handleRetryMessage,
     handleTriggerUndoToast,
     isMultiSelectMode,
-    selectedMsgIds,
+    selectedMsgIdSet,
     handleToggleSelectMsg,
     handleJoinGroupCallCallback,
-    selectedActionMessages,
+    actionSelectedIdSet,
+    selectedActionMessages.length,
     handleToggleActionSelect,
     handleSelectForAction,
-    starredMsgIds,
+    starredMsgIdSet,
     handleOpenUnlimitedEmojiCallback,
     handleOpenCustomizeReactionsCallback,
     handleDismissActionMessage,
@@ -7718,7 +8188,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           WebkitOverflowScrolling: 'touch',
           overscrollBehaviorY: 'contain',
           willChange: 'scroll-position',
-          contain: 'content'
+          contain: 'layout style'
         }}
       >
         {/* Instagram-style Vanish Mode Swipe-Up Gesture Indicator */}
@@ -7768,11 +8238,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             maxWidth: '540px',
             width: 'calc(100% - 24px)',
             borderRadius: '20px',
-            background: 'rgba(24, 24, 27, 0.78)',
-            backdropFilter: 'blur(14px)',
-            WebkitBackdropFilter: 'blur(14px)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.35)',
+            background: 'rgba(24, 24, 27, 0.94)',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
             fontSize: '0.82rem',
             color: 'var(--text-muted)',
             zIndex: 10

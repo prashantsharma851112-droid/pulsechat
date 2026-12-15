@@ -64,9 +64,7 @@ const ChatMoodTimeline = React.memo(function ChatMoodTimeline({
           padding: '2px 8px',
           borderRadius: '12px',
           border: '1px solid rgba(168, 85, 247, 0.35)',
-          background: 'rgba(168, 85, 247, 0.08)',
-          backdropFilter: 'blur(6px)',
-          WebkitBackdropFilter: 'blur(6px)',
+          background: 'rgba(168, 85, 247, 0.12)',
           whiteSpace: 'nowrap',
           flexShrink: 0
         }}

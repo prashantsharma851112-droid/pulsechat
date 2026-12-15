@@ -210,7 +210,8 @@ async function deleteFromCloudinary(publicId, resourceType = 'image') {
   if (cloudinaryPkg && (cloudName || process.env.CLOUDINARY_URL)) {
     try {
       const res = await cloudinaryPkg.uploader.destroy(publicId, {
-        resource_type: resourceType === 'auto' ? 'image' : resourceType
+        resource_type: resourceType === 'auto' ? 'image' : resourceType,
+        invalidate: true
       });
       return res?.result === 'ok' || res?.result === 'not found';
     } catch (sdkErr) {

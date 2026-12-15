@@ -424,7 +424,7 @@ export function SocketProvider({ children }) {
             const mediaCachePromise = cacheIncomingMessageMedia(msgToCommit).catch(() => false);
             mediaCached = await Promise.race([
               mediaCachePromise,
-              new Promise((resolve) => setTimeout(() => resolve(false), 3000))
+              new Promise((resolve) => setTimeout(() => resolve(false), 8000))
             ]);
           } catch (_) {
             mediaCached = false;

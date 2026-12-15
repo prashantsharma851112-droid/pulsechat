@@ -2342,7 +2342,29 @@ export default function WatchPartyModal({
           }}>
             <Tv size={14} color="#fff" />
           </div>
-          <span style={{ fontSize: '0.8rem', fontWeight: 800, whiteSpace: 'nowrap' }}>Watch Party</span>
+          <button
+            type="button"
+            onClick={() => setDataSaver((v) => !v)}
+            title={dataSaver ? 'Data Saver ON (Low data usage for long movies)' : 'Data Saver OFF (Standard HD)'}
+            style={{
+              height: '26px',
+              padding: '0 8px',
+              borderRadius: '13px',
+              border: dataSaver ? '1px solid rgba(34, 197, 94, 0.55)' : '1px solid rgba(255,255,255,0.15)',
+              background: dataSaver ? 'rgba(34, 197, 94, 0.18)' : 'rgba(255,255,255,0.06)',
+              color: dataSaver ? '#86efac' : '#cbd5e1',
+              fontSize: '0.68rem',
+              fontWeight: 800,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            <Leaf size={12} />
+            <span>{dataSaver ? 'Saver' : 'HD'}</span>
+          </button>
           <span style={{
             fontSize: '0.62rem',
             padding: '2px 5px',
@@ -2380,7 +2402,7 @@ export default function WatchPartyModal({
           </button>
         </div>
 
-        {/* Utility Controls: Data Saver + Mic + Speaker */}
+        {/* Utility Controls: Mic + Cam + AR Snap + Speaker */}
         <div className="wp-topbar-utils">
           {Object.values(remotePeers).map((peer) => (
             <RemotePeerAudio
@@ -2418,29 +2440,6 @@ export default function WatchPartyModal({
 
           <button
             type="button"
-            onClick={() => setDataSaver((v) => !v)}
-            title={dataSaver ? 'Data Saver ON (Low data usage for long movies)' : 'Data Saver OFF (Standard HD)'}
-            style={{
-              height: '30px',
-              padding: '0 9px',
-              borderRadius: '15px',
-              border: dataSaver ? '1px solid rgba(34, 197, 94, 0.55)' : '1px solid rgba(255,255,255,0.15)',
-              background: dataSaver ? 'rgba(34, 197, 94, 0.18)' : 'rgba(255,255,255,0.06)',
-              color: dataSaver ? '#86efac' : '#cbd5e1',
-              fontSize: '0.68rem',
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              cursor: 'pointer'
-            }}
-          >
-            <Leaf size={12} />
-            <span>{dataSaver ? 'Saver' : 'HD'}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleToggleMic}
             title={isMicOn ? 'Mute Mic' : 'Turn On Mic'}
             style={{
@@ -2453,10 +2452,56 @@ export default function WatchPartyModal({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              flexShrink: 0
             }}
           >
             {isMicOn ? <Mic size={14} /> : <MicOff size={14} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleCornerCam}
+            title={cornerCamActive ? 'Turn Off Corner Cam' : 'Live Mini Corner Cam'}
+            style={{
+              width: '30px',
+              height: '30px',
+              borderRadius: '50%',
+              border: cornerCamActive ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.15)',
+              background: cornerCamActive ? 'rgba(34, 197, 94, 0.22)' : 'rgba(255,255,255,0.06)',
+              color: cornerCamActive ? '#86efac' : '#e2e8f0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            {cornerCamActive ? <Video size={14} /> : <VideoOff size={14} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => sendFloatingReaction(activeArItem.badge, true)}
+            title="Flash AR Snap Reaction in Video Corner"
+            style={{
+              height: '30px',
+              padding: '0 10px',
+              borderRadius: '15px',
+              border: 'none',
+              background: 'linear-gradient(135deg, #facc15, #f59e0b)',
+              color: '#000',
+              fontSize: '0.72rem',
+              fontWeight: 900,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            <Camera size={12} />
+            <span>AR</span>
           </button>
 
           <button
@@ -3650,7 +3695,7 @@ export default function WatchPartyModal({
 
           <div style={{ height: '1px', background: 'rgba(255,255,255,0.06)' }} />
 
-          {/* Single-Row Scrollable Reactions + Cam Bar */}
+          {/* Single-Row Scrollable Reactions Bar */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none', flexWrap: 'nowrap' }}>
             {QUICK_REACTION_EMOJIS.map((em) => (
               <button
@@ -3700,51 +3745,6 @@ export default function WatchPartyModal({
             >
               <span>{activeArItem.badge}</span>
               <Sparkles size={11} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleCornerCam}
-              title={cornerCamActive ? 'Turn Off Corner Cam' : 'Live Mini Corner Cam'}
-              style={{
-                width: '30px',
-                height: '30px',
-                borderRadius: '50%',
-                border: cornerCamActive ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.12)',
-                background: cornerCamActive ? 'rgba(34, 197, 94, 0.22)' : 'rgba(255,255,255,0.05)',
-                color: cornerCamActive ? '#86efac' : '#e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-            >
-              {cornerCamActive ? <Video size={14} /> : <VideoOff size={14} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendFloatingReaction(activeArItem.badge, true)}
-              title="Flash AR Snap Reaction in Video Corner"
-              style={{
-                height: '30px',
-                padding: '0 10px',
-                borderRadius: '15px',
-                border: 'none',
-                background: 'linear-gradient(135deg, #facc15, #f59e0b)',
-                color: '#000',
-                fontSize: '0.72rem',
-                fontWeight: 900,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-            >
-              <Camera size={12} />
-              <span>AR</span>
             </button>
           </div>
         </div>

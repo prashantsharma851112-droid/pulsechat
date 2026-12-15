@@ -967,11 +967,16 @@ function MessageItem({
   const isMediaImage = Boolean(message.mediaUrl && (message.type === 'image' || message.mediaType === 'image'));
 
   const [decryptedMediaUrl, setDecryptedMediaUrl] = useState('');
+  const [decryptedMediaUrls, setDecryptedMediaUrls] = useState(null);
 
   useEffect(() => {
     let active = true;
     if (message.mediaUrl && message.mediaKey && message.mediaIv) {
-      const mime = message.type === 'video' ? 'video/mp4' : (message.type === 'voice' || message.type === 'audio' ? 'audio/webm' : 'image/jpeg');
+      const mime = message.type === 'video'
+        ? 'video/mp4'
+        : ((message.type === 'voice' || message.type === 'audio')
+          ? 'audio/webm'
+          : (message.type === 'document' ? 'application/octet-stream' : 'image/jpeg'));
       getOrCacheDecryptedMediaUrl(message.mediaUrl, message.mediaKey, message.mediaIv, mime)
         .then(url => {
           if (active && url) setDecryptedMediaUrl(url);
@@ -984,10 +989,26 @@ function MessageItem({
         })
         .catch(() => {});
     }
+
+    if (Array.isArray(message.mediaUrls) && message.mediaUrls.length > 0 && Array.isArray(message.mediaItems) && message.mediaItems.length > 0) {
+      const itemByUrl = new Map(message.mediaItems.filter(it => it?.url).map(it => [it.url, it]));
+      Promise.all(message.mediaUrls.map((u) => {
+        const enc = itemByUrl.get(u);
+        if (enc?.mediaKey && enc?.mediaIv) {
+          return getOrCacheDecryptedMediaUrl(u, enc.mediaKey, enc.mediaIv, 'image/jpeg').catch(() => u);
+        }
+        return Promise.resolve(u);
+      })).then((resolved) => {
+        if (active && Array.isArray(resolved)) setDecryptedMediaUrls(resolved);
+      }).catch(() => {});
+    } else {
+      setDecryptedMediaUrls(null);
+    }
     return () => { active = false; };
-  }, [message.mediaUrl, message.audioUrl, message.mediaKey, message.mediaIv, message.type]);
+  }, [message.mediaUrl, message.audioUrl, message.mediaKey, message.mediaIv, message.type, message.mediaUrls, message.mediaItems]);
 
   const activeMediaUrl = decryptedMediaUrl || message.mediaUrl;
+  const activeMediaUrls = decryptedMediaUrls || message.mediaUrls;
   const activeAudioUrl = decryptedMediaUrl || message.audioUrl;
 
   const [audioObj, setAudioObj] = useState(null);
@@ -1895,9 +1916,7 @@ function MessageItem({
               ? (isMine ? 'linear-gradient(155deg, rgba(107, 114, 128, 0.85), rgba(55, 65, 81, 0.88))' : 'rgba(55, 65, 81, 0.78)')
               : ((isSelected || isSelectedForAction)
                 ? 'rgba(99, 102, 241, 0.32)'
-                : (isMine
-                  ? 'linear-gradient(155deg, color-mix(in srgb, var(--bubble-sent) 72%, #ffffff 28%) 0%, color-mix(in srgb, var(--bubble-sent) 84%, var(--accent) 16%) 48%, var(--bubble-sent) 100%)'
-                  : 'linear-gradient(155deg, color-mix(in srgb, var(--bubble-received) 84%, #ffffff 16%) 0%, var(--bubble-received) 100%)')),
+                : (isPureMedia ? 'transparent' : undefined)),
           color: isMine ? '#ffffff' : 'var(--text-main)',
           padding: isPureMedia ? '3px' : ((message.type === 'gift' || message.type === '3d_text') ? '2px 4px' : '8px 13px'),
           borderRadius: isPureMedia
@@ -1906,10 +1925,8 @@ function MessageItem({
           boxShadow: isSelectedForAction
             ? '0 0 22px rgba(99, 102, 241, 0.55), 0 6px 16px rgba(0,0,0,0.32)'
             : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
-              ? '0 4px 12px rgba(0,0,0,0.2)'
-              : (isMine
-                ? '0 3px 10px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
-                : '0 3px 10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1)')),
+              ? '0 2px 8px rgba(0,0,0,0.18)'
+              : undefined),
           border: isSelectedForAction
             ? '1.5px solid var(--accent)'
             : (isSelected
@@ -1919,8 +1936,8 @@ function MessageItem({
                 : ((message.type === 'gift' || message.type === '3d_text' || isPureMedia)
                   ? 'none'
                   : (isMine ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid rgba(255, 255, 255, 0.08)')))),
-          transform: `translateX(${dragX}px)`,
-          transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), background 0.15s ease',
+          transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
+          transition: isDragging ? 'none' : (dragX !== 0 ? 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)' : undefined),
           userSelect: isDragging ? 'none' : 'auto',
           position: 'relative',
           filter: 'none',
@@ -2268,7 +2285,7 @@ function MessageItem({
               }}
               title="Click to view all photos"
             >
-              {message.mediaUrls.slice(0, 4).map((url, idx, arr) => {
+              {(activeMediaUrls || message.mediaUrls).slice(0, 4).map((url, idx, arr) => {
                 const count = arr.length;
                 let rot = 0;
                 let transX = 0;
@@ -3523,7 +3540,7 @@ function MessageItem({
       )}
 
       {showMultiGallery && (
-        <React.Suspense fallback={<ModalLoadingFallback />}><MultiPhotoGalleryModal photos={message.mediaUrls || [message.mediaUrl]}
+        <React.Suspense fallback={<ModalLoadingFallback />}><MultiPhotoGalleryModal photos={activeMediaUrls || [activeMediaUrl || message.mediaUrl]}
           onClose={() => setShowMultiGallery(false)}
         /></React.Suspense>
       )}
@@ -3551,6 +3568,9 @@ function areMessagePropsEqual(prevProps, nextProps) {
       p.content !== n.content ||
       p.type !== n.type ||
       p.mediaUrl !== n.mediaUrl ||
+      p.mediaUrls !== n.mediaUrls ||
+      p.mediaItems !== n.mediaItems ||
+      p.isEncrypted !== n.isEncrypted ||
       p.mediaType !== n.mediaType ||
       p.fogSnapStatus !== n.fogSnapStatus ||
       p.isFogSnap !== n.isFogSnap ||

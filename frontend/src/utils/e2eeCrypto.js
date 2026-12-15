@@ -772,6 +772,7 @@ export async function decryptMessageIfNeeded(msg, privateKey, myDeviceId = '') {
         replyTo: decrypted.replyTo !== undefined ? decrypted.replyTo : msg.replyTo,
         mediaUrl: decrypted.mediaUrl !== undefined ? decrypted.mediaUrl : msg.mediaUrl,
         mediaUrls: decrypted.mediaUrls !== undefined ? decrypted.mediaUrls : msg.mediaUrls,
+        mediaItems: decrypted.mediaItems !== undefined ? decrypted.mediaItems : msg.mediaItems,
         audioUrl: decrypted.audioUrl !== undefined ? decrypted.audioUrl : msg.audioUrl,
         mediaKey: decrypted.mediaKey || msg.mediaKey,
         mediaIv: decrypted.mediaIv || msg.mediaIv,

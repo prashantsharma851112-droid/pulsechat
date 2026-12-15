@@ -346,10 +346,25 @@ export async function cacheIncomingMessageMedia(msg) {
       mime: msg.type === 'video' ? 'video/mp4' : (msg.type === 'document' ? 'application/octet-stream' : 'image/jpeg')
     });
   }
+  const mediaItemsByUrl = new Map();
+  if (Array.isArray(msg.mediaItems)) {
+    msg.mediaItems.forEach((item) => {
+      if (item?.url && item.mediaKey && item.mediaIv) {
+        mediaItemsByUrl.set(item.url, item);
+      }
+    });
+  }
   if (Array.isArray(msg.mediaUrls)) {
     msg.mediaUrls.forEach((u) => {
       if (u && typeof u === 'string' && u !== msg.mediaUrl) {
-        targets.push({ url: u, isEncryptedBlob: false, mime: 'image/jpeg' });
+        const itemEnc = mediaItemsByUrl.get(u);
+        targets.push({
+          url: u,
+          isEncryptedBlob: Boolean(itemEnc || (msg.mediaKey && msg.mediaIv)),
+          mediaKey: itemEnc?.mediaKey || msg.mediaKey,
+          mediaIv: itemEnc?.mediaIv || msg.mediaIv,
+          mime: 'image/jpeg'
+        });
       }
     });
   }
@@ -357,6 +372,8 @@ export async function cacheIncomingMessageMedia(msg) {
     targets.push({
       url: msg.audioUrl,
       isEncryptedBlob: Boolean(msg.mediaKey && msg.mediaIv),
+      mediaKey: msg.mediaKey,
+      mediaIv: msg.mediaIv,
       mime: 'audio/webm'
     });
   }
@@ -366,7 +383,9 @@ export async function cacheIncomingMessageMedia(msg) {
   let allOk = true;
   for (const t of targets) {
     if (t.isEncryptedBlob) {
-      const res = await getOrCacheDecryptedMediaUrl(t.url, msg.mediaKey, msg.mediaIv, t.mime, { requirePersisted: true });
+      const targetKey = t.mediaKey || msg.mediaKey;
+      const targetIv = t.mediaIv || msg.mediaIv;
+      const res = await getOrCacheDecryptedMediaUrl(t.url, targetKey, targetIv, t.mime, { requirePersisted: true });
       if (!res || (!res.startsWith('blob:') && !res.startsWith('data:image/') && !res.startsWith('data:video/') && !res.startsWith('data:audio/'))) {
         allOk = false;
       }

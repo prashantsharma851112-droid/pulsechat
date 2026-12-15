@@ -765,13 +765,24 @@ router.put('/:chatId/read', authMiddleware, async (req, res) => {
           req.user.username
         ].filter(Boolean)));
 
-        await Message.deleteMany({
+        const deleteFilter = {
           $or: [
             { chatId: { $in: candidateChatIds } },
             { receiverId: { $in: readerVariants } }
           ],
           senderId: { $nin: readerVariants }
-        });
+        };
+        const docsToDelete = await Message.find(deleteFilter)
+          .select('mediaUrl audioUrl mediaUrls')
+          .lean();
+
+        await Message.deleteMany(deleteFilter);
+        if (docsToDelete.length > 0) {
+          const { purgeOrphanedMediaFromDocs } = require('../utils/mediaCleanup');
+          setImmediate(() => {
+            purgeOrphanedMediaFromDocs(docsToDelete).catch(() => {});
+          });
+        }
       } catch (e) {}
     }
     res.json({ success: true, ghostMode: false });
