@@ -292,9 +292,75 @@ export function resolveNextMessageStatus(currentStatus, newStatus) {
   return newStatus;
 }
 
-// update last message snippet in recent chats
+export function formatMessagePreview(message, isFromMe = false, fallbackText = 'New message') {
+  if (!message) return fallbackText;
+  if (message.content) {
+    if (message.type === '3d_text') return `✨ 3D: ${message.content}`;
+    if (message.type === 'stealth_dust' || message.isDustText) return '⚡ Stealth Dust Text';
+    const raw = String(message.content || '');
+    if (raw.startsWith('Replied to your story:')) {
+      return isFromMe ? raw.replace(/^Replied to your story:\s*/, 'You replied: ') : raw;
+    }
+    if (raw.startsWith('Reacted ') && raw.includes(' to your story')) {
+      return isFromMe ? raw.replace(/\s*to your story$/, ' to story') : raw;
+    }
+    if (raw.startsWith('Tipped ') && raw.includes(' on your story!')) {
+      return isFromMe ? raw.replace(/\s*on your story!$/, ' on story!') : raw;
+    }
+    return raw;
+  }
+  if (message.type === 'story_reply' || message.storyReply) {
+    const sr = message.storyReply;
+    const isShared = (message.content && message.content.startsWith('Shared ')) || (!sr?.reactionEmoji && !sr?.tipSparks && !sr?.replyText);
+    if (isShared) return isFromMe ? 'You shared a vibe ⚡' : 'Shared a vibe ⚡';
+    if (sr?.reactionEmoji) return isFromMe ? `You reacted ${sr.reactionEmoji} to story` : `Reacted ${sr.reactionEmoji} to your story`;
+    if (sr?.tipSparks) return isFromMe ? `You tipped ⚡ ${sr.tipSparks} Sparks on story` : `Tipped ⚡ ${sr.tipSparks} Sparks on your story!`;
+    if (sr?.replyText) return isFromMe ? `You replied: "${sr.replyText}"` : `Replied to your story: "${sr.replyText}"`;
+    return isFromMe ? 'You shared a vibe ⚡' : 'Shared a vibe ⚡';
+  }
+  if (message.type === 'voice' || message.type === 'audio') return '🎤 Voice note';
+  if (message.type === 'image' || message.type === 'image_group' || message.type === 'fog_snap') {
+    return message.isFogSnap ? '🌫️ Fog Snap' : '🖼️ Photo';
+  }
+  if (message.type === 'video') return '🎥 Video';
+  if (message.type === 'gift') return '🎁 Gift';
+  if (message.type === 'poll') return '📊 Poll';
+  if (message.fileName) return `📁 ${message.fileName}`;
+  if (message.type === 'document' || message.type === 'file') return '📁 Document';
+  if (message.isEncrypted && !message.content && !message._decrypted) return '🔒 Encrypted message';
+  return fallbackText;
+}
+
+// update last message snippet in recent chats (1-on-1 direct chats only; groups delegate to cached groups)
 export function updateRecentChatSnippet(userId, chatId, message, targetChat, options = {}) {
   if (!userId || !chatId || !message) return;
+
+  const isStatusOnly = Boolean(
+    message.status &&
+    !message.content &&
+    !message.type &&
+    !message.mediaUrl &&
+    !message.audioUrl &&
+    !message.storyReply &&
+    !message.pollData &&
+    !message.giftData &&
+    !message.fileName
+  );
+
+  if (message?.isGroup || targetChat?.isGroup || String(chatId).startsWith('group_')) {
+    if (!isStatusOnly) {
+      const userObj = getCachedUser();
+      const myVars = new Set([userId, userObj?.id, userObj?._id, userObj?.username].filter(Boolean).map(String));
+      const fromMe = myVars.has(String(message.senderId));
+      const isView = options?.isViewing !== undefined ? Boolean(options.isViewing) : (fromMe || !options?.increment);
+      updateGroupSnippet(userId, chatId, message, {
+        isViewing: isView,
+        increment: !isView && Boolean(options?.increment)
+      });
+    }
+    return;
+  }
+
   restoreDeletedChatId(userId, chatId);
   if (targetChat?.id && targetChat.id !== 'user') restoreDeletedChatId(userId, targetChat.id);
   if (targetChat?._id) restoreDeletedChatId(userId, targetChat._id);
@@ -314,20 +380,6 @@ export function updateRecentChatSnippet(userId, chatId, message, targetChat, opt
   const contactId = (!isFromMe && message.senderId && !myVariants.has(String(message.senderId)))
     ? message.senderId
     : (targetChat?.id || targetChat?._id || message.receiverId || null);
-
-  // Pure status update (e.g. { status: 'delivered' } or { status: 'read' })
-  // NEVER overwrite existing text snippet with status updates!
-  const isStatusOnly = Boolean(
-    message.status &&
-    !message.content &&
-    !message.type &&
-    !message.mediaUrl &&
-    !message.audioUrl &&
-    !message.storyReply &&
-    !message.pollData &&
-    !message.giftData &&
-    !message.fileName
-  );
 
   const existingIdx = recent.findIndex(c => {
     if (!c) return false;
@@ -360,61 +412,10 @@ export function updateRecentChatSnippet(userId, chatId, message, targetChat, opt
     return;
   }
 
-  let formattedContent = '';
-
-  if (message.content) {
-    if (message.type === '3d_text') {
-      formattedContent = `✨ 3D: ${message.content}`;
-    } else if (message.type === 'stealth_dust' || message.isDustText) {
-      formattedContent = '⚡ Stealth Dust Text';
-    } else {
-      let raw = message.content || '';
-      if (raw.startsWith('Replied to your story:')) {
-        formattedContent = isFromMe ? raw.replace(/^Replied to your story:\s*/, 'You replied: ') : raw;
-      } else if (raw.startsWith('Reacted ') && raw.includes(' to your story')) {
-        formattedContent = isFromMe ? raw.replace(/\s*to your story$/, ' to story') : raw;
-      } else if (raw.startsWith('Tipped ') && raw.includes(' on your story!')) {
-        formattedContent = isFromMe ? raw.replace(/\s*on your story!$/, ' on story!') : raw;
-      } else {
-        formattedContent = raw;
-      }
-    }
-  } else if (message.type === 'story_reply' || message.storyReply) {
-    const sr = message.storyReply;
-    const isShared = (message.content && message.content.startsWith('Shared ')) || (!sr?.reactionEmoji && !sr?.tipSparks && !sr?.replyText);
-    if (isShared) {
-      formattedContent = isFromMe ? 'You shared a vibe ⚡' : 'Shared a vibe ⚡';
-    } else if (sr?.reactionEmoji) {
-      formattedContent = isFromMe ? `You reacted ${sr.reactionEmoji} to story` : `Reacted ${sr.reactionEmoji} to your story`;
-    } else if (sr?.tipSparks) {
-      formattedContent = isFromMe ? `You tipped ⚡ ${sr.tipSparks} Sparks on story` : `Tipped ⚡ ${sr.tipSparks} Sparks on your story!`;
-    } else if (sr?.replyText) {
-      formattedContent = isFromMe ? `You replied: "${sr.replyText}"` : `Replied to your story: "${sr.replyText}"`;
-    } else {
-      formattedContent = isFromMe ? 'You shared a vibe ⚡' : 'Shared a vibe ⚡';
-    }
-  } else if (message.type === 'voice' || message.type === 'audio') {
-    formattedContent = '🎤 Voice note';
-  } else if (message.type === 'image' || message.type === 'fog_snap') {
-    formattedContent = message.isFogSnap ? '🌫️ Fog Snap' : '🖼️ Photo';
-  } else if (message.type === 'video') {
-    formattedContent = '🎥 Video';
-  } else if (message.type === 'gift') {
-    formattedContent = '🎁 Gift';
-  } else if (message.type === 'poll') {
-    formattedContent = '📊 Poll';
-  } else if (message.fileName) {
-    formattedContent = `📁 ${message.fileName}`;
-  } else if (message.type === 'document' || message.type === 'file') {
-    formattedContent = '📁 Document';
-  } else if (message.isEncrypted && !message.content && !message._decrypted) {
-    formattedContent = '🔒 Encrypted message';
-  } else {
-    // Preserve existing snippet if present rather than showing random placeholder
-    formattedContent = (existingIdx !== -1 && recent[existingIdx]?.lastMessage)
-      ? recent[existingIdx].lastMessage
-      : 'New message';
-  }
+  const existingFallback = (existingIdx !== -1 && recent[existingIdx]?.lastMessage)
+    ? recent[existingIdx].lastMessage
+    : 'New message';
+  const formattedContent = formatMessagePreview(message, isFromMe, existingFallback);
 
   const msgTime = message.timestamp || new Date().toISOString();
   const existing = existingIdx !== -1 ? recent[existingIdx] : null;
@@ -616,6 +617,98 @@ export function setCachedGroups(userId, groups) {
     localStorage.setItem(`${STORAGE_KEYS.GROUPS_PREFIX}${userId}`, JSON.stringify(groups));
   } catch (e) {
     console.warn('LocalStorage error setting groups', e);
+  }
+}
+
+export function updateGroupSnippet(userId, groupId, message, options = {}) {
+  if (!userId || !groupId || !message) return;
+  const targetGid = String(groupId).trim();
+  const groups = getCachedGroups(userId);
+  if (!Array.isArray(groups) || groups.length === 0) return;
+
+  const userObj = getCachedUser();
+  const myVariants = new Set([
+    userId,
+    userObj?.id,
+    userObj?._id,
+    userObj?.username
+  ].filter(Boolean).map(String));
+
+  const isFromMe = myVariants.has(String(message.senderId));
+  const msgId = message.id || message._id || null;
+  const tempId = message.clientTempId || null;
+  const msgTime = message.timestamp || message.createdAt || new Date().toISOString();
+  const preview = formatMessagePreview(message, isFromMe, 'New message');
+  const senderPrefix = isFromMe
+    ? 'You: '
+    : (message.senderName || message.senderUsername ? `${message.senderName || message.senderUsername}: ` : '');
+  const formattedLastMessage = `${senderPrefix}${preview}`;
+
+  let matched = false;
+  const shouldInc = options?.increment !== undefined ? Boolean(options.increment) : true;
+
+  const nextGroups = groups.map((g) => {
+    if (!g) return g;
+    const isMatch = String(g.id || '') === targetGid || String(g._id || '') === targetGid;
+    if (!isMatch) return g;
+    matched = true;
+
+    const isSameMessage = Boolean(
+      (msgId && g.lastMessageId && String(g.lastMessageId) === String(msgId)) ||
+      (tempId && g.lastMessageClientTempId && String(g.lastMessageClientTempId) === String(tempId)) ||
+      (msgId && g.lastMessageClientTempId && String(g.lastMessageClientTempId) === String(msgId))
+    );
+
+    const prevUnread = Number(g.unreadCount) || 0;
+    const nextUnread = (isFromMe || options?.isViewing)
+      ? 0
+      : (isSameMessage ? prevUnread : (shouldInc ? prevUnread + 1 : prevUnread));
+
+    return {
+      ...g,
+      lastMessage: formattedLastMessage,
+      lastMessageTime: msgTime,
+      lastMessageTimestamp: msgTime,
+      lastMessageId: msgId || g.lastMessageId || null,
+      lastMessageClientTempId: tempId || g.lastMessageClientTempId || null,
+      unreadCount: nextUnread
+    };
+  });
+
+  if (matched) {
+    nextGroups.sort((a, b) => {
+      const tA = new Date(a.lastMessageTimestamp || a.lastMessageTime || a.createdAt || 0).getTime();
+      const tB = new Date(b.lastMessageTimestamp || b.lastMessageTime || b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+    setCachedGroups(userId, nextGroups);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pulsechat_groups_updated', { detail: nextGroups }));
+    }
+  }
+}
+
+export function clearGroupUnreadCount(userId, groupId) {
+  if (!userId || !groupId) return;
+  const targetGid = String(groupId).trim();
+  const groups = getCachedGroups(userId);
+  if (!Array.isArray(groups) || groups.length === 0) return;
+
+  let changed = false;
+  const nextGroups = groups.map((g) => {
+    if (!g) return g;
+    if ((String(g.id || '') === targetGid || String(g._id || '') === targetGid) && (Number(g.unreadCount) || 0) > 0) {
+      changed = true;
+      return { ...g, unreadCount: 0 };
+    }
+    return g;
+  });
+
+  if (changed) {
+    setCachedGroups(userId, nextGroups);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pulsechat_groups_updated', { detail: nextGroups }));
+    }
   }
 }
 
@@ -1229,4 +1322,53 @@ export async function cleanupLocalMessageStorage(days = 7) {
     console.warn('[OfflineStorage] Error cleaning local messages:', e);
   }
   return cleanedCount;
+}
+
+const isRawGeneratedUserId = (val) => typeof val === 'string' && /^user_\d+_[a-z0-9]+$/i.test(val.trim());
+
+/**
+ * Resolves the human-readable sender name and avatar from message fields or local caches
+ * so notifications never show raw IDs like user_1797... when contact info is cached locally.
+ */
+export function resolveSenderDisplayInfo(msg, currentUserId) {
+  if (!msg) return { name: 'PulseChat', avatar: null };
+
+  const senderIdStr = msg.senderId ? String(msg.senderId) : '';
+  const senderUsernameStr = msg.senderUsername ? String(msg.senderUsername) : '';
+  let name = msg.senderName && !isRawGeneratedUserId(msg.senderName) ? msg.senderName : '';
+  let avatar = msg.senderAvatar || null;
+
+  if ((!name || !avatar) && currentUserId && (senderIdStr || senderUsernameStr)) {
+    const candidates = [
+      ...getCachedRecentChats(currentUserId),
+      ...getCachedFriends(currentUserId),
+      ...getCachedAllUsers(currentUserId)
+    ];
+
+    const match = candidates.find((u) => {
+      if (!u) return false;
+      const ids = [u.id, u._id, u.userId, u.username].filter(Boolean).map(String);
+      return (senderIdStr && ids.includes(senderIdStr)) || (senderUsernameStr && ids.includes(senderUsernameStr));
+    });
+
+    if (match) {
+      if (!name) {
+        const candidateName = match.nickname || match.displayName || match.name || match.username || '';
+        if (candidateName && !isRawGeneratedUserId(candidateName)) {
+          name = candidateName;
+        }
+      }
+      if (!avatar && match.avatar) {
+        avatar = match.avatar;
+      }
+    }
+  }
+
+  if (!name) {
+    name = (senderUsernameStr && !isRawGeneratedUserId(senderUsernameStr))
+      ? senderUsernameStr
+      : (msg.senderName || senderIdStr || 'PulseChat');
+  }
+
+  return { name, avatar };
 }

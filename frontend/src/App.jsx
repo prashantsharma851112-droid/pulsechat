@@ -33,7 +33,7 @@ const PinLockModal = lazyWithRetry(() => import('./components/common/PinLockModa
 const ChatRestorePromptModal = lazyWithRetry(() => import('./components/common/ChatRestorePromptModal'));
 import { isAppLockEnabled, isChatMuted } from './utils/securityLock';
 import { BACKEND_URL } from './utils/config';
-import { updateUserProfileInStorage, clearUnreadCount, getCachedAllUsers } from './utils/offlineStorage';
+import { updateUserProfileInStorage, clearUnreadCount, clearGroupUnreadCount, getCachedAllUsers, getCachedGroups, formatMessagePreview } from './utils/offlineStorage';
 import { getLocalDatabaseStats } from './utils/localDatabase';
 import { initBackListeners, useBackHandler } from './utils/backNavigation';
 import { Zap, AlertTriangle } from 'lucide-react';
@@ -469,8 +469,12 @@ export default function App() {
   // Handle Browser Back Button & ESC Key for WhatsApp-style navigation
   const handleCloseChat = useCallback(() => {
     if (activeChatRef.current?.id && user?.id) {
-      clearUnreadCount(user.id, activeChatRef.current.id);
-      window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+      if (activeChatRef.current.isGroup || String(activeChatRef.current.id).startsWith('group_')) {
+        clearGroupUnreadCount(user.id, activeChatRef.current.id);
+      } else {
+        clearUnreadCount(user.id, activeChatRef.current.id);
+        window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+      }
     }
     if (typeof window !== 'undefined') {
       window.__pulsechat_active_chat = null;
@@ -513,8 +517,12 @@ export default function App() {
 
   const handleSelectActiveChat = (chat) => {
     if (chat?.id && user?.id) {
-      clearUnreadCount(user.id, chat.id);
-      window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+      if (chat.isGroup || String(chat.id).startsWith('group_')) {
+        clearGroupUnreadCount(user.id, chat.id);
+      } else {
+        clearUnreadCount(user.id, chat.id);
+        window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+      }
     }
     setActiveChat(chat);
     if (chat) {
@@ -661,36 +669,62 @@ export default function App() {
     };
   }, [socket]);
 
-  // Toast notifications for unviewed chats & friend requests
+  // Toast notifications for unviewed group/direct messages, friend requests & streak rewards
   useEffect(() => {
     if (!lastNotification) return;
+    const isFriendNotif = Boolean(lastNotification.isFriendRequest || lastNotification.isFriendAccepted);
+    const isStreakReward = lastNotification.type === 'streak_reward';
+    const isVisible = typeof document === 'undefined' || !document.hidden;
     const currentlyOpenId = activeChatRef.current?.id;
-    if (lastNotification.senderId === currentlyOpenId && !lastNotification.isFriendRequest && !lastNotification.isFriendAccepted) return;
+    const isCurrentlyGroupOpen = Boolean(activeChatRef.current?.isGroup || String(currentlyOpenId || '').startsWith('group_'));
+    const isGroupNotif = Boolean(lastNotification.isGroup || String(lastNotification.chatId || '').startsWith('group_'));
+
+    if (!isFriendNotif && !isStreakReward && isVisible) {
+      if (isGroupNotif) {
+        if (isCurrentlyGroupOpen && (currentlyOpenId === lastNotification.chatId || activeChatRef.current?._id === lastNotification.chatId)) {
+          return;
+        }
+      } else if (!isCurrentlyGroupOpen && currentlyOpenId && (lastNotification.senderId === currentlyOpenId || activeChatRef.current?._id === lastNotification.senderId)) {
+        return;
+      }
+    }
 
     const notifChatId = lastNotification.chatId || (user?.id && lastNotification.senderId ? [user.id, lastNotification.senderId].sort().join('_') : null);
     if (notifChatId && isChatMuted(notifChatId)) return;
 
-    const toastId = lastNotification.id + '_' + lastNotification.receivedAt;
-    const senderTitle = lastNotification.isGroup
-      ? (lastNotification.groupName || 'Group')
+    const cachedGroup = isGroupNotif && user?.id
+      ? getCachedGroups(user.id).find(g => g?.id === lastNotification.chatId || g?._id === lastNotification.chatId)
+      : null;
+
+    const toastId = (lastNotification.id || 'n') + '_' + (lastNotification.receivedAt || Date.now());
+    const senderTitle = isGroupNotif
+      ? (lastNotification.groupName || cachedGroup?.name || 'Group Chat')
       : (lastNotification.title || lastNotification.senderName || lastNotification.senderId || 'New message');
 
-    setToasts(prev => [...prev, {
-      id: toastId,
-      title: senderTitle,
-      avatar: lastNotification.senderAvatar || lastNotification.avatar || null,
-      senderId: lastNotification.senderId,
-      chatId: lastNotification.chatId,
-      isGroup: !!lastNotification.isGroup,
-      isFriendRequest: !!lastNotification.isFriendRequest,
-      isFriendAccepted: !!lastNotification.isFriendAccepted,
-      body: lastNotification.content || (lastNotification.type === 'text' ? lastNotification.content : `Sent a ${lastNotification.type}`)
-    }]);
+    const previewBody = formatMessagePreview(lastNotification, false, 'New message');
+    const toastBody = isGroupNotif && !isFriendNotif
+      ? `${lastNotification.senderName || lastNotification.senderUsername || 'Member'}: ${previewBody}`
+      : previewBody;
+
+    setToasts(prev => {
+      if (prev.some(t => t.id === toastId)) return prev;
+      return [...prev.slice(-1), {
+        id: toastId,
+        title: senderTitle,
+        avatar: lastNotification.groupAvatar || cachedGroup?.avatar || lastNotification.senderAvatar || lastNotification.avatar || null,
+        senderId: lastNotification.senderId,
+        chatId: lastNotification.chatId,
+        isGroup: isGroupNotif,
+        isFriendRequest: !!lastNotification.isFriendRequest,
+        isFriendAccepted: !!lastNotification.isFriendAccepted,
+        body: toastBody
+      }];
+    });
   }, [lastNotification]);
 
-  const dismissToast = (id) => {
+  const dismissToast = useCallback((id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
-  };
+  }, []);
 
   const handleAcceptIncomingCall = () => {
     if (!incomingCallData) return;

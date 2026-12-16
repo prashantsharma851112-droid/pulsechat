@@ -151,6 +151,20 @@ export function dismissNotificationBanner() {
   }
 }
 
+// resolve notification icon URL (convert DiceBear SVG to PNG for Android/Chrome compatibility)
+export function resolveNotificationIcon(rawIcon) {
+  if (!rawIcon || typeof rawIcon !== 'string') return '/icon-192.png';
+  let url = rawIcon.trim();
+  if (!url) return '/icon-192.png';
+  if (url.startsWith('/') && !url.startsWith('//') && BACKEND_URL && !url.startsWith('/icon-')) {
+    url = `${BACKEND_URL.replace(/\/+$/, '')}${url}`;
+  }
+  if (/^https:\/\/api\.dicebear\.com\/[^/]+\/[^/]+\/svg(\?|$)/i.test(url)) {
+    url = url.replace(/\/svg(\?|$)/i, '/png$1');
+  }
+  return url;
+}
+
 // show browser push notification
 export async function showPushNotification(title, body, icon = '/icon-192.png', tag = 'pulsechat-msg', data = {}) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -158,6 +172,7 @@ export async function showPushNotification(title, body, icon = '/icon-192.png', 
   if (Notification.permission !== 'granted') return;
   if (data?.chatId && isChatMuted(data.chatId)) return;
 
+  const resolvedIcon = resolveNotificationIcon(icon);
   const notifPayloadData = {
     url: window.location.origin,
     ...data
@@ -176,8 +191,7 @@ export async function showPushNotification(title, body, icon = '/icon-192.png', 
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
-          icon: icon || '/icon-192.png',
-          badge: '/icon-192.png',
+          icon: resolvedIcon,
           tag: tag || 'pulsechat-notification',
           renotify: true,
           vibrate: [200, 100, 200],
@@ -189,7 +203,7 @@ export async function showPushNotification(title, body, icon = '/icon-192.png', 
 
     const notif = new Notification(title, {
       body,
-      icon: icon || '/icon-192.png',
+      icon: resolvedIcon,
       tag: tag || 'pulsechat-notification',
       data: notifPayloadData
     });

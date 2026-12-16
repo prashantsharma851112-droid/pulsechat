@@ -56,11 +56,13 @@ import {
   isDeviceOnline,
   subscribeToNetworkChanges,
   clearUnreadCount,
+  clearGroupUnreadCount,
   getDeletedChatIds,
   addDeletedChatId,
   restoreDeletedChatId,
   clearCachedMessages,
   updateRecentChatSnippet,
+  updateGroupSnippet,
   getLatestCachedMessageForContact,
   appendCachedMessage,
   updateCachedMessageStatus,
@@ -598,7 +600,7 @@ const GroupItemRow = React.memo(function GroupItemRow({
         )}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
           <h4 style={{ fontSize: '1rem', fontWeight: group.unreadCount > 0 ? 700 : 600, margin: 0, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}>
             <span>{group.name}</span>
             {isPinned && (
@@ -607,7 +609,12 @@ const GroupItemRow = React.memo(function GroupItemRow({
               </span>
             )}
           </h4>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+            {(group.lastMessageTimestamp || group.lastMessageTime) && (
+              <span style={{ fontSize: '0.72rem', color: group.unreadCount > 0 ? '#38bdf8' : 'var(--text-muted)', fontWeight: group.unreadCount > 0 ? 600 : 400 }}>
+                {formatChatListTime(group.lastMessageTimestamp || group.lastMessageTime)}
+              </span>
+            )}
             {group.unreadCount > 0 && (
               <span className="unread-badge">
                 {group.unreadCount}
@@ -615,7 +622,7 @@ const GroupItemRow = React.memo(function GroupItemRow({
             )}
           </div>
         </div>
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <p style={{ fontSize: '0.85rem', color: group.unreadCount > 0 ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: group.unreadCount > 0 ? 500 : 400, margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {(typeof group.lastMessage === 'string' ? group.lastMessage : group.lastMessage?.content) || group.description || `${group.members?.length || 0} members`}
         </p>
       </div>
@@ -956,7 +963,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const sortedRecentChats = useMemo(() => {
     const hiddenSet = new Set(hiddenChatIdsState);
     const visibleRecent = recentChats.filter(c => {
-      const cid = c.isGroup ? (c.id || c._id) : (user?.id ? [user.id, c.id || c._id].sort().join('_') : (c.id || c._id));
+      if (!c || c.isGroup || String(c.id || '').startsWith('group_')) return false;
+      const cid = user?.id ? [user.id, c.id || c._id].sort().join('_') : (c.id || c._id);
       const rawId = c.id || c._id;
       if (hiddenSet.has(cid) || isChatHidden(cid)) return false;
       const isArchived = isChatArchived(currentUid, rawId) || isChatArchived(currentUid, cid);
@@ -2112,18 +2120,32 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     return unsubscribe;
   }, [user?.id]);
 
-  // Listen for local chat updates (e.g. offline message sent in ChatWindow)
+  // Listen for local chat & group updates (e.g. incoming/outgoing messages in ChatWindow or SocketContext)
   useEffect(() => {
     const handleRecentUpdate = () => {
       const curId = user?.id || user?._id;
       if (curId) {
         const deletedSet = getDeletedChatIds(curId);
-        const cached = getCachedRecentChats(curId).filter(c => !deletedSet.has(c.id) && (!c._id || !deletedSet.has(c._id)));
+        const cached = getCachedRecentChats(curId).filter(c =>
+          c && !c.isGroup && !String(c.id || '').startsWith('group_') && !deletedSet.has(c.id) && (!c._id || !deletedSet.has(c._id))
+        );
         setRecentChats(cached);
       }
     };
+    const handleGroupsUpdate = (e) => {
+      const curId = user?.id || user?._id;
+      if (Array.isArray(e?.detail)) {
+        setGroups(e.detail);
+      } else if (curId) {
+        setGroups(getCachedGroups(curId));
+      }
+    };
     window.addEventListener('pulsechat_recent_updated', handleRecentUpdate);
-    return () => window.removeEventListener('pulsechat_recent_updated', handleRecentUpdate);
+    window.addEventListener('pulsechat_groups_updated', handleGroupsUpdate);
+    return () => {
+      window.removeEventListener('pulsechat_recent_updated', handleRecentUpdate);
+      window.removeEventListener('pulsechat_groups_updated', handleGroupsUpdate);
+    };
   }, [user?.id, user?._id]);
 
   // Notification Permission State — respect localStorage dismiss flag
@@ -2439,6 +2461,51 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     return finalSorted;
   }, [user]);
 
+  const mergeServerGroupsWithCache = useCallback((serverGroups = []) => {
+    const curUid = user?.id || user?._id || getCachedUser()?.id || getCachedUser()?._id;
+    const cachedList = curUid ? getCachedGroups(curUid) : [];
+    const cachedById = new Map();
+    (cachedList || []).forEach(g => {
+      if (g?.id) cachedById.set(String(g.id), g);
+      if (g?._id) cachedById.set(String(g._id), g);
+    });
+
+    const merged = (serverGroups || []).map(srv => {
+      if (!srv) return srv;
+      const gid = String(srv.id || srv._id || '');
+      const cached = cachedById.get(gid) || (srv._id ? cachedById.get(String(srv._id)) : null);
+      const isViewingNow = Boolean(
+        activeChatRef.current?.isGroup &&
+        (String(activeChatRef.current.id || '') === gid || String(activeChatRef.current._id || '') === gid)
+      );
+
+      const srvUnread = Number(srv.unreadCount) || 0;
+      const cachedUnread = Number(cached?.unreadCount) || 0;
+      const unreadCount = isViewingNow ? 0 : Math.max(srvUnread, cachedUnread);
+
+      const srvTime = new Date(srv.lastMessageTimestamp || srv.lastMessageTime || 0).getTime();
+      const cachedTime = new Date(cached?.lastMessageTimestamp || cached?.lastMessageTime || 0).getTime();
+      const useCachedPreview = Boolean(cached?.lastMessage && cachedTime >= srvTime);
+
+      return {
+        ...cached,
+        ...srv,
+        lastMessage: useCachedPreview ? cached.lastMessage : (srv.lastMessage || cached?.lastMessage || ''),
+        lastMessageTime: useCachedPreview ? cached.lastMessageTime : (srv.lastMessageTime || cached?.lastMessageTime || null),
+        lastMessageTimestamp: useCachedPreview ? cached.lastMessageTimestamp : (srv.lastMessageTimestamp || srv.lastMessageTime || cached?.lastMessageTimestamp || null),
+        lastMessageId: useCachedPreview ? cached.lastMessageId : (srv.lastMessageId || cached?.lastMessageId || null),
+        unreadCount
+      };
+    });
+
+    merged.sort((a, b) => {
+      const tA = new Date(a.lastMessageTimestamp || a.lastMessageTime || a.createdAt || 0).getTime();
+      const tB = new Date(b.lastMessageTimestamp || b.lastMessageTime || b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+    return merged;
+  }, [user?.id, user?._id]);
+
   const handleManualRefresh = async () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
@@ -2483,8 +2550,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       if (groupsRes.status === 'fulfilled' && groupsRes.value?.ok) {
         const groupsData = await parseSafeJson(groupsRes.value);
         if (Array.isArray(groupsData)) {
-          setGroups(groupsData);
-          if (user?.id) setCachedGroups(user.id, groupsData);
+          const mergedGroups = mergeServerGroupsWithCache(groupsData);
+          setGroups(mergedGroups);
+          if (user?.id) setCachedGroups(user.id, mergedGroups);
         }
       }
 
@@ -2550,9 +2618,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       .then(res => parseSafeJson(res))
       .then(data => {
         if (Array.isArray(data)) {
-          setGroups(data);
+          const mergedGroups = mergeServerGroupsWithCache(data);
+          setGroups(mergedGroups);
           if (user?.id) {
-            setCachedGroups(user.id, data);
+            setCachedGroups(user.id, mergedGroups);
           }
         }
       })
@@ -2686,21 +2755,32 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       if (activeChat._id && activeChat._id !== targetChatId) clearUnreadCount(curUid, activeChat._id);
       if (activeChat.chatId && activeChat.chatId !== targetChatId) clearUnreadCount(curUid, activeChat.chatId);
 
-      setRecentChats(prev => {
-        const next = prev.map(u => (
-          u.id === activeChat.id ||
-          (activeChat._id && (u.id === activeChat._id || u._id === activeChat._id)) ||
-          (u._id && activeChat.id && u._id === activeChat.id) ||
-          (u.username && activeChat.username && u.username === activeChat.username) ||
-          (activeChat.chatId && (
-            activeChat.chatId.includes(u.id) ||
-            (u._id && activeChat.chatId.includes(String(u._id))) ||
-            (activeChat.chatId.includes('::') && activeChat.chatId.split('::').some(p => p === u.id || p === u._id))
-          ))
-        ) ? { ...u, unreadCount: 0 } : u);
-        setCachedRecentChats(curUid, next);
-        return next;
-      });
+      if (activeChat.isGroup || String(targetChatId || '').startsWith('group_')) {
+        clearGroupUnreadCount(curUid, targetChatId);
+        setGroups(prev => {
+          const next = prev.map(g => (
+            g && (g.id === activeChat.id || g._id === activeChat.id || g.id === targetChatId || g._id === targetChatId)
+          ) ? { ...g, unreadCount: 0 } : g);
+          setCachedGroups(curUid, next);
+          return next;
+        });
+      } else {
+        setRecentChats(prev => {
+          const next = prev.map(u => (
+            u.id === activeChat.id ||
+            (activeChat._id && (u.id === activeChat._id || u._id === activeChat._id)) ||
+            (u._id && activeChat.id && u._id === activeChat.id) ||
+            (u.username && activeChat.username && u.username === activeChat.username) ||
+            (activeChat.chatId && (
+              activeChat.chatId.includes(u.id) ||
+              (u._id && activeChat.chatId.includes(String(u._id))) ||
+              (activeChat.chatId.includes('::') && activeChat.chatId.split('::').some(p => p === u.id || p === u._id))
+            ))
+          ) ? { ...u, unreadCount: 0 } : u);
+          setCachedRecentChats(curUid, next);
+          return next;
+        });
+      }
     }
   }, [activeChat, user?.id, user?._id]);
 
@@ -2759,18 +2839,20 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       const targetId = isMyMsg ? effectiveMsg.receiverId : (effectiveMsg.isGroup ? effectiveMsg.chatId : effectiveMsg.senderId);
       if (!targetId && !effectiveMsg.chatId) return;
 
-      const isDocumentVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+      const isGroupMsg = Boolean(effectiveMsg.isGroup || String(effectiveMsg.chatId || '').startsWith('group_'));
+      const isDocumentVisible = typeof document === 'undefined' || (document.visibilityState === 'visible' && !document.hidden);
       const isCurrentlyViewing = isDocumentVisible && Boolean(
         activeChatRef.current && (
-          (effectiveMsg.isGroup && (activeChatRef.current.id === effectiveMsg.chatId || activeChatRef.current.id === targetId)) ||
-          (!effectiveMsg.isGroup && (
-            activeChatRef.current.id === targetId ||
-            activeChatRef.current._id === targetId ||
-            (targetId && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(targetId).toLowerCase()) ||
-            (effectiveMsg.senderUsername && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(effectiveMsg.senderUsername).toLowerCase()) ||
-            (effectiveMsg.senderName && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(effectiveMsg.senderName).toLowerCase()) ||
-            (effectiveMsg.senderName && activeChatRef.current.displayName && String(activeChatRef.current.displayName).toLowerCase() === String(effectiveMsg.senderName).toLowerCase())
-          ))
+          isGroupMsg
+            ? (activeChatRef.current.isGroup && (activeChatRef.current.id === effectiveMsg.chatId || activeChatRef.current._id === effectiveMsg.chatId || activeChatRef.current.id === targetId))
+            : (!activeChatRef.current.isGroup && (
+                activeChatRef.current.id === targetId ||
+                activeChatRef.current._id === targetId ||
+                (targetId && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(targetId).toLowerCase()) ||
+                (effectiveMsg.senderUsername && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(effectiveMsg.senderUsername).toLowerCase()) ||
+                (effectiveMsg.senderName && activeChatRef.current.username && String(activeChatRef.current.username).toLowerCase() === String(effectiveMsg.senderName).toLowerCase()) ||
+                (effectiveMsg.senderName && activeChatRef.current.displayName && String(activeChatRef.current.displayName).toLowerCase() === String(effectiveMsg.senderName).toLowerCase())
+              ))
         )
       );
 
@@ -2778,7 +2860,28 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         try { playSound('received'); } catch {}
       }
 
-      // Check if cache has already recorded this message snippet
+      if (isGroupMsg) {
+        const targetGroupId = effectiveMsg.chatId || targetId;
+        if (curUid && targetGroupId) {
+          const cachedGroupsNow = getCachedGroups(curUid);
+          const msgId = effectiveMsg.id || effectiveMsg._id || effectiveMsg.clientTempId;
+          const alreadyInGroupCache = cachedGroupsNow.some(g =>
+            g && (String(g.id || '') === String(targetGroupId) || String(g._id || '') === String(targetGroupId)) &&
+            msgId && (g.lastMessageId === msgId || g.lastMessageClientTempId === msgId)
+          );
+          if (!alreadyInGroupCache) {
+            updateGroupSnippet(curUid, targetGroupId, effectiveMsg, {
+              isViewing: isCurrentlyViewing,
+              increment: !isCurrentlyViewing && !isMyMsg
+            });
+          } else {
+            setGroups(cachedGroupsNow);
+          }
+        }
+        return;
+      }
+
+      // Check if cache has already recorded this 1-on-1 message snippet
       if (curUid && effectiveMsg.chatId) {
         const freshRecent = getCachedRecentChats(curUid);
         const msgId = effectiveMsg.id || effectiveMsg._id || effectiveMsg.clientTempId;
@@ -2794,28 +2897,10 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         }
 
         const deletedSet = getDeletedChatIds(curUid);
-        const updatedRecent = getCachedRecentChats(curUid).filter(c => !deletedSet.has(c.id) && (!c._id || !deletedSet.has(c._id)));
-        setRecentChats(updatedRecent);
-      }
-
-      // Also update groups list if group message
-      if (effectiveMsg.isGroup) {
-        const isCurrentlyViewingGroup = Boolean(
-          activeChatRef.current && (activeChatRef.current.id === effectiveMsg.chatId || activeChatRef.current.id === targetId)
+        const updatedRecent = getCachedRecentChats(curUid).filter(c =>
+          c && !c.isGroup && !String(c.id || '').startsWith('group_') && !deletedSet.has(c.id) && (!c._id || !deletedSet.has(c._id))
         );
-        setGroups(prevGroups => prevGroups.map(g => {
-          if (g.id === (effectiveMsg.chatId || targetId)) {
-            const currentUnread = g.unreadCount || 0;
-            const newUnread = (isMyMsg || isCurrentlyViewingGroup) ? 0 : currentUnread + 1;
-            return {
-              ...g,
-              lastMessage: effectiveMsg.content || 'New message',
-              lastMessageTime: effectiveMsg.timestamp || new Date().toISOString(),
-              unreadCount: newUnread
-            };
-          }
-          return g;
-        }));
+        setRecentChats(updatedRecent);
       }
     };
 
@@ -3034,7 +3119,13 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           setCachedRecentChats(curUid, next);
           return next;
         });
-        setGroups(prev => prev.map(g => (g.id === cId || g.id === canonicalChatId) ? { ...g, unreadCount: 0 } : g));
+        if (cId) clearGroupUnreadCount(curUid, cId);
+        if (canonicalChatId && canonicalChatId !== cId) clearGroupUnreadCount(curUid, canonicalChatId);
+        setGroups(prev => {
+          const next = prev.map(g => (g.id === cId || g._id === cId || g.id === canonicalChatId) ? { ...g, unreadCount: 0 } : g);
+          setCachedGroups(curUid, next);
+          return next;
+        });
       } else if (!isMe) {
         // Other user read my messages -> mark lastMessageStatus as read in recentChats AND local message storage
         setRecentChats(prev => {
@@ -3406,10 +3497,17 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   const proceedSelectGroup = (group) => {
     const curUid = user?.id || user?._id || getCachedUser()?.id || getCachedUser()?._id;
-    if (group?.id && curUid) {
-      clearUnreadCount(curUid, group.id);
+    const targetGid = group?.id || group?._id;
+    if (targetGid && curUid) {
+      clearUnreadCount(curUid, targetGid);
+      clearGroupUnreadCount(curUid, targetGid);
+      setGroups(prev => {
+        const next = prev.map(g => (g.id === targetGid || g._id === targetGid) ? { ...g, unreadCount: 0 } : g);
+        setCachedGroups(curUid, next);
+        return next;
+      });
       setRecentChats(prev => {
-        const next = prev.map(c => c.id === group.id ? { ...c, unreadCount: 0 } : c);
+        const next = prev.map(c => c.id === targetGid ? { ...c, unreadCount: 0 } : c);
         setCachedRecentChats(curUid, next);
         return next;
       });
@@ -4246,7 +4344,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       height: '8px',
                       borderRadius: '50%',
                       background: '#ff3040',
-                      border: '1.5px solid var(--bg-sidebar)'
+                      border: '1.5px solid var(--bg-sidebar)',
+                      boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                      zIndex: 5
                     }}
                   />
                 )}
@@ -5075,14 +5175,14 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             key: 'chats',
             label: 'Chats',
             Icon: MessageCircle,
-            badge: recentChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0),
+            badge: recentChats.reduce((acc, c) => (!c?.isGroup && !String(c?.id || '').startsWith('group_') ? acc + (Number(c?.unreadCount) || 0) : acc), 0),
             badgeClass: 'unread-badge'
           },
           {
             key: 'groups',
             label: 'Groups',
             Icon: Users,
-            badge: groups.reduce((acc, g) => acc + (g.unreadCount || 0), 0),
+            badge: groups.reduce((acc, g) => acc + (Number(g?.unreadCount) || 0), 0),
             badgeClass: 'unread-badge'
           },
           {
@@ -5176,7 +5276,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       alignItems: 'center',
                       justifyContent: 'center',
                       lineHeight: 1,
-                      border: '1.5px solid var(--bg-sidebar)'
+                      border: '1.5px solid var(--bg-sidebar)',
+                      boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                      zIndex: 5
                     }}
                   >
                     {badge > 99 ? '99+' : badge}

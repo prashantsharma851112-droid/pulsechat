@@ -8462,22 +8462,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           />
         )}
 
-        {!isGroup && !isAnonymousBot && friendshipStatus === 'friends' && !Boolean(
-          activeChatId && (
-            (user?.id && String(activeChatId) === String(user.id)) ||
-            (user?._id && String(activeChatId) === String(user._id)) ||
-            (user?.username && String(activeChatId) === String(user.username))
-          )
-        ) && (
-          <DuoPromptPill
-            chatId={chatId}
-            partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || 'Partner'}
-            messages={deduplicatedMessages}
-            myIdVariants={myIdVariantsSet}
-            onSubmitAnswer={handleSendDuoPromptAnswer}
-          />
-        )}
-
         {renderedMessagesList}
 
         {/* WhatsApp-Style Inline Animated Typing Bubble */}
@@ -8769,14 +8753,29 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         </div>
       )}
 
-      {/* Bottom Pulse Streaks Badge (Isolated React.memo + 0ms GPU Feedback) */}
+      {/* Bottom Pulse Streaks Badge & Daily Duo Pill (Isolated React.memo + 0ms GPU Feedback) */}
       {!isGroup && !blockStatus.isBlockedByMe && !blockStatus.isBlockedByThem && (
-        <div style={{ padding: '0.15rem 1rem 0.15rem 1rem', display: 'flex', alignItems: 'center', background: 'transparent', position: 'relative', zIndex: 2 }}>
+        <div style={{ padding: '0.15rem 1rem 0.15rem 1rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', background: 'transparent', position: 'relative', zIndex: 20 }}>
           <ChatStreakFlameButton
             streakCount={streakData?.streakCount || 0}
             streakShields={streakData?.streakShields || 0}
             onClick={() => setShowStreakModal(true)}
           />
+          {!isAnonymousBot && friendshipStatus === 'friends' && !Boolean(
+            activeChatId && (
+              (user?.id && String(activeChatId) === String(user.id)) ||
+              (user?._id && String(activeChatId) === String(user._id)) ||
+              (user?.username && String(activeChatId) === String(user.username))
+            )
+          ) && (
+            <DuoPromptPill
+              chatId={chatId}
+              partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || 'Partner'}
+              messages={deduplicatedMessages}
+              myIdVariants={myIdVariantsSet}
+              onSubmitAnswer={handleSendDuoPromptAnswer}
+            />
+          )}
         </div>
       )}
 

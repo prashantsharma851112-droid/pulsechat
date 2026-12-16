@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pulsechat-v7';
+const CACHE_NAME = 'pulsechat-v8';
 const MEDIA_CACHE_NAME = 'pulsechat-media-v1';
 const AUDIO_CACHE_NAME = 'pulsechat-audio-v1';
 const STATIC_ASSETS = [
@@ -225,10 +225,14 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  let resolvedIcon = icon || '/icon-192.png';
+  if (/^https:\/\/api\.dicebear\.com\/[^/]+\/[^/]+\/svg(\?|$)/i.test(resolvedIcon)) {
+    resolvedIcon = resolvedIcon.replace(/\/svg(\?|$)/i, '/png$1');
+  }
+
   const options = {
     body,
-    icon: icon || '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: resolvedIcon,
     tag: tag || 'pulsechat-notification',
     renotify: true,
     vibrate: [250, 100, 250, 100, 250],

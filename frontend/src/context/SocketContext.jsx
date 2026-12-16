@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import { AuthContext } from './AuthContext';
 import { BACKEND_URL } from '../utils/config';
 import { subscribeUserToPush, showPushNotification } from '../utils/notifications';
-import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateCachedMessageStatus, removeCachedMessages } from '../utils/offlineStorage';
+import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateGroupSnippet, getCachedGroups, formatMessagePreview, updateCachedMessageStatus, removeCachedMessages, resolveSenderDisplayInfo } from '../utils/offlineStorage';
 import { saveMessagesToLocalDb, parseChatParticipants, getCanonicalChatId } from '../utils/localDatabase';
 import { getOrInitDeviceIdentity, ensureDeviceIdentityRegistered, decryptMessageIfNeeded } from '../utils/e2eeCrypto';
 import { cacheIncomingMessageMedia } from '../utils/mediaCache';
@@ -297,16 +297,24 @@ export function SocketProvider({ children }) {
       });
 
       const triggerPushIfBackground = (msg) => {
-        const senderTitle = msg.isGroup ? (msg.groupName || 'Group') : (msg.senderName || msg.senderId || 'PulseChat');
-        const body = msg.type === 'text'
-          ? (msg.isGroup ? `${msg.senderName || 'Member'}: ${msg.content}` : (msg.content || 'New message'))
-          : `Sent a ${msg.type}`;
+        const curUserId = userRef.current?.id || userRef.current?._id || user?.id || user?._id;
+        const isGroupMsg = Boolean(msg.isGroup || String(msg.chatId || '').startsWith('group_'));
+        const resolvedSender = resolveSenderDisplayInfo(msg, curUserId);
+        const senderDisplayName = resolvedSender.name || 'PulseChat';
+        const senderTitle = isGroupMsg ? (msg.groupName || 'Group Chat') : senderDisplayName;
+        const preview = formatMessagePreview(msg, false, 'New message');
+        const body = isGroupMsg
+          ? `${senderDisplayName}: ${preview}`
+          : preview;
+        const notifIcon = isGroupMsg
+          ? (msg.groupAvatar || resolvedSender.avatar || '/icon-192.png')
+          : (resolvedSender.avatar || '/icon-192.png');
         showPushNotification(
-          `💬 ${senderTitle}`,
+          isGroupMsg ? senderTitle : senderTitle,
           body,
-          msg.senderAvatar || '/icon-192.png',
+          notifIcon,
           `pulsechat-${msg.chatId || msg.senderId}`,
-          { chatId: msg.chatId, senderId: msg.senderId, isGroup: !!msg.isGroup }
+          { chatId: msg.chatId, senderId: msg.senderId, isGroup: isGroupMsg }
         );
       };
 
@@ -377,24 +385,55 @@ export function SocketProvider({ children }) {
           return false;
         };
 
-        const isViewingThisChat = Boolean(
-          isDocVisible && (activeChatId || activeChatObj) && (
-            (activeChatId && (
-              isSameChat(activeChatId, msgToCommit.chatId) ||
-              String(activeChatId) === String(msgToCommit.senderId) ||
-              chatParts.includes(String(activeChatId))
-            )) ||
-            (activeChatObj && (
-              isSameChat(activeChatObj.id, msgToCommit.chatId) ||
-              isSameChat(activeChatObj._id, msgToCommit.chatId) ||
-              String(activeChatObj.id) === String(msgToCommit.senderId) ||
-              String(activeChatObj._id) === String(msgToCommit.senderId) ||
-              (activeChatObj.username && String(activeChatObj.username).toLowerCase() === String(msgToCommit.senderUsername || '').toLowerCase()) ||
-              chatParts.includes(String(activeChatObj.id)) ||
-              (activeChatObj._id && chatParts.includes(String(activeChatObj._id)))
-            ))
-          )
-        );
+        const isGroupMsg = Boolean(msgToCommit.isGroup || String(msgToCommit.chatId || '').startsWith('group_'));
+        if (isGroupMsg) {
+          msgToCommit = { ...msgToCommit, isGroup: true };
+          if (!msgToCommit.groupName && curId) {
+            const matchedGroup = getCachedGroups(curId).find(g => String(g?.id || '') === String(msgToCommit.chatId) || String(g?._id || '') === String(msgToCommit.chatId));
+            if (matchedGroup) {
+              msgToCommit.groupName = matchedGroup.name;
+              if (!msgToCommit.groupAvatar && matchedGroup.avatar) {
+                msgToCommit.groupAvatar = matchedGroup.avatar;
+              }
+            }
+          }
+        }
+
+        const isViewingThisChat = isGroupMsg
+          ? Boolean(
+              isDocVisible &&
+              (activeChatObj?.isGroup || String(activeChatId || '').startsWith('group_')) && (
+                (activeChatId && isSameChat(activeChatId, msgToCommit.chatId)) ||
+                (activeChatObj && (isSameChat(activeChatObj.id, msgToCommit.chatId) || isSameChat(activeChatObj._id, msgToCommit.chatId)))
+              )
+            )
+          : Boolean(
+              isDocVisible && (activeChatId || activeChatObj) && !activeChatObj?.isGroup && (
+                (activeChatId && (
+                  isSameChat(activeChatId, msgToCommit.chatId) ||
+                  String(activeChatId) === String(msgToCommit.senderId) ||
+                  chatParts.includes(String(activeChatId))
+                )) ||
+                (activeChatObj && (
+                  isSameChat(activeChatObj.id, msgToCommit.chatId) ||
+                  isSameChat(activeChatObj._id, msgToCommit.chatId) ||
+                  String(activeChatObj.id) === String(msgToCommit.senderId) ||
+                  String(activeChatObj._id) === String(msgToCommit.senderId) ||
+                  (activeChatObj.username && String(activeChatObj.username).toLowerCase() === String(msgToCommit.senderUsername || '').toLowerCase()) ||
+                  chatParts.includes(String(activeChatObj.id)) ||
+                  (activeChatObj._id && chatParts.includes(String(activeChatObj._id)))
+                ))
+              )
+            );
+
+        // Enrich sender display name & avatar from local cache if missing or raw ID
+        const resolvedSenderInfo = resolveSenderDisplayInfo(msgToCommit, curId);
+        if (resolvedSenderInfo.name && (!msgToCommit.senderName || /^user_\d+_/i.test(String(msgToCommit.senderName)))) {
+          msgToCommit = { ...msgToCommit, senderName: resolvedSenderInfo.name };
+        }
+        if (resolvedSenderInfo.avatar && !msgToCommit.senderAvatar) {
+          msgToCommit = { ...msgToCommit, senderAvatar: resolvedSenderInfo.avatar };
+        }
 
         // 1. Instant 0ms In-Memory UI Rendering:
         // Immediately notify active ChatWindow (if open) and trigger local notification
@@ -436,15 +475,22 @@ export function SocketProvider({ children }) {
             appendCachedMessage(msgToCommit.chatId, msgToCommit);
             await saveMessagesToLocalDb(msgToCommit.chatId, [msgToCommit]);
             if (curId) {
-              if (isViewingThisChat) {
-                updateRecentChatSnippet(curId, msgToCommit.chatId, msgToCommit, null, {
-                  isViewing: true,
-                  increment: false
+              if (isGroupMsg) {
+                updateGroupSnippet(curId, msgToCommit.chatId, msgToCommit, {
+                  isViewing: isViewingThisChat,
+                  increment: !isViewingThisChat
                 });
               } else {
-                updateRecentChatSnippet(curId, msgToCommit.chatId, msgToCommit, null);
+                if (isViewingThisChat) {
+                  updateRecentChatSnippet(curId, msgToCommit.chatId, msgToCommit, null, {
+                    isViewing: true,
+                    increment: false
+                  });
+                } else {
+                  updateRecentChatSnippet(curId, msgToCommit.chatId, msgToCommit, null);
+                }
+                window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
               }
-              window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
             }
           }
         } catch (e) {

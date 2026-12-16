@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 // A small popup that appears top-right and fades out on its own.
 // This is how you find out someone messaged you even if you never
@@ -6,17 +6,21 @@ import React, { useEffect, useState } from 'react';
 // not from anything tied to a specific open chat.
 export default function Toast({ title, body, avatar, onClick, onDismiss }) {
   const [visible, setVisible] = useState(false);
+  const onDismissRef = useRef(onDismiss);
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   useEffect(() => {
     const showTimer = setTimeout(() => setVisible(true), 10);
     const hideTimer = setTimeout(() => setVisible(false), 4500);
-    const removeTimer = setTimeout(() => onDismiss(), 4800);
+    const removeTimer = setTimeout(() => onDismissRef.current?.(), 4800);
     return () => {
       clearTimeout(showTimer);
       clearTimeout(hideTimer);
       clearTimeout(removeTimer);
     };
-  }, [onDismiss]);
+  }, []);
 
   return (
     <div

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Lock, ChevronDown, ChevronUp, Send } from 'lucide-react';
 
 const DUO_PROMPTS = [
@@ -42,6 +42,30 @@ const DuoPromptPill = React.memo(function DuoPromptPill({
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    setExpanded(false);
+    setDraft('');
+  }, [chatId]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const handleOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setExpanded(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setExpanded(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [expanded]);
 
   const todayStr = getTodayDateUtc();
   const question = useMemo(() => pickDailyPrompt(chatId, todayStr), [chatId, todayStr]);
@@ -84,40 +108,50 @@ const DuoPromptPill = React.memo(function DuoPromptPill({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '0 auto 8px auto', width: '100%', padding: '0 8px', boxSizing: 'border-box' }}>
+    <div ref={containerRef} style={{ display: 'inline-flex', alignItems: 'center', minWidth: 0, maxWidth: '100%' }}>
       <button
         type="button"
         onClick={() => setExpanded(prev => !prev)}
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '6px',
-          padding: '5px 12px',
-          borderRadius: '999px',
-          border: '1px solid color-mix(in srgb, var(--accent) 36%, rgba(255,255,255,0.14))',
+          gap: '5px',
+          padding: '2px 9px',
+          borderRadius: '12px',
+          border: '1px solid color-mix(in srgb, var(--accent) 42%, rgba(255,255,255,0.16))',
           background: unlocked
-            ? 'rgba(16, 185, 129, 0.16)'
-            : 'color-mix(in srgb, var(--accent) 14%, rgba(17,27,33,0.78))',
+            ? 'rgba(16, 185, 129, 0.18)'
+            : 'color-mix(in srgb, var(--accent) 16%, rgba(17,27,33,0.78))',
           color: unlocked ? '#6ee7b7' : 'var(--text-main, #fff)',
-          fontSize: '0.73rem',
+          fontSize: '0.72rem',
           fontWeight: 700,
-          cursor: 'pointer'
+          cursor: 'pointer',
+          whiteSpace: 'nowrap',
+          maxWidth: '100%',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          lineHeight: 1.35
         }}
       >
-        <Sparkles size={12} color={unlocked ? '#34d399' : '#f472b6'} />
-        <span>{pillLabel}</span>
-        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+        <Sparkles size={11} color={unlocked ? '#34d399' : '#f472b6'} style={{ flexShrink: 0 }} />
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{pillLabel}</span>
+        {expanded ? <ChevronDown size={12} style={{ flexShrink: 0 }} /> : <ChevronUp size={12} style={{ flexShrink: 0 }} />}
       </button>
 
       {expanded && (
         <div style={{
-          marginTop: '6px',
-          width: 'min(390px, 100%)',
+          position: 'absolute',
+          bottom: 'calc(100% + 6px)',
+          left: '16px',
+          zIndex: 60,
+          width: 'min(360px, calc(100% - 32px))',
           padding: '10px 12px',
           borderRadius: '14px',
-          background: 'rgba(17, 27, 33, 0.92)',
-          border: '1px solid rgba(255,255,255,0.12)',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+          background: 'rgba(17, 27, 33, 0.96)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          border: '1px solid rgba(255,255,255,0.14)',
+          boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
           fontSize: '0.8rem',
           color: '#fff'
         }}>

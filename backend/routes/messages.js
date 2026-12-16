@@ -1140,14 +1140,36 @@ router.post('/send', authMiddleware, async (req, res) => {
 
     const io = req.app.get('io');
     if (io) {
-      io.to(chatId).emit('new_message', newMsg);
+      const isSenderObj = mongoose.Types.ObjectId.isValid(senderId);
+      const sender = await User.findOne({
+        $or: [
+          { id: senderId },
+          ...(isSenderObj ? [{ _id: senderId }] : []),
+          { username: senderId }
+        ]
+      }).select('displayName name username avatar').lean();
+
+      const enrichedMsg = {
+        ...newMsg,
+        senderName: sender?.displayName || sender?.name || sender?.username || senderId,
+        senderUsername: sender?.username || '',
+        senderAvatar: sender?.avatar || null
+      };
+
+      if (isGroup && chatId) {
+        try {
+          const Group = require('../models/Group');
+          const groupDoc = await Group.findOne({ id: chatId }).select('id name avatar').lean();
+          if (groupDoc) {
+            enrichedMsg.groupName = groupDoc.name;
+            enrichedMsg.groupAvatar = groupDoc.avatar || null;
+          }
+        } catch (_) {}
+      }
+
+      io.to(chatId).emit('new_message', enrichedMsg);
       if (receiverId && !isGroup) {
-        const sender = await User.findOne({ id: senderId }).select('displayName username avatar');
-        io.to(`user_${receiverId}`).emit('message_notification', {
-          ...newMsg,
-          senderName: sender?.displayName || sender?.username || senderId,
-          senderAvatar: sender?.avatar || null
-        });
+        io.to(`user_${receiverId}`).emit('message_notification', enrichedMsg);
       }
     }
 

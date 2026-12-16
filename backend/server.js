@@ -615,13 +615,15 @@ const dispatchWebPush = async (targetUserId, title, body, tag, chatTargetId, mes
       if (senderId) queryParams.set('senderId', senderId);
       if (isGroup) queryParams.set('isGroup', '1');
 
-      const resolvedIcon = iconUrl || '/icon-192.png';
+      let resolvedIcon = iconUrl || '/icon-192.png';
+      if (typeof resolvedIcon === 'string' && /^https:\/\/api\.dicebear\.com\/[^/]+\/[^/]+\/svg(\?|$)/i.test(resolvedIcon)) {
+        resolvedIcon = resolvedIcon.replace(/\/svg(\?|$)/i, '/png$1');
+      }
 
       const pushPayload = {
         title,
         body,
         icon: resolvedIcon,
-        badge: '/icon-192.png',
         tag,
         data: {
           url: `/?${queryParams.toString()}`,
@@ -1392,7 +1394,7 @@ io.on('connection', (socket) => {
         resolvedSenderDoc = senderDoc;
 
         if (senderDoc) {
-          resolvedSenderName = senderDoc.displayName || senderDoc.username || senderId;
+          resolvedSenderName = senderDoc.displayName || senderDoc.name || senderDoc.username || senderId;
           resolvedSenderUsername = senderDoc.username || resolvedSenderUsername;
           resolvedSenderAvatar = senderDoc.avatar || null;
           resolvedSenderIsPro = Boolean(senderDoc.isPro);
@@ -1802,6 +1804,7 @@ io.on('connection', (socket) => {
       }
 
       // 3. Emit new_message: Intended receiver receives receiptToken; multi-device sender receives stripped wire message
+      let resolvedGroupDoc = null;
       if (!isGroup && resolvedReceiverId && resolvedReceiverId !== 'user') {
         const rRooms = await resolveUserRooms(resolvedReceiverId);
         if (rRooms.length > 0) {
@@ -1817,8 +1820,34 @@ io.on('connection', (socket) => {
           sRooms.forEach(r => { senderBroadcaster = senderBroadcaster.to(r); });
           senderBroadcaster.emit('new_message', publicWireMsg);
         }
+      } else if (isGroup) {
+        try {
+          const Group = require('./models/Group');
+          resolvedGroupDoc = await Group.findOne({ id: chatId }).select('id name avatar members').lean();
+        } catch (_) {}
+
+        const groupWireMsg = resolvedGroupDoc ? {
+          ...publicWireMsg,
+          isGroup: true,
+          groupName: resolvedGroupDoc.name,
+          groupAvatar: resolvedGroupDoc.avatar || null,
+          senderAvatar: publicWireMsg.senderAvatar || resolvedGroupDoc.avatar || null
+        } : publicWireMsg;
+
+        if (chatId) io.to(chatId).emit('new_message', groupWireMsg);
+        if (canonicalChatId && canonicalChatId !== chatId) io.to(canonicalChatId).emit('new_message', groupWireMsg);
+
+        if (resolvedGroupDoc && Array.isArray(resolvedGroupDoc.members)) {
+          const senderIdSet = new Set([senderId, callerId, socket.userCustomId, socket.userMongoId, socket.userUsername].filter(Boolean).map(String));
+          resolvedGroupDoc.members.forEach(memberId => {
+            if (memberId && !senderIdSet.has(String(memberId))) {
+              io.to(`user_${memberId}`).emit('new_message', groupWireMsg);
+              io.to(`user_${memberId}`).emit('message_notification', groupWireMsg);
+            }
+          });
+        }
       } else {
-        // Group chat or general broadcast
+        // General fallback broadcast
         if (chatId) io.to(chatId).emit('new_message', publicWireMsg);
         if (canonicalChatId && canonicalChatId !== chatId) io.to(canonicalChatId).emit('new_message', publicWireMsg);
       }
@@ -1879,26 +1908,19 @@ io.on('connection', (socket) => {
             const bodyText = (newMsg.isEncrypted || newMsg.type === 'text' || newMsg.type === '3d_text')
               ? 'New message'
               : (newMsg.type === 'image' || newMsg.type === 'video' ? 'Sent an attachment' : `Sent a ${newMsg.type}`);
-            dispatchWebPush(resolvedReceiverId, `💬 ${resolvedSenderName}`, bodyText, `pc-${chatId}`, chatId, newMsg.id, senderId, false, resolvedSenderAvatar);
+            dispatchWebPush(resolvedReceiverId, resolvedSenderName, bodyText, `pc-${chatId}`, chatId, newMsg.id, senderId, false, resolvedSenderAvatar);
           } else if (isGroup) {
             const Group = require('./models/Group');
-            const group = await Group.findOne({ id: chatId }).lean();
+            const group = resolvedGroupDoc || await Group.findOne({ id: chatId }).lean();
 
             if (group && group.members) {
-              const notifPayload = {
-                ...publicWireMsg,
-                isGroup: true,
-                groupName: group.name,
-                senderName: resolvedSenderName,
-                senderAvatar: group.avatar || resolvedSenderAvatar || null
-              };
+              const groupIcon = group.avatar || resolvedSenderAvatar || null;
               const bodyText = `${resolvedSenderName} sent a message`;
+              const senderIdSet = new Set([senderId, callerId, socket.userCustomId, socket.userMongoId, socket.userUsername].filter(Boolean).map(String));
 
               group.members.forEach(memberId => {
-                if (memberId !== senderId) {
-                  io.to(`user_${memberId}`).emit('new_message', publicWireMsg);
-                  io.to(`user_${memberId}`).emit('message_notification', notifPayload);
-                  dispatchWebPush(memberId, `👥 ${group.name}`, bodyText, `pc-${chatId}`, chatId, newMsg.id, senderId, true, notifPayload.senderAvatar);
+                if (memberId && !senderIdSet.has(String(memberId))) {
+                  dispatchWebPush(memberId, `👥 ${group.name}`, bodyText, `pc-${chatId}`, chatId, newMsg.id, senderId, true, groupIcon);
                 }
               });
             }
@@ -2458,6 +2480,13 @@ io.on('connection', (socket) => {
       io.to(r).emit('message_read_update', readPayload);
       io.to(r).emit('chat_read_update', chatReadPayload);
     });
+
+    if (typeof chatId === 'string' && chatId.startsWith('group_') && messageId && myKeys.length > 0) {
+      Message.updateOne(
+        { id: messageId, chatId, senderId: { $nin: myKeys } },
+        { $addToSet: { readBy: { $each: myKeys } } }
+      ).catch(() => {});
+    }
   });
 
   // Read Receipt for entire Chat (Blue Double Tick) - Pure Stateless Event-Forwarding
@@ -2541,6 +2570,14 @@ io.on('connection', (socket) => {
 
     const chatReadPayload = { chatId, canonicalChatId, userId: readerId, readerId, otherId, status: 'read', messageIds: Array.isArray(messageIds) ? messageIds : null };
     targetRooms.forEach(r => io.to(r).emit('chat_read_update', chatReadPayload));
+
+    if (typeof chatId === 'string' && chatId.startsWith('group_') && myKeys.length > 0) {
+      const groupFilter = { chatId, senderId: { $nin: myKeys } };
+      if (Array.isArray(messageIds) && messageIds.length > 0) {
+        groupFilter.id = { $in: messageIds };
+      }
+      Message.updateMany(groupFilter, { $addToSet: { readBy: { $each: myKeys } } }).catch(() => {});
+    }
   });
 
   // Pulse Aura Soundscapes Synchronization
