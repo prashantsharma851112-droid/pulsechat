@@ -7,6 +7,7 @@ import ChatInputCapsule from './ChatInputCapsule';
 import ChatMusicPlayerBar from './ChatMusicPlayerBar';
 import ChatMoodTimeline from './ChatMoodTimeline';
 import ChatE2eeNotice from './ChatE2eeNotice';
+import DuoPromptPill from './DuoPromptPill';
 import ChatActionGridDrawer from './ChatActionGridDrawer';
 import ChatHeaderMoreMenu from './ChatHeaderMoreMenu';
 import ChatMessageActionBar from './ChatMessageActionBar';
@@ -33,10 +34,9 @@ import ScheduleMessageModal from './ScheduleMessageModal';
 import GiftPickerModal from './GiftPickerModal';
 import LiveArrowGameModal from './LiveArrowGameModal';
 import TicTacToeModal from './TicTacToeModal';
+import { lazyWithRetry, scheduleIdlePreload } from '../../utils/lazyRetry';
 const ChatChessModal = lazyWithRetry(() => import('./ChatChessModal'));
 import SparksWalletModal from './SparksWalletModal';
-
-import { lazyWithRetry, scheduleIdlePreload } from '../../utils/lazyRetry';
 
 // Code-Splitting: Lazy load heavy modals with automatic retry & reload resilience
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
@@ -87,12 +87,13 @@ import {
   markAllCachedMessagesRead,
   markAllCachedMessagesDelivered
 } from '../../utils/offlineStorage';
-import { saveMessagesToLocalDb, deleteMessagesFromLocalDb, clearChatFromLocalDb, exportChatTranscript } from '../../utils/localDatabase';
+import { saveMessagesToLocalDb, deleteMessagesFromLocalDb, clearChatFromLocalDb, exportChatTranscript, getCanonicalChatId } from '../../utils/localDatabase';
 import { getSyncCachedAudioUrl, getOrCacheAudioBlobUrl } from '../../utils/mediaCache';
 import {
   encryptMessageEnvelope,
   ensureDeviceIdentityRegistered,
   fetchPeerDevicePublicKey,
+  fetchGroupMemberDeviceKeys,
   decryptMessageIfNeeded,
   invalidatePeerDeviceKeyCache,
   invalidateDeviceRegistration
@@ -259,12 +260,41 @@ export function getPeerKeyErrorMessage(peerKeyResult) {
   };
 }
 
-async function encryptPayloadForTarget(payloadObj, { userId, partnerId, token, backendUrl, identityRef }) {
+async function resolveEncryptionTarget({ userId, partnerId, isGroupChat = false, groupId = '', groupMembers = null, token, backendUrl, identityRef }) {
   let identity = identityRef?.current || null;
   if (!identity && userId && token) {
     identity = await ensureDeviceIdentityRegistered(userId, token, backendUrl);
     if (identityRef) identityRef.current = identity;
   }
+
+  if (isGroupChat) {
+    let memberIds = Array.isArray(groupMembers)
+      ? groupMembers.map(m => String(m?.id || m?._id || m?.username || m || '').trim()).filter(Boolean)
+      : [];
+    if (memberIds.length === 0 && groupId) {
+      try {
+        const gRes = await fetch(`${backendUrl}/api/groups/${encodeURIComponent(groupId)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          if (Array.isArray(gData?.members)) memberIds = gData.members.map(String).filter(Boolean);
+        }
+      } catch {}
+    }
+    const cleanMyId = userId ? String(userId).trim() : '';
+    if (cleanMyId && !memberIds.includes(cleanMyId)) memberIds.push(cleanMyId);
+    const peerDevice = await fetchGroupMemberDeviceKeys(memberIds, token, backendUrl);
+    const otherMembers = memberIds.filter(m => m !== cleanMyId);
+    const otherDevices = (peerDevice?.devices || []).filter(d => d?.deviceId && d.deviceId !== identity?.deviceId);
+    if (!peerDevice || !peerDevice.publicKeyJwk || !Array.isArray(peerDevice.devices) || peerDevice.devices.length === 0 || (otherMembers.length > 0 && otherDevices.length === 0)) {
+      const e = new Error('NO_GROUP_E2EE_KEY');
+      e.toast = '🔒 Waiting for group members to register E2EE keys...';
+      throw e;
+    }
+    return { peerDevice, identity };
+  }
+
   const peerDevice = await fetchPeerDevicePublicKey(partnerId, token, backendUrl);
   if (!peerDevice || !peerDevice.publicKeyJwk) {
     const err = getPeerKeyErrorMessage(peerDevice);
@@ -272,6 +302,11 @@ async function encryptPayloadForTarget(payloadObj, { userId, partnerId, token, b
     e.toast = err.toast;
     throw e;
   }
+  return { peerDevice, identity };
+}
+
+async function encryptPayloadForTarget(payloadObj, opts) {
+  const { peerDevice, identity } = await resolveEncryptionTarget(opts);
   const envelope = await encryptMessageEnvelope(
     payloadObj,
     peerDevice,
@@ -2418,7 +2453,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               let envelope = pendingMsg.envelope || null;
               const outboxTargetId = String(pendingMsg.receiverId || '').trim();
 
-              if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot') {
+              if (outboxTargetId !== 'anonymous_pulse_bot' && (pendingMsg.isGroup ? Boolean(pendingMsg.chatId) : Boolean(outboxTargetId))) {
                 if (sourceAudio && (sourceAudio.startsWith('data:') || sourceAudio.startsWith('blob:'))) {
                   const encRes = await uploadEncryptedMediaDirect(sourceAudio, 'pulsechat_voice', curToken, false);
                   finalAudio = encRes.mediaUrl;
@@ -2437,7 +2472,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                     voiceFilter: pendingMsg.voiceFilter || null,
                     replyTo: pendingMsg.replyTo || null
                   },
-                  { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                  { userId: user.id, partnerId: outboxTargetId, isGroupChat: Boolean(pendingMsg.isGroup), groupId: pendingMsg.chatId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
                 );
                 envelope = enc.envelope;
                 isEncrypted = true;
@@ -2495,7 +2530,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               let isEncrypted = false;
               let envelope = null;
 
-              if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot') {
+              if (outboxTargetId !== 'anonymous_pulse_bot' && (pendingMsg.isGroup ? Boolean(pendingMsg.chatId) : Boolean(outboxTargetId))) {
                 const encResults = await Promise.all(
                   pendingMsg.mediaUrls.map((src) => uploadEncryptedMediaDirect(src, 'pulsechat_media', curToken, false))
                 );
@@ -2506,7 +2541,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 ).catch(() => {});
                 const enc = await encryptPayloadForTarget(
                   { type: 'image_group', mediaUrls: uploadedUrls, mediaUrl: uploadedUrls[0], mediaItems, replyTo: pendingMsg.replyTo || null },
-                  { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                  { userId: user.id, partnerId: outboxTargetId, isGroupChat: Boolean(pendingMsg.isGroup), groupId: pendingMsg.chatId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
                 );
                 envelope = enc.envelope;
                 isEncrypted = true;
@@ -2568,7 +2603,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               let envelope = null;
               const outboxTargetId = String(pendingMsg.receiverId || '').trim();
 
-              if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot') {
+              if (outboxTargetId !== 'anonymous_pulse_bot' && (pendingMsg.isGroup ? Boolean(pendingMsg.chatId) : Boolean(outboxTargetId))) {
                 const encRes = await uploadEncryptedMediaDirect(sourceMedia, 'pulsechat_media', curToken, pendingMsg.type === 'video');
                 finalMedia = encRes.mediaUrl;
                 mediaKey = encRes.mediaKey;
@@ -2576,16 +2611,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 if (encRes.plainBlob) {
                   await cacheMediaBlobLocally(finalMedia, encRes.plainBlob, { encrypted: true });
                 }
-                let identity = myIdentityRef.current;
-                if (!identity && user?.id && curToken) {
-                  identity = await ensureDeviceIdentityRegistered(user.id, curToken, BACKEND_URL);
-                  myIdentityRef.current = identity;
-                }
-                const peerDevice = await fetchPeerDevicePublicKey(outboxTargetId, curToken, BACKEND_URL);
-                if (!peerDevice || !peerDevice.publicKeyJwk) {
-                  throw new Error('NO_E2EE_KEY');
-                }
-                envelope = await encryptMessageEnvelope(
+                const enc = await encryptPayloadForTarget(
                   {
                     type: pendingMsg.type || 'image',
                     mediaUrl: finalMedia,
@@ -2601,11 +2627,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                     fogSnapDuration: pendingMsg.fogSnapDuration || 10,
                     replyTo: pendingMsg.replyTo || null
                   },
-                  peerDevice,
-                  identity?.deviceId,
-                  peerDevice.deviceId,
-                  identity?.publicKeyJwk
+                  { userId: user.id, partnerId: outboxTargetId, isGroupChat: Boolean(pendingMsg.isGroup), groupId: pendingMsg.chatId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
                 );
+                envelope = enc.envelope;
                 isEncrypted = true;
               } else if (finalMedia && (finalMedia.startsWith('data:') || finalMedia.startsWith('blob:'))) {
                 finalMedia = await uploadMediaDirect(finalMedia, 'pulsechat_media', curToken, pendingMsg.type === 'video');
@@ -2671,7 +2695,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             let isEncrypted = Boolean(pendingMsg.isEncrypted);
             let envelope = pendingMsg.envelope || null;
 
-            if (!pendingMsg.isGroup && outboxTargetId && outboxTargetId !== 'anonymous_pulse_bot' && (!isEncrypted || !envelope)) {
+            if (outboxTargetId !== 'anonymous_pulse_bot' && (pendingMsg.isGroup ? Boolean(pendingMsg.chatId) : Boolean(outboxTargetId)) && (!isEncrypted || !envelope)) {
               const enc = await encryptPayloadForTarget(
                 {
                   content: pendingMsg.content || '',
@@ -2688,7 +2712,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                   isForwarded: pendingMsg.isForwarded || false,
                   replyTo: pendingMsg.replyTo || null
                 },
-                { userId: user.id, partnerId: outboxTargetId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                { userId: user.id, partnerId: outboxTargetId, isGroupChat: Boolean(pendingMsg.isGroup), groupId: pendingMsg.chatId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
               );
               envelope = enc.envelope;
               isEncrypted = true;
@@ -2828,12 +2852,12 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           let isEncrypted = false;
           let envelope = null;
           const schedPartnerId = String(item.receiverId || '').trim();
-          if (!item.isGroup && schedPartnerId && schedPartnerId !== 'anonymous_pulse_bot') {
+          if (schedPartnerId !== 'anonymous_pulse_bot' && (item.isGroup ? Boolean(item.chatId) : Boolean(schedPartnerId))) {
             try {
               const curToken = token || (typeof window !== 'undefined' ? (localStorage.getItem('pulsechat_token') || '') : '');
               const enc = await encryptPayloadForTarget(
                 { content: item.text, type: 'text' },
-                { userId: user?.id || item.senderId, partnerId: schedPartnerId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+                { userId: user?.id || item.senderId, partnerId: schedPartnerId, isGroupChat: Boolean(item.isGroup), groupId: item.chatId, token: curToken, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
               );
               envelope = enc.envelope;
               isEncrypted = true;
@@ -3040,7 +3064,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 m && !myVariants.has(String(m.senderId)) && m.status !== 'read' && (m._decrypted || m.content)
               );
               if (decryptedUnread.length > 0 && socket && chatId) {
-                const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+                const canonical = getCanonicalChatId(chatId);
                 const isCurGhost = checkGhostModeActive();
                 socket.emit('mark_chat_read', {
                   chatId,
@@ -3061,7 +3085,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
         if (socket && chatId) {
           socket.emit('join_chat', chatId);
-          const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+          const canonical = getCanonicalChatId(chatId);
           if (canonical && canonical !== chatId) socket.emit('join_chat', canonical);
           if (unreadPartnerMsgs.length > 0) {
             const isCurGhost = checkGhostModeActive();
@@ -3489,7 +3513,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       if (socket) {
         socket.emit('join_chat', chatId);
-        const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+        const canonical = getCanonicalChatId(chatId);
         const myVars = new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String));
         const unreadMsgs = (messagesRef.current || []).filter(m =>
           m && !myVars.has(String(m.senderId)) && m.status !== 'read' && (!m.isEncrypted || m._decrypted || m.content)
@@ -3511,7 +3535,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   useEffect(() => {
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible' && socket && chatId) {
-        const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+        const canonical = getCanonicalChatId(chatId);
         const isCurGhost = checkGhostModeActive();
         const myVars = new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String));
         const unreadMsgs = (messagesRef.current || []).filter(m =>
@@ -4951,7 +4975,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         newScrolledMessagesCountRef.current = 0;
         setNewScrolledMessagesCount(0);
         if (socket && chatId && !isGhostModeRef.current) {
-          const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+          const canonical = getCanonicalChatId(chatId);
           const myVars = new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String));
           const unreadMsgs = (messagesRef.current || []).filter(m =>
             m && !myVars.has(String(m.senderId)) && m.status !== 'read' && (!m.isEncrypted || m._decrypted || m.content)
@@ -5061,51 +5085,32 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     let isEncrypted = false;
     let envelope = null;
 
-    // Strict E2EE for 1-on-1 direct messages: Fail closed if keys not available, zero plaintext fallback!
-    if (!isGroup && targetPartnerId && !isAnonymousBot) {
-      let identity = myIdentityRef.current;
-      if (!identity && user?.id && token) {
-        try {
-          identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
-          myIdentityRef.current = identity;
-        } catch (e) {
-          console.warn('Failed to ensure device identity:', e);
-        }
-      }
-
-      let peerDevice = null;
+    // E2EE for both 1-on-1 direct messages and Group chats (fail-closed if keys missing)
+    const shouldEncryptMsg = !isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId));
+    if (shouldEncryptMsg) {
       try {
-        peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
-      } catch (e) {
-        console.warn('Failed to fetch peer device key:', e);
-      }
-
-      if (!peerDevice || !peerDevice.publicKeyJwk) {
-        // Fail closed for wire: do NOT send plaintext to server!
-        // Mark locally as failed so user sees clear feedback and can retry
-        const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
-        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errorCode } : m));
-        updateCachedMessageStatus(chatId, tempId, 'failed');
-        setActionToast(toast);
-        setTimeout(() => setActionToast(''), 4000);
-        return;
-      }
-
-      try {
-        envelope = await encryptMessageEnvelope(
+        const enc = await encryptPayloadForTarget(
           { content: msgContent, type: 'text', replyTo: replyPayload },
-          peerDevice,
-          identity?.deviceId,
-          peerDevice.deviceId,
-          identity?.publicKeyJwk
+          {
+            userId: user.id,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          }
         );
+        envelope = enc.envelope;
         isEncrypted = true;
       } catch (err) {
         console.error('E2EE message encryption failed:', err);
-        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: 'ENCRYPTION_FAILED' } : m));
+        const errCode = err.message || 'ENCRYPTION_FAILED';
+        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errCode } : m));
         updateCachedMessageStatus(chatId, tempId, 'failed');
-        setActionToast('🔒 E2EE encryption failed. Message not sent.');
-        setTimeout(() => setActionToast(''), 3000);
+        setActionToast(err.toast || '🔒 E2EE encryption failed. Message not sent.');
+        setTimeout(() => setActionToast(''), 4000);
         return;
       }
 
@@ -5133,6 +5138,70 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     setReplyTo(null);
     playSound('sent');
   };
+
+  const myIdVariantsSet = useMemo(
+    () => new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String)),
+    [user?.id, user?._id, user?.username]
+  );
+
+  const handleSendDuoPromptAnswer = useCallback(async ({ dateStr, question, answer }) => {
+    if (!answer?.trim() || isGroup || isAnonymousBot) return;
+    const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
+    if (!targetPartnerId || !socket?.connected) {
+      setActionToast('📡 Connect online to sync your encrypted Duo answer.');
+      setTimeout(() => setActionToast(''), 3000);
+      return;
+    }
+
+    const duoPayload = { dateStr, question, answer: answer.trim() };
+    const bubbleText = "✨ Answered today's Daily Duo Question";
+    const tempId = 'duo_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+
+    try {
+      const enc = await encryptPayloadForTarget(
+        { content: bubbleText, type: 'text', duoPrompt: duoPayload },
+        { userId: user.id, partnerId: targetPartnerId, isGroupChat: false, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+      );
+      const localMsg = {
+        ...getSenderPayload(),
+        id: tempId,
+        clientTempId: tempId,
+        chatId,
+        senderId: user.id,
+        receiverId: targetPartnerId,
+        isGroup: false,
+        content: bubbleText,
+        duoPrompt: duoPayload,
+        type: 'text',
+        status: 'sent',
+        isEncrypted: true,
+        envelope: enc.envelope,
+        timestamp: new Date().toISOString(),
+        reactions: {}
+      };
+      setMessages(prev => [...prev, localMsg]);
+      appendCachedMessage(chatId, localMsg);
+      updateRecentChatSnippet(user.id, chatId, localMsg, { ...activeChat, avatar: chatAvatar || activeChat.avatar });
+      window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+
+      socket.emit('send_message', {
+        ...getSenderPayload(),
+        chatId,
+        senderId: user.id,
+        receiverId: targetPartnerId,
+        isGroup: false,
+        content: '',
+        type: 'text',
+        isEncrypted: true,
+        envelope: enc.envelope,
+        clientTempId: tempId
+      }, (ack) => handleSendMessageAck(tempId, ack));
+      playSound('sent');
+    } catch (err) {
+      setActionToast(err.toast || '🔒 Could not encrypt Duo answer.');
+      setTimeout(() => setActionToast(''), 3500);
+    }
+  }, [activeChat, chatAvatar, chatId, isAnonymousBot, isGroup, socket, token, user?.id]);
 
   const handleSend3DText = async (textContent, styleType) => {
     if (!textContent || !textContent.trim()) return;
@@ -5201,48 +5270,30 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     let isEncrypted = false;
     let envelope = null;
 
-    if (!isGroup && targetPartnerId && !isAnonymousBot) {
-      let identity = myIdentityRef.current;
-      if (!identity && user?.id && token) {
-        try {
-          identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
-          myIdentityRef.current = identity;
-        } catch (e) {
-          console.warn('Failed to ensure device identity:', e);
-        }
-      }
-
-      let peerDevice = null;
+    if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
       try {
-        peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
-      } catch (e) {
-        console.warn('Failed to fetch peer device key:', e);
-      }
-
-      if (!peerDevice || !peerDevice.publicKeyJwk) {
-        const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
-        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errorCode } : m));
-        updateCachedMessageStatus(chatId, tempId, 'failed');
-        setActionToast(toast);
-        setTimeout(() => setActionToast(''), 4000);
-        return;
-      }
-
-      try {
-        envelope = await encryptMessageEnvelope(
+        const enc = await encryptPayloadForTarget(
           { content: trimmed, type: '3d_text', textStyle: styleType || 'cyber-neon', replyTo: replyPayload },
-          peerDevice,
-          identity?.deviceId,
-          peerDevice.deviceId,
-          identity?.publicKeyJwk
+          {
+            userId: user.id,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          }
         );
+        envelope = enc.envelope;
         isEncrypted = true;
       } catch (err) {
         console.error('E2EE 3D text encryption failed:', err);
-        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: 'ENCRYPTION_FAILED' } : m));
+        const errCode = err.message || 'ENCRYPTION_FAILED';
+        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errCode } : m));
         updateCachedMessageStatus(chatId, tempId, 'failed');
-        setActionToast('🔒 E2EE encryption failed. Message not sent.');
-        setTimeout(() => setActionToast(''), 3000);
+        setActionToast(err.toast || '🔒 E2EE encryption failed. Message not sent.');
+        setTimeout(() => setActionToast(''), 4000);
         return;
       }
 
@@ -5405,7 +5456,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     let envelope = null;
     const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
 
-    if (!isGroup && targetPartnerId && !isAnonymousBot) {
+    if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
       try {
         const { uploadEncryptedMediaDirect } = await import('../../utils/mediaUpload');
         const encRes = await uploadEncryptedMediaDirect(audioUrl, 'pulsechat_voice', token, false);
@@ -5413,23 +5464,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         mediaKey = encRes.mediaKey;
         mediaIv = encRes.mediaIv;
 
-        let identity = myIdentityRef.current;
-        if (!identity && user?.id && token) {
-          try {
-            identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
-            myIdentityRef.current = identity;
-          } catch {}
-        }
-        const peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
-        if (!peerDevice || !peerDevice.publicKeyJwk) {
-          const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
-          setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errorCode } : m));
-          updateCachedMessageStatus(chatId, tempId, 'failed');
-          setActionToast(toast);
-          setTimeout(() => setActionToast(''), 4000);
-          return;
-        }
-        envelope = await encryptMessageEnvelope(
+        const enc = await encryptPayloadForTarget(
           {
             type: 'voice',
             audioUrl: finalAudioUrl,
@@ -5438,17 +5473,26 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             voiceFilter: voiceFilter !== 'normal' ? voiceFilter : null,
             replyTo: pendingVoiceMsg.replyTo
           },
-          peerDevice.publicKeyJwk,
-          identity?.deviceId,
-          peerDevice.deviceId
+          {
+            userId: user.id,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          }
         );
+        envelope = enc.envelope;
         isEncrypted = true;
       } catch (e) {
         console.warn('Voice encryption/upload error:', e);
-        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: 'ENCRYPTION_FAILED' } : m));
+        const errCode = e.message || 'ENCRYPTION_FAILED';
+        setMessages(prev => prev.map(m => (m.clientTempId === tempId || m.id === tempId) ? { ...m, status: 'failed', error: errCode } : m));
         updateCachedMessageStatus(chatId, tempId, 'failed');
-        setActionToast('🔒 Voice encryption failed. Message not sent.');
-        setTimeout(() => setActionToast(''), 3000);
+        setActionToast(e.toast || '🔒 Voice encryption failed. Message not sent.');
+        setTimeout(() => setActionToast(''), 4000);
         return;
       }
     } else if (audioUrl && audioUrl.startsWith('data:')) {
@@ -5726,7 +5770,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     let isEncrypted = false;
     let envelope = null;
 
-    if (!isGroup && targetPartnerId && !isAnonymousBot) {
+    if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
       try {
         const encRes = await uploadEncryptedMediaDirect(mediaUrl, 'pulsechat_drawings', token, false);
         finalMediaUrl = encRes.mediaUrl;
@@ -5737,7 +5781,16 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         }
         const enc = await encryptPayloadForTarget(
           { type: 'image', content: '🎨 Whiteboard Drawing', mediaUrl: finalMediaUrl, mediaKey, mediaIv, fileName, isDrawing: true },
-          { userId: user.id, partnerId: targetPartnerId, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+          {
+            userId: user.id,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          }
         );
         envelope = enc.envelope;
         isEncrypted = true;
@@ -5907,32 +5960,39 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     scrollToBottom('smooth');
     playSound('sent');
 
-    // Background upload all photos concurrently (E2EE encrypted for 1-on-1 chats)
+    // Background upload all photos concurrently (E2EE encrypted for both 1-on-1 and Group chats)
     (async () => {
       try {
         const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
-        const shouldEncrypt = !isGroup && Boolean(targetPartnerId) && !isAnonymousBot;
+        const shouldEncrypt = !isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId));
         let uploadedUrls = [];
         let mediaItems = null;
         let isEncrypted = false;
         let envelope = null;
 
         if (shouldEncrypt) {
-          // Verify peer E2EE public key BEFORE uploading any encrypted binary
-          let identity = myIdentityRef.current;
-          if (!identity && user?.id && token) {
-            identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
-            myIdentityRef.current = identity;
-          }
-          const peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
-          if (!peerDevice || !peerDevice.publicKeyJwk) {
-            const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
-            setMessages(prev => prev.map(m => m.id === tempMediaId ? { ...m, status: 'failed', error: errorCode, isUploading: false } : m));
-            updateCachedMessageStatus(chatId, tempMediaId, { status: 'failed', error: errorCode, isUploading: false });
-            setActionToast(toast);
+          // Verify E2EE keys BEFORE uploading any encrypted binary
+          let encTarget;
+          try {
+            encTarget = await resolveEncryptionTarget({
+              userId: user.id,
+              partnerId: targetPartnerId,
+              isGroupChat: isGroup,
+              groupId: chatId,
+              groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+              token,
+              backendUrl: BACKEND_URL,
+              identityRef: myIdentityRef
+            });
+          } catch (keyErr) {
+            const errCode = keyErr.message || 'NO_E2EE_KEY';
+            setMessages(prev => prev.map(m => m.id === tempMediaId ? { ...m, status: 'failed', error: errCode, isUploading: false } : m));
+            updateCachedMessageStatus(chatId, tempMediaId, { status: 'failed', error: errCode, isUploading: false });
+            setActionToast(keyErr.toast || '🔒 Waiting for recipient E2EE keys...');
             setTimeout(() => setActionToast(''), 4000);
             return;
           }
+          const { peerDevice, identity } = encTarget;
 
           const encResults = await Promise.all(
             files.map(file => uploadEncryptedMediaDirect(file, 'pulsechat_media', token, false))
@@ -6256,24 +6316,29 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
       try {
         const payloadToUpload = rawFile || mediaUrl;
-        if (!isGroup && targetPartnerId && !isAnonymousBot) {
-          // Verify device identity & recipient E2EE key BEFORE uploading
-          let identity = myIdentityRef.current;
-          if (!identity && user?.id && token) {
-            try {
-              identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
-              myIdentityRef.current = identity;
-            } catch {}
-          }
-          const peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL);
-          if (!peerDevice || !peerDevice.publicKeyJwk) {
-            const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
-            setMessages(prev => prev.map(m => m.id === tempMediaId ? { ...m, status: 'failed', error: errorCode, isUploading: false } : m));
-            updateCachedMessageStatus(chatId, tempMediaId, { status: 'failed', error: errorCode, isUploading: false });
-            setActionToast(toast);
+        if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
+          // Verify device identity & E2EE keys BEFORE uploading
+          let encTarget;
+          try {
+            encTarget = await resolveEncryptionTarget({
+              userId: user.id,
+              partnerId: targetPartnerId,
+              isGroupChat: isGroup,
+              groupId: chatId,
+              groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+              token,
+              backendUrl: BACKEND_URL,
+              identityRef: myIdentityRef
+            });
+          } catch (keyErr) {
+            const errCode = keyErr.message || 'NO_E2EE_KEY';
+            setMessages(prev => prev.map(m => m.id === tempMediaId ? { ...m, status: 'failed', error: errCode, isUploading: false } : m));
+            updateCachedMessageStatus(chatId, tempMediaId, { status: 'failed', error: errCode, isUploading: false });
+            setActionToast(keyErr.toast || '🔒 Waiting for recipient E2EE keys...');
             setTimeout(() => setActionToast(''), 4000);
             return;
           }
+          const { peerDevice, identity } = encTarget;
 
           // Encrypt attachment client-side with AES-256-GCM before uploading ciphertext to CDN
           const encRes = await uploadEncryptedMediaDirect(payloadToUpload, 'pulsechat_media', token, msgType === 'video');
@@ -6453,19 +6518,27 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         ''
       ).trim();
 
-      if (!isGroup && targetPartnerId && !isAnonymousBot) {
-        setActionToast('🔄 Checking recipient encryption keys...');
-        invalidatePeerDeviceKeyCache(targetPartnerId);
+      if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
+        setActionToast('🔄 Checking encryption keys...');
+        if (!isGroup && targetPartnerId) invalidatePeerDeviceKeyCache(targetPartnerId);
 
         let peerDevice = null;
+        let identity = myIdentityRef.current;
         try {
-          peerDevice = await fetchPeerDevicePublicKey(targetPartnerId, token, BACKEND_URL, true);
-        } catch (e) {
-          console.warn('Failed to fetch peer device key during retry:', e);
-        }
-
-        if (!peerDevice || !peerDevice.publicKeyJwk) {
-          const { errorCode, toast } = getPeerKeyErrorMessage(peerDevice);
+          const resolved = await resolveEncryptionTarget({
+            userId: myUid,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          });
+          peerDevice = resolved.peerDevice;
+          identity = resolved.identity;
+        } catch (err) {
+          const errorCode = err.message || 'NO_E2EE_KEY';
           setMessages(prev => prev.map(m => {
             const isMatch = Boolean(
               (m.clientTempId && m.clientTempId === msgId) ||
@@ -6475,19 +6548,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             return isMatch ? { ...m, status: 'failed', error: errorCode } : m;
           }));
           updateCachedMessageStatus(chatId, msgId, { status: 'failed', error: errorCode });
-          setActionToast(toast || '🔒 Waiting for recipient E2EE key registration...');
+          setActionToast(err.toast || '🔒 Waiting for recipient E2EE key registration...');
           setTimeout(() => setActionToast(''), 4000);
           return;
-        }
-
-        let identity = myIdentityRef.current;
-        if (!identity && myUid && token) {
-          try {
-            identity = await ensureDeviceIdentityRegistered(myUid, token, BACKEND_URL);
-            myIdentityRef.current = identity;
-          } catch (e) {
-            console.warn('Failed to ensure device identity during retry:', e);
-          }
         }
 
         try {
@@ -6521,6 +6584,8 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               content: msgToRetry.content,
               type: msgToRetry.type || 'text',
               mediaUrl: retryMediaUrl,
+              mediaUrls: msgToRetry.mediaUrls || null,
+              mediaItems: msgToRetry.mediaItems || null,
               audioUrl: retryAudioUrl,
               mediaKey: retryMediaKey,
               mediaIv: retryMediaIv,
@@ -6559,14 +6624,15 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             ...getSenderPayload(),
             chatId,
             senderId: myUid,
-            receiverId: targetPartnerId,
-            isGroup: false,
+            receiverId: isGroup ? '' : targetPartnerId,
+            isGroup: Boolean(isGroup),
             content: '', // Zero server plaintext
             isEncrypted: true,
             envelope,
             clientTempId: msgToRetry.clientTempId || msgId,
             type: msgToRetry.type || 'text',
             mediaUrl: retryMediaUrl,
+            mediaUrls: msgToRetry.mediaUrls || null,
             audioUrl: retryAudioUrl,
             isViewOnce: Boolean(msgToRetry.isViewOnce),
             isViewTwice: Boolean(msgToRetry.isViewTwice),
@@ -6883,7 +6949,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       let isEncrypted = false;
       let envelope = null;
 
-      if (!targetIsGroup && receiverId && receiverId !== 'anonymous_pulse_bot' && isOnlineNow) {
+      if (receiverId !== 'anonymous_pulse_bot' && (targetIsGroup ? Boolean(targetChatId) : Boolean(receiverId)) && isOnlineNow) {
         try {
           if (fwdMediaUrl && (fwdMediaKey || fwdMediaUrl.startsWith('http'))) {
             const localBlob = await getMediaBlobFromLocalDb(`enc_${fwdMediaUrl}`) || await getMediaBlobFromLocalDb(fwdMediaUrl);
@@ -6910,7 +6976,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               fileSize: msg.fileSize || null,
               isForwarded: true
             },
-            { userId: user.id, partnerId: receiverId, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
+            { userId: user.id, partnerId: receiverId, isGroupChat: targetIsGroup, groupId: targetChatId, groupMembers: target.members, token, backendUrl: BACKEND_URL, identityRef: myIdentityRef }
           );
           envelope = enc.envelope;
           isEncrypted = true;
@@ -8396,6 +8462,22 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           />
         )}
 
+        {!isGroup && !isAnonymousBot && friendshipStatus === 'friends' && !Boolean(
+          activeChatId && (
+            (user?.id && String(activeChatId) === String(user.id)) ||
+            (user?._id && String(activeChatId) === String(user._id)) ||
+            (user?.username && String(activeChatId) === String(user.username))
+          )
+        ) && (
+          <DuoPromptPill
+            chatId={chatId}
+            partnerName={partnerNickname || activeChat?.displayName || activeChat?.username || 'Partner'}
+            messages={deduplicatedMessages}
+            myIdVariants={myIdVariantsSet}
+            onSubmitAnswer={handleSendDuoPromptAnswer}
+          />
+        )}
+
         {renderedMessagesList}
 
         {/* WhatsApp-Style Inline Animated Typing Bubble */}
@@ -8441,7 +8523,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             isPinnedToBottomRef.current = true;
             setNewScrolledMessagesCount(0);
             if (socket && chatId && !isGhostModeRef.current) {
-              const canonical = (chatId && chatId.includes('_')) ? chatId.split('_').sort().join('_') : chatId;
+              const canonical = getCanonicalChatId(chatId);
               const myVars = new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String));
               const unreadMsgs = (messagesRef.current || []).filter(m =>
                 m && !myVars.has(String(m.senderId)) && m.status !== 'read' && (!m.isEncrypted || m._decrypted || m.content)

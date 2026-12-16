@@ -1,4 +1,5 @@
 import { BACKEND_URL } from './config';
+import { encryptAttachmentFile } from './e2eeCrypto';
 
 /**
  * Compresses an image on the client device canvas (Instagram-style).
@@ -404,7 +405,6 @@ export async function uploadEncryptedMediaDirect(fileOrDataUrl, folder = 'pulsec
     throw new Error('EMPTY_MEDIA_BUFFER');
   }
 
-  const { encryptAttachmentFile } = await import('./e2eeCrypto');
   const encrypted = await encryptAttachmentFile(plainBuffer);
   const ciphertextBlob = new Blob([encrypted.ciphertextBuffer], { type: 'application/octet-stream' });
 

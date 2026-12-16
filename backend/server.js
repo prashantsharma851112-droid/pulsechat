@@ -28,9 +28,11 @@ const { uploadToCloudinary } = require('./utils/cloudinary');
 const { checkAndUpdateFileQuota } = require('./utils/fileQuota');
 const redis = require('./utils/redis');
 const chessMatchManager = require('./chat/chessMatchManager');
+const { createExpressCorsOptions, createSocketCorsOptions } = require('./utils/corsPolicy');
 
 const compression = require('compression');
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Gzip/Brotli HTTP response compression (Instagram / high-scale efficiency: cuts JSON egress by 75-85%)
@@ -43,17 +45,17 @@ app.use(compression({
   }
 }));
 
-app.use(cors({
-  origin: '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin']
-}));
-app.options('*', cors());
+const expressCorsOptions = createExpressCorsOptions();
+app.use(cors(expressCorsOptions));
+app.options('*', cors(expressCorsOptions));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Middleware to catch body parser errors (e.g. 413 Payload Too Large) as JSON instead of HTML
+// Middleware to catch body parser & CORS errors as JSON instead of HTML
 app.use((err, req, res, next) => {
+  if (err && err.status === 403 && String(err.message || '').startsWith('CORS policy')) {
+    return res.status(403).json({ error: err.message });
+  }
   if (err && (err.type === 'entity.too.large' || err.status === 413)) {
     return res.status(413).json({ error: 'File size too large. Please upload an image or video under 50MB.' });
   }
@@ -132,10 +134,7 @@ app.get('/', (req, res) => {
 
 // Socket.io Real-Time Engine (WhatsApp / Instagram lightweight efficiency)
 const io = new Server(server, {
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
-  },
+  cors: createSocketCorsOptions(),
   perMessageDeflate: {
     threshold: 1024 // Compresses WebSocket frames > 1KB to save bandwidth
   },
@@ -150,6 +149,8 @@ const jwt = require('jsonwebtoken');
 const { registerChatSocket } = require('./chat/registerChatSocket');
 const { registerQrSyncSocket } = require('./chat/registerQrSyncSocket');
 const { registerWatchPartySocket, handleWatchStreamRequest } = require('./chat/watchPartySocket');
+const { registerCallSocket, cleanupCallDisconnect } = require('./chat/callSocket');
+const { registerCoupleZoneSocket, cleanupCoupleZoneDisconnect } = require('./chat/coupleZoneSocket');
 
 io.use(async (socket, next) => {
   const token = socket.handshake.auth?.token || socket.handshake.query?.token;
@@ -595,44 +596,74 @@ const invalidateUserRoomsCache = (rawUserId) => {
 
 app.set('invalidateUserRoomsCache', invalidateUserRoomsCache);
 
-// =========================================================================
-// EPHEMERAL REAL-TIME COUPLE ADVENTURE GAMES (100% IN-MEMORY, ZERO DB STORAGE)
-// =========================================================================
-const ephemeralCoupleRooms = new Map();
-const ephemeralCoupleLobbies = new Map();
-const activeIslandExplorers = new Map();
+// Helper function to dispatch background web push (for closed app)
+const dispatchWebPush = async (targetUserId, title, body, tag, chatTargetId, messageId = null, senderId = null, isGroup = false, iconUrl = null) => {
+  try {
+    const mongoose = require('mongoose');
+    const isObjectId = mongoose.Types.ObjectId.isValid(targetUserId);
+    const targetUser = await User.findOne({
+      $or: [
+        { id: targetUserId },
+        ...(isObjectId ? [{ _id: targetUserId }] : []),
+        { username: targetUserId }
+      ]
+    });
 
-const normalizeCoupleCode = (raw) => {
-  const clean = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  if (/^\d{4,6}$/.test(clean)) return `LOVE-${clean}`;
-  if (/^LOVE[\s_-]*(\d{4,6})$/.test(clean)) return clean.replace(/^LOVE[\s_-]*/, 'LOVE-');
-  return clean;
+    if (targetUser && targetUser.pushSubscriptions && targetUser.pushSubscriptions.length > 0) {
+      const queryParams = new URLSearchParams();
+      if (chatTargetId) queryParams.set('openChat', chatTargetId);
+      if (senderId) queryParams.set('senderId', senderId);
+      if (isGroup) queryParams.set('isGroup', '1');
+
+      const resolvedIcon = iconUrl || '/icon-192.png';
+
+      const pushPayload = {
+        title,
+        body,
+        icon: resolvedIcon,
+        badge: '/icon-192.png',
+        tag,
+        data: {
+          url: `/?${queryParams.toString()}`,
+          chatId: chatTargetId,
+          messageId,
+          senderId,
+          isGroup: !!isGroup,
+          icon: resolvedIcon
+        }
+      };
+
+      const deadEndpoints = [];
+      for (const sub of targetUser.pushSubscriptions) {
+        try {
+          const res = await webpush.sendPushNotification(sub, pushPayload);
+          if (res && res.expired) {
+            deadEndpoints.push(sub.endpoint);
+          }
+        } catch (err) {}
+      }
+
+      if (deadEndpoints.length > 0) {
+        targetUser.pushSubscriptions = targetUser.pushSubscriptions.filter(
+          s => !deadEndpoints.includes(s.endpoint)
+        );
+        targetUser.markModified('pushSubscriptions');
+        await targetUser.save();
+      }
+      // Note: Web push alert dispatched. Delivery ACK (Double Tick) is strictly authoritative
+      // from receiver's IndexedDB commit, NOT from Web push notification dispatch.
+    }
+  } catch (e) {
+    console.warn('Push notification dispatch error:', e.message);
+  }
 };
-
-// Periodic garbage collection for stale couple rooms, lobbies & idle island explorers (100% in-memory)
-setInterval(() => {
-  const now = Date.now();
-  for (const [code, r] of ephemeralCoupleRooms.entries()) {
-    if (now - (r.createdAt || 0) > 2 * 60 * 60 * 1000) {
-      ephemeralCoupleRooms.delete(code);
-    }
-  }
-  for (const [code, l] of ephemeralCoupleLobbies.entries()) {
-    if (now - (l.createdAt || 0) > 2 * 60 * 60 * 1000) {
-      ephemeralCoupleLobbies.delete(code);
-    }
-  }
-  for (const [sId, exp] of activeIslandExplorers.entries()) {
-    if (now - (exp.lastSeen || 0) > 2 * 60 * 1000) {
-      activeIslandExplorers.delete(sId);
-    }
-  }
-}, 60 * 1000);
 
 io.on('connection', (socket) => {
   console.log('⚡ Socket Connected:', socket.id);
   registerQrSyncSocket(io, socket);
   registerWatchPartySocket(io, socket);
+  registerCallSocket(io, socket, { db, onlineUsers, dispatchWebPush });
+  registerCoupleZoneSocket(io, socket);
 
   // User explicitly signals going offline (data turned off / app hidden)
   socket.on('user_offline', (userId) => {
@@ -1154,71 +1185,6 @@ io.on('connection', (socket) => {
       oRooms.forEach(r => socket.to(r).emit('typing_stop', payload));
     }
   });
-
-  // Helper function to dispatch background web push (for closed app)
-  const dispatchWebPush = async (targetUserId, title, body, tag, chatTargetId, messageId = null, senderId = null, isGroup = false, iconUrl = null) => {
-    try {
-      const mongoose = require('mongoose');
-      const isObjectId = mongoose.Types.ObjectId.isValid(targetUserId);
-      const targetUser = await User.findOne({
-        $or: [
-          { id: targetUserId },
-          ...(isObjectId ? [{ _id: targetUserId }] : []),
-          { username: targetUserId }
-        ]
-      });
-
-      if (targetUser && targetUser.pushSubscriptions && targetUser.pushSubscriptions.length > 0) {
-        const queryParams = new URLSearchParams();
-        if (chatTargetId) queryParams.set('openChat', chatTargetId);
-        if (senderId) queryParams.set('senderId', senderId);
-        if (isGroup) queryParams.set('isGroup', '1');
-
-        const resolvedIcon = iconUrl || '/icon-192.png';
-
-        const pushPayload = {
-          title,
-          body,
-          icon: resolvedIcon,
-          badge: '/icon-192.png',
-          tag,
-          data: {
-            url: `/?${queryParams.toString()}`,
-            chatId: chatTargetId,
-            messageId,
-            senderId,
-            isGroup: !!isGroup,
-            icon: resolvedIcon
-          }
-        };
-
-        let pushDelivered = false;
-        const deadEndpoints = [];
-        for (const sub of targetUser.pushSubscriptions) {
-          try {
-            const res = await webpush.sendPushNotification(sub, pushPayload);
-            if (res && res.expired) {
-              deadEndpoints.push(sub.endpoint);
-            } else if (res && !res.error && !res.expired) {
-              pushDelivered = true;
-            }
-          } catch (err) {}
-        }
-
-        if (deadEndpoints.length > 0) {
-          targetUser.pushSubscriptions = targetUser.pushSubscriptions.filter(
-            s => !deadEndpoints.includes(s.endpoint)
-          );
-          targetUser.markModified('pushSubscriptions');
-          await targetUser.save();
-        }
-        // Note: Web push alert dispatched. Delivery ACK (Double Tick) is strictly authoritative
-        // from receiver's IndexedDB commit, NOT from Web push notification dispatch.
-      }
-    } catch (e) {
-      console.warn('Push notification dispatch error:', e.message);
-    }
-  };
 
   // Send Real-Time Message (Instant 0ms emission & parallel background save)
   socket.on('send_message', async (messageData, ackCallback) => {
@@ -1742,14 +1708,14 @@ io.on('connection', (socket) => {
         storyReply: Boolean(messageData.isEncrypted) ? null : (storyReply || messageData.storyReply || null),
         isVanish: Boolean(messageData.isVanish),
         expiresAt: (() => {
-          if (!isGroup) {
+          if (!isGroup || messageData.isEncrypted) {
             const max24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
             if (expiresAt && new Date(expiresAt) < max24h) {
               return new Date(expiresAt);
             }
             return max24h;
           }
-          return expiresAt || new Date(Date.now() + (messageData.isEncrypted ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000));
+          return expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
         })(),
         isEncrypted: Boolean(messageData.isEncrypted),
         envelope: messageData.envelope || null
@@ -3469,235 +3435,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Audio/Video Call WebRTC Signaling (1-to-1)
-  socket.on('call_user', async ({ userToCall, signalData, from, callerName, callerAvatar, isVideo }) => {
-    // Check if target user has blocked caller or caller has blocked target user
-    const blockStatus = await db.isUserBlocked(from, userToCall);
-    if (blockStatus.isBlocked) {
-      socket.emit('call_rejected', {
-        reason: blockStatus.bBlockedA
-          ? 'Cannot call this contact because you are blocked.'
-          : 'You have blocked this contact. Unblock to call.'
-      });
-      return;
-    }
-
-    const payload = { signal: signalData, from, callerName, callerAvatar, isVideo };
-    const recipientSocket = onlineUsers.get(userToCall);
-    if (recipientSocket) {
-      io.to(recipientSocket).emit('incoming_call', payload);
-    }
-    io.to(`user_${userToCall}`).to(userToCall).emit('incoming_call', payload);
-
-    // Also dispatch background web push so recipient gets ringing notification even if browser/app is backgrounded
-    dispatchWebPush(
-      userToCall,
-      `📞 Incoming ${isVideo ? 'Video' : 'Voice'} Call`,
-      `${callerName || 'Someone'} is calling you...`,
-      `pc-call-${from}`,
-      from,
-      null,
-      from,
-      false,
-      callerAvatar || null
-    );
-  });
-
-  socket.on('answer_call', (data) => {
-    const callerSocket = onlineUsers.get(data.to);
-    if (callerSocket) {
-      io.to(callerSocket).emit('call_accepted', data.signal);
-    }
-    io.to(`user_${data.to}`).to(data.to).emit('call_accepted', data.signal);
-  });
-
-  socket.on('ice_candidate', ({ to, candidate }) => {
-    const targetSocket = onlineUsers.get(to);
-    if (targetSocket) {
-      io.to(targetSocket).emit('ice_candidate', { candidate });
-    }
-    io.to(`user_${to}`).to(to).emit('ice_candidate', { candidate });
-  });
-
-  socket.on('reject_call', ({ to }) => {
-    const targetSocket = onlineUsers.get(to);
-    if (targetSocket) {
-      io.to(targetSocket).emit('call_rejected');
-    }
-    io.to(`user_${to}`).to(to).emit('call_rejected');
-  });
-
-  socket.on('end_call', ({ to }) => {
-    const targetSocket = onlineUsers.get(to);
-    if (targetSocket) {
-      io.to(targetSocket).emit('call_ended');
-    }
-    io.to(`user_${to}`).to(to).emit('call_ended');
-  });
-
-  // --- REAL-TIME MULTI-PARTY GROUP CALL SIGNALING ---
-  const activeGroupCalls = new Map(); // groupId -> { groupName, isVideo, participants: Map(socketId -> { userId, displayName, avatar, socketId }) }
-
-  socket.on('start_group_call', async ({ groupId, groupName, isVideo, callerId, callerName, callerAvatar, memberIds }) => {
-    const callRoomId = `group_call_${groupId}`;
-    socket.join(callRoomId);
-
-    const participantInfo = { userId: callerId, displayName: callerName, avatar: callerAvatar, socketId: socket.id };
-
-    if (!activeGroupCalls.has(groupId)) {
-      activeGroupCalls.set(groupId, {
-        groupId,
-        groupName,
-        isVideo,
-        initiatorId: callerId,
-        participants: new Map([[socket.id, participantInfo]])
-      });
-
-      // Save Group Call Started message to DB & emit to group chat
-      const callMsg = {
-        id: Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7),
-        chatId: groupId,
-        senderId: callerId,
-        receiverId: '',
-        isGroup: true,
-        type: 'call',
-        content: isVideo ? 'Group Video Call Started' : 'Group Voice Call Started',
-        callData: {
-          isVideo,
-          status: 'ongoing',
-          duration: 0
-        },
-        status: 'sent',
-        timestamp: new Date().toISOString()
-      };
-      await db.saveMessage(callMsg);
-      io.to(groupId).emit('new_message', callMsg);
-    } else {
-      activeGroupCalls.get(groupId).participants.set(socket.id, participantInfo);
-    }
-
-    // Notify all online group members & send web push
-    if (Array.isArray(memberIds)) {
-      memberIds.forEach(mId => {
-        if (mId !== callerId) {
-          const mSocketId = onlineUsers.get(mId);
-          if (mSocketId) {
-            io.to(mSocketId).emit('incoming_group_call', {
-              groupId,
-              groupName,
-              isVideo,
-              callerId,
-              callerName,
-              callerAvatar
-            });
-          }
-          dispatchWebPush(
-            mId,
-            `📞 Group ${isVideo ? 'Video' : 'Voice'} Call`,
-            `${callerName || 'Someone'} started a group call in ${groupName}`,
-            `pc-call-${groupId}`,
-            groupId,
-            null,
-            callerId,
-            true,
-            callerAvatar || null
-          );
-        }
-      });
-    }
-
-    socket.emit('group_call_started', {
-      groupId,
-      groupName,
-      isVideo,
-      participants: [participantInfo]
-    });
-  });
-
-  socket.on('join_group_call', ({ groupId, userId, displayName, avatar, isVideo }) => {
-    const callRoomId = `group_call_${groupId}`;
-    socket.join(callRoomId);
-
-    const participantInfo = { userId, displayName, avatar, socketId: socket.id };
-    let groupCall = activeGroupCalls.get(groupId);
-
-    if (!groupCall) {
-      groupCall = {
-        groupId,
-        groupName: 'Group Call',
-        isVideo,
-        participants: new Map()
-      };
-      activeGroupCalls.set(groupId, groupCall);
-    }
-
-    groupCall.participants.set(socket.id, participantInfo);
-    const allParticipants = Array.from(groupCall.participants.values());
-
-    socket.emit('group_call_joined', {
-      groupId,
-      groupName: groupCall.groupName,
-      isVideo: groupCall.isVideo,
-      participants: allParticipants
-    });
-
-    socket.to(callRoomId).emit('group_call_user_joined', {
-      participant: participantInfo,
-      participants: allParticipants
-    });
-  });
-
-  socket.on('group_call_peer_signal', ({ toSocketId, fromSocketId, signal, candidate }) => {
-    if (toSocketId) {
-      io.to(toSocketId).emit('group_call_peer_signal', {
-        fromSocketId,
-        signal,
-        candidate
-      });
-    }
-  });
-
-  socket.on('leave_group_call', async ({ groupId, userId }) => {
-    const callRoomId = `group_call_${groupId}`;
-    socket.leave(callRoomId);
-
-    const groupCall = activeGroupCalls.get(groupId);
-    if (groupCall) {
-      groupCall.participants.delete(socket.id);
-      const remaining = Array.from(groupCall.participants.values());
-
-      if (remaining.length === 0) {
-        const lastGroupCall = { ...groupCall };
-        activeGroupCalls.delete(groupId);
-
-        // Save Group Call Ended message to DB & emit to group chat
-        const endedMsg = {
-          id: Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7),
-          chatId: groupId,
-          senderId: userId,
-          receiverId: '',
-          isGroup: true,
-          type: 'call',
-          content: lastGroupCall.isVideo ? 'Group Video Call Ended' : 'Group Voice Call Ended',
-          callData: {
-            isVideo: lastGroupCall.isVideo,
-            status: 'completed',
-            duration: 0
-          },
-          status: 'sent',
-          timestamp: new Date().toISOString()
-        };
-        await db.saveMessage(endedMsg);
-        io.to(groupId).emit('new_message', endedMsg);
-      } else {
-        io.to(callRoomId).emit('group_call_user_left', {
-          socketId: socket.id,
-          userId,
-          participants: remaining
-        });
-      }
-    }
-  });
+  // 1-to-1 and Group Call WebRTC Signaling moved to ./chat/callSocket.js
 
   // Real-time Auto-Open Modal Requests (Live Arrow Game, Tic-Tac-Toe, Live Drawboard, Music)
   const broadcastActivityOpen = (event, data) => {
@@ -3818,516 +3556,12 @@ io.on('connection', (socket) => {
     socket.to(room).to(`game_voice_${chatId}`).emit('game_voice_peer_left', { userId });
   });
 
-  // =========================================================================
-  // PERSISTENT IN-MEMORY COUPLE LOBBY PAIRING (ZERO DATABASE STORAGE)
-  // Pair once in the Couple tab, then seamlessly launch any game together!
-  // =========================================================================
-  socket.on('couple_lobby_create', ({ roomCode, user: userInfo }, callback) => {
-    try {
-      let code = normalizeCoupleCode(roomCode);
-      const myId = String(userInfo?.id || socket.userId || `host_${socket.id}`);
-
-      const genFreshCode = () => {
-        let candidate = '';
-        do {
-          candidate = `LOVE-${Math.floor(1000 + Math.random() * 9000)}`;
-        } while (ephemeralCoupleLobbies.has(candidate));
-        return candidate;
-      };
-
-      if (!code) {
-        code = genFreshCode();
-      } else {
-        const collision = ephemeralCoupleLobbies.get(code);
-        if (
-          collision &&
-          collision.host &&
-          collision.host.id !== myId &&
-          collision.host.socketId !== socket.id &&
-          io.sockets.sockets.get(collision.host.socketId)?.connected
-        ) {
-          code = genFreshCode();
-        }
-      }
-
-      // If this socket was previously hosting a different lobby, leave old one cleanly
-      if (socket.coupleLobbyCode && socket.coupleLobbyCode !== code) {
-        const prevCode = socket.coupleLobbyCode;
-        socket.leave(`couple_lobby_${prevCode}`);
-        if (socket.coupleLobbyRole === 'host') {
-          const prevLobby = ephemeralCoupleLobbies.get(prevCode);
-          if (prevLobby && prevLobby.host?.socketId === socket.id) {
-            io.to(`couple_lobby_${prevCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
-            ephemeralCoupleLobbies.delete(prevCode);
-          }
-        }
-      }
-
-      const existing = ephemeralCoupleLobbies.get(code);
-      const lobbyData = {
-        roomCode: code,
-        host: {
-          id: myId,
-          name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 1',
-          avatar: userInfo?.avatar || '',
-          color: userInfo?.color || '#38bdf8',
-          socketId: socket.id
-        },
-        partner: existing?.partner && io.sockets.sockets.get(existing.partner.socketId)?.connected ? existing.partner : null,
-        activeGame: existing?.activeGame || null,
-        createdAt: existing?.createdAt || Date.now()
-      };
-
-      ephemeralCoupleLobbies.set(code, lobbyData);
-      socket.coupleLobbyCode = code;
-      socket.coupleLobbyRole = 'host';
-      socket.join(`couple_lobby_${code}`);
-
-      const res = { success: true, roomCode: code, lobby: lobbyData, role: 'host' };
-      if (typeof callback === 'function') callback(res);
-
-      if (lobbyData.partner) {
-        io.to(`couple_lobby_${code}`).emit('couple_lobby_paired', {
-          roomCode: code,
-          host: lobbyData.host,
-          partner: lobbyData.partner,
-          activeGame: lobbyData.activeGame
-        });
-      }
-    } catch (e) {
-      if (typeof callback === 'function') callback({ success: false, message: e.message });
-    }
-  });
-
-  socket.on('couple_lobby_join', ({ roomCode, user: userInfo }, callback) => {
-    try {
-      const code = normalizeCoupleCode(roomCode);
-      if (!code || code.length < 4) {
-        if (typeof callback === 'function') callback({ success: false, message: 'Please enter a valid Couple Code.' });
-        return;
-      }
-
-      const lobby = ephemeralCoupleLobbies.get(code);
-      if (!lobby || !lobby.host) {
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'Couple room not found! Ask your partner to open their Couple tab and share their live code.' });
-        }
-        return;
-      }
-
-      const hostSocketAlive = io.sockets.sockets.get(lobby.host.socketId)?.connected;
-      if (!hostSocketAlive) {
-        ephemeralCoupleLobbies.delete(code);
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'Partner is offline or closed their Couple tab. Ask them for their new code.' });
-        }
-        return;
-      }
-
-      if (lobby.host.socketId === socket.id) {
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'That is your own code! Enter your partner’s code to pair.' });
-        }
-        return;
-      }
-
-      const myId = String(userInfo?.id || socket.userId || `partner_${socket.id}`);
-      if (
-        lobby.partner &&
-        lobby.partner.socketId !== socket.id &&
-        lobby.partner.id !== myId &&
-        io.sockets.sockets.get(lobby.partner.socketId)?.connected
-      ) {
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'This couple room is already paired with another partner.' });
-        }
-        return;
-      }
-
-      // Leave previous lobby if partner was in one
-      if (socket.coupleLobbyCode && socket.coupleLobbyCode !== code) {
-        const oldCode = socket.coupleLobbyCode;
-        socket.leave(`couple_lobby_${oldCode}`);
-        const oldLobby = ephemeralCoupleLobbies.get(oldCode);
-        if (oldLobby) {
-          if (oldLobby.host?.socketId === socket.id) {
-            io.to(`couple_lobby_${oldCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
-            ephemeralCoupleLobbies.delete(oldCode);
-          } else if (oldLobby.partner?.socketId === socket.id) {
-            oldLobby.partner = null;
-            oldLobby.activeGame = null;
-            io.to(`couple_lobby_${oldCode}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
-          }
-        }
-      }
-
-      lobby.partner = {
-        id: myId,
-        name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
-        avatar: userInfo?.avatar || '',
-        color: userInfo?.color || '#ec4899',
-        socketId: socket.id
-      };
-
-      socket.coupleLobbyCode = code;
-      socket.coupleLobbyRole = 'partner';
-      socket.join(`couple_lobby_${code}`);
-
-      const res = { success: true, roomCode: code, lobby, role: 'partner' };
-      if (typeof callback === 'function') callback(res);
-
-      io.to(`couple_lobby_${code}`).emit('couple_lobby_paired', {
-        roomCode: code,
-        host: lobby.host,
-        partner: lobby.partner,
-        activeGame: lobby.activeGame
-      });
-    } catch (e) {
-      if (typeof callback === 'function') callback({ success: false, message: e.message });
-    }
-  });
-
-  socket.on('couple_lobby_launch_game', ({ roomCode, gameId }, callback) => {
-    try {
-      const code = normalizeCoupleCode(roomCode);
-      const lobby = ephemeralCoupleLobbies.get(code);
-      if (!lobby || !lobby.host || !lobby.partner) {
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'Connect with your partner first before launching a game!' });
-        }
-        return;
-      }
-
-      const hostAlive = io.sockets.sockets.get(lobby.host.socketId)?.connected;
-      const partnerAlive = io.sockets.sockets.get(lobby.partner.socketId)?.connected;
-      if (!hostAlive || !partnerAlive) {
-        if (typeof callback === 'function') {
-          callback({ success: false, message: 'Partner disconnected. Reconnect in the Couple tab first.' });
-        }
-        return;
-      }
-
-      let gameRoomCode = `${code}-${String(gameId || 'island').toUpperCase()}`;
-      if (gameId === 'watch') {
-        const digits = code.replace(/^LOVE-/, '');
-        gameRoomCode = `WATCH-${digits}`;
-      }
-
-      lobby.activeGame = {
-        gameId,
-        gameRoomCode,
-        startedBy: socket.coupleLobbyRole || 'host',
-        startedAt: Date.now()
-      };
-
-      const payload = {
-        roomCode: code,
-        gameId,
-        gameRoomCode,
-        host: lobby.host,
-        partner: lobby.partner
-      };
-
-      io.to(`couple_lobby_${code}`).emit('couple_lobby_game_started', payload);
-      if (typeof callback === 'function') callback({ success: true, ...payload });
-    } catch (e) {
-      if (typeof callback === 'function') callback({ success: false, message: e.message });
-    }
-  });
-
-  socket.on('couple_lobby_end_game', ({ roomCode }) => {
-    if (!roomCode) return;
-    const code = normalizeCoupleCode(roomCode);
-    const lobby = ephemeralCoupleLobbies.get(code);
-    if (lobby) {
-      lobby.activeGame = null;
-    }
-  });
-
-  socket.on('couple_lobby_leave', ({ roomCode }) => {
-    const code = normalizeCoupleCode(roomCode || socket.coupleLobbyCode);
-    if (!code) return;
-    socket.leave(`couple_lobby_${code}`);
-    const lobby = ephemeralCoupleLobbies.get(code);
-    if (lobby) {
-      if (lobby.partner?.socketId === socket.id) {
-        lobby.partner = null;
-        lobby.activeGame = null;
-        io.to(`couple_lobby_${code}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
-      } else if (lobby.host?.socketId === socket.id) {
-        io.to(`couple_lobby_${code}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
-        ephemeralCoupleLobbies.delete(code);
-      }
-    }
-    if (socket.coupleLobbyCode === code) {
-      socket.coupleLobbyCode = null;
-      socket.coupleLobbyRole = null;
-    }
-  });
-
-  // =========================================================================
-  // EPHEMERAL COUPLE ADVENTURE GAMES (100% IN-MEMORY, ZERO DATABASE STORAGE)
-  // =========================================================================
-  socket.on('couple_room_create', ({ roomCode, gameType = 'island3d', user: userInfo }, callback) => {
-    try {
-      const code = String(roomCode || Math.floor(100000 + Math.random() * 900000)).trim().toUpperCase();
-      const existing = ephemeralCoupleRooms.get(code);
-
-      const roomData = {
-        roomCode: code,
-        gameType,
-        host: {
-          id: String(userInfo?.id || socket.userId || 'host'),
-          name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 1',
-          avatar: userInfo?.avatar || '',
-          color: userInfo?.color || '#38bdf8',
-          socketId: socket.id
-        },
-        partner: existing ? existing.partner : null,
-        state: existing ? existing.state : {
-          crystalsCollected: 0,
-          dualPadsActive: false,
-          bridgeUnlocked: false,
-          currentQuestionIdx: 0,
-          questStep: 1
-        },
-        createdAt: Date.now()
-      };
-
-      ephemeralCoupleRooms.set(code, roomData);
-      socket.coupleRoomCode = code;
-      socket.coupleRole = 'host';
-      socket.join(`couple_room_${code}`);
-
-      const res = { success: true, roomCode: code, roomData, role: 'host' };
-      if (typeof callback === 'function') callback(res);
-      socket.emit('couple_room_created', res);
-
-      // If partner was already waiting in room, emit ready
-      if (roomData.partner) {
-        io.to(`couple_room_${code}`).emit('couple_room_ready', {
-          roomCode: code,
-          gameType: roomData.gameType,
-          host: roomData.host,
-          partner: roomData.partner,
-          state: roomData.state
-        });
-      }
-    } catch (e) {
-      if (typeof callback === 'function') callback({ success: false, message: e.message });
-    }
-  });
-
-  socket.on('couple_room_join', ({ roomCode, user: userInfo }, callback) => {
-    try {
-      const code = String(roomCode || '').trim().toUpperCase();
-      let roomData = ephemeralCoupleRooms.get(code);
-      
-      const myId = String(userInfo?.id || socket.userId || 'partner');
-
-      if (!roomData) {
-        // If room does not exist yet (e.g. partner entered code first), create placeholder room
-        roomData = {
-          roomCode: code,
-          gameType: 'island3d',
-          host: null,
-          partner: {
-            id: myId,
-            name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
-            avatar: userInfo?.avatar || '',
-            color: userInfo?.color || '#ec4899',
-            socketId: socket.id
-          },
-          state: {
-            crystalsCollected: 0,
-            dualPadsActive: false,
-            bridgeUnlocked: false,
-            currentQuestionIdx: 0,
-            questStep: 1
-          },
-          createdAt: Date.now()
-        };
-        ephemeralCoupleRooms.set(code, roomData);
-        socket.coupleRoomCode = code;
-        socket.coupleRole = 'partner';
-        socket.join(`couple_room_${code}`);
-        const res = { success: true, roomCode: code, roomData, role: 'partner', waitingForHost: true };
-        if (typeof callback === 'function') callback(res);
-        return;
-      }
-
-      if (roomData.host && (roomData.host.socketId === socket.id || (roomData.host.id === myId && !io.sockets.sockets.get(roomData.host.socketId)?.connected))) {
-        roomData.host.socketId = socket.id;
-        socket.coupleRoomCode = code;
-        socket.coupleRole = 'host';
-        socket.join(`couple_room_${code}`);
-        if (typeof callback === 'function') callback({ success: true, roomCode: code, roomData, role: 'host' });
-        return;
-      }
-
-      roomData.partner = {
-        id: myId,
-        name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
-        avatar: userInfo?.avatar || '',
-        color: userInfo?.color || '#ec4899',
-        socketId: socket.id
-      };
-
-      socket.coupleRoomCode = code;
-      socket.coupleRole = 'partner';
-      socket.join(`couple_room_${code}`);
-
-      const response = { success: true, roomCode: code, roomData, role: 'partner' };
-      if (typeof callback === 'function') callback(response);
-
-      // Notify all players in room that couple session is ready
-      io.to(`couple_room_${code}`).emit('couple_room_ready', {
-        roomCode: code,
-        gameType: roomData.gameType,
-        host: roomData.host,
-        partner: roomData.partner,
-        state: roomData.state
-      });
-    } catch (e) {
-      if (typeof callback === 'function') callback({ success: false, message: e.message });
-    }
-  });
-
-  socket.on('couple_player_sync', ({ roomCode, playerState }) => {
-    if (!roomCode) return;
-    const code = String(roomCode).trim().toUpperCase();
-    socket.to(`couple_room_${code}`).emit('couple_player_updated', {
-      senderRole: socket.coupleRole,
-      playerState
-    });
-  });
-
-  socket.on('couple_action_sync', ({ roomCode, actionType, payload }) => {
-    if (!roomCode) return;
-    const code = String(roomCode).trim().toUpperCase();
-    const roomData = ephemeralCoupleRooms.get(code);
-    if (roomData && roomData.state && payload && payload.updateState) {
-      Object.assign(roomData.state, payload.updateState);
-    }
-    socket.to(`couple_room_${code}`).emit('couple_action_received', {
-      senderRole: socket.coupleRole,
-      actionType,
-      payload
-    });
-  });
-
-  socket.on('couple_room_leave', ({ roomCode }) => {
-    if (!roomCode) return;
-    const code = String(roomCode).trim().toUpperCase();
-    socket.leave(`couple_room_${code}`);
-    socket.to(`couple_room_${code}`).emit('couple_partner_left', { role: socket.coupleRole });
-    if (socket.coupleRoomCode === code) {
-      socket.coupleRoomCode = null;
-      socket.coupleRole = null;
-    }
-    const roomSet = io.sockets.adapter.rooms.get(`couple_room_${code}`);
-    if (!roomSet || roomSet.size === 0) {
-      ephemeralCoupleRooms.delete(code);
-    }
-  });
-
-  // =========================================================================
-  // SHARED MULTIPLAYER ISLAND WORLD (ALL EXPLORERS VISIBLE IN REAL TIME)
-  // =========================================================================
-  socket.on('island_world_join', ({ user, roomCode, role }) => {
-    try {
-      socket.join('couple_island_world');
-      socket.islandUser = {
-        socketId: socket.id,
-        userId: String(user?.id || user?._id || socket.userId || socket.id),
-        name: String(user?.name || user?.displayName || user?.username || 'Explorer').slice(0, 30),
-        avatar: user?.avatar || '',
-        roomCode: String(roomCode || '').trim().toUpperCase(),
-        role: role || 'host',
-        x: role === 'partner' ? 2 : -2,
-        y: 3.0,
-        z: 0,
-        rot: 0,
-        isMoving: false,
-        lastSeen: Date.now()
-      };
-      activeIslandExplorers.set(socket.id, socket.islandUser);
-
-      // Return all currently active players on the island
-      const currentPlayers = Array.from(activeIslandExplorers.values()).filter(p => p.socketId !== socket.id);
-      socket.emit('island_world_players', currentPlayers);
-
-      // Broadcast new player arrival to all other players on the island
-      socket.to('couple_island_world').emit('island_player_joined', socket.islandUser);
-    } catch (e) {
-      console.warn('island_world_join error:', e.message);
-    }
-  });
-
-  socket.on('island_player_sync', ({ playerState }) => {
-    if (!socket.islandUser || !playerState) return;
-    socket.islandUser.x = playerState.x;
-    socket.islandUser.y = playerState.y;
-    socket.islandUser.z = playerState.z;
-    socket.islandUser.rot = playerState.rot;
-    socket.islandUser.isMoving = playerState.isMoving;
-    socket.islandUser.lastSeen = Date.now();
-
-    // Broadcast 3D position to everyone on the island
-    socket.to('couple_island_world').emit('island_player_moved', {
-      socketId: socket.id,
-      userId: socket.islandUser.userId,
-      roomCode: socket.islandUser.roomCode,
-      playerState
-    });
-  });
-
-  socket.on('island_world_leave', () => {
-    if (activeIslandExplorers.has(socket.id)) {
-      activeIslandExplorers.delete(socket.id);
-      socket.leave('couple_island_world');
-      socket.to('couple_island_world').emit('island_player_left', {
-        socketId: socket.id,
-        userId: socket.islandUser?.userId
-      });
-      socket.islandUser = null;
-    }
-  });
+  // Couple Lobbies, Couple Rooms & Shared Island World moved to ./chat/coupleZoneSocket.js
 
   // Disconnect
   socket.on('disconnect', () => {
-    if (activeIslandExplorers.has(socket.id)) {
-      activeIslandExplorers.delete(socket.id);
-      socket.to('couple_island_world').emit('island_player_left', {
-        socketId: socket.id,
-        userId: socket.islandUser?.userId
-      });
-      socket.islandUser = null;
-    }
-    if (socket.coupleLobbyCode) {
-      const lCode = socket.coupleLobbyCode;
-      const lobby = ephemeralCoupleLobbies.get(lCode);
-      if (lobby) {
-        if (lobby.partner?.socketId === socket.id) {
-          lobby.partner = null;
-          lobby.activeGame = null;
-          io.to(`couple_lobby_${lCode}`).emit('couple_lobby_partner_disconnected', { role: 'partner' });
-        } else if (lobby.host?.socketId === socket.id) {
-          io.to(`couple_lobby_${lCode}`).emit('couple_lobby_partner_disconnected', { role: 'host' });
-          ephemeralCoupleLobbies.delete(lCode);
-        }
-      }
-      socket.coupleLobbyCode = null;
-      socket.coupleLobbyRole = null;
-    }
-    if (socket.coupleRoomCode) {
-      const code = socket.coupleRoomCode;
-      io.to(`couple_room_${code}`).emit('couple_partner_left', { role: socket.coupleRole });
-      const roomSet = io.sockets.adapter.rooms.get(`couple_room_${code}`);
-      if (!roomSet || roomSet.size === 0) {
-        ephemeralCoupleRooms.delete(code);
-      }
-    }
+    cleanupCallDisconnect(io, socket);
+    cleanupCoupleZoneDisconnect(io, socket);
     if (socket.gameVoiceChatId && socket.gameVoiceUserId) {
       io.to(`game_voice_${socket.gameVoiceChatId}`).emit('game_voice_peer_left', { userId: socket.gameVoiceUserId });
     }

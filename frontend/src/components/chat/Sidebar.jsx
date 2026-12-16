@@ -17,9 +17,9 @@ import { lazyWithRetry, scheduleIdlePreload } from '../../utils/lazyRetry';
 // Core Sidebar Modals imported directly for 100% offline availability
 import ReferEarnModal from './ReferEarnModal';
 import SparksWalletModal from './SparksWalletModal';
-import PulseZoneModal from '../zone/PulseZoneModal';
 
 // Code-Splitting: Lazy load remaining heavy modals with automatic retry & reload resilience
+const PulseZoneModal = lazyWithRetry(() => import('../zone/PulseZoneModal'));
 const CreateGroupModal = lazyWithRetry(() => import('./CreateGroupModal'));
 const SettingsModal = lazyWithRetry(() => import('../profile/SettingsModal'));
 const AdminDashboardModal = lazyWithRetry(() => import('../admin/AdminDashboardModal'));
@@ -4770,10 +4770,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           </div>
         ) : activeTab === 'game' ? (
           /* GAME TAB (Inline Pulse Zone) */
-          <PulseZoneModal
-            inlineMode={true}
-            onClose={() => setActiveTab('chats')}
-          />
+          <React.Suspense fallback={null}>
+            <PulseZoneModal
+              inlineMode={true}
+              onClose={() => setActiveTab('chats')}
+            />
+          </React.Suspense>
 
         ) : activeTab === 'synced' ? (
           /* SYNCED FRIENDS TAB */
@@ -4839,6 +4841,129 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         ) : (
           /* CHATS TAB */
           <div>
+            {/* Solo User Viral Launchpad — shown ONLY when 0 conversations & not searching */}
+            {recentChats.length === 0 && !searchQuery.trim() && (
+              <div style={{
+                margin: '0.65rem 0.75rem 0.5rem 0.75rem',
+                padding: '0.95rem',
+                borderRadius: '18px',
+                background: 'linear-gradient(155deg, color-mix(in srgb, var(--accent) 14%, var(--bg-card)), var(--bg-card))',
+                border: '1px solid color-mix(in srgb, var(--accent) 28%, var(--border))',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '9px'
+              }}>
+                <div style={{ textAlign: 'left' }}>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                    ⚡ Your Private Circle Awaits
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
+                    Search <strong style={{ color: 'var(--text-main)' }}>@username</strong> above or launch in 1 tap:
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shareUrl = `${window.location.origin}/u/${encodeURIComponent(user?.username || 'pulse')}`;
+                    const text = `Join me on PulseChat (E2EE private chats, AR Snaps & 3D Couple Island)! Add me @${user?.username || 'pulse'}: ${shareUrl}`;
+                    if (navigator.share) {
+                      navigator.share({ title: 'Join me on PulseChat', text, url: shareUrl }).catch(() => {});
+                    } else {
+                      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    color: '#fff',
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <span>💚 Invite Partner / Bestie on WhatsApp</span>
+                  <span>↗</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const askUrl = `${window.location.origin}/ask/${encodeURIComponent(user?.username || 'pulse')}`;
+                    navigator.clipboard?.writeText(askUrl).catch(() => {});
+                    const labelEl = e.currentTarget.querySelector('[data-copy-label]');
+                    if (labelEl) {
+                      const prev = labelEl.textContent;
+                      labelEl.textContent = '✓ Copied!';
+                      setTimeout(() => { if (labelEl) labelEl.textContent = prev; }, 1800);
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    border: '1px solid rgba(236, 72, 153, 0.35)',
+                    background: 'rgba(236, 72, 153, 0.14)',
+                    color: 'var(--text-main)',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <span>🔥 Copy Anonymous /ask Link for IG</span>
+                  <span data-copy-label style={{ color: '#f472b6', fontSize: '0.74rem', fontWeight: 800 }}>Copy</span>
+                </button>
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('game')}
+                    style={{
+                      flex: 1,
+                      padding: '9px 10px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--border)',
+                      background: 'var(--hover-bg)',
+                      color: 'var(--text-main)',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    🎮 3D Games
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSnapCameraModal(true)}
+                    style={{
+                      flex: 1,
+                      padding: '9px 10px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--border)',
+                      background: 'var(--hover-bg)',
+                      color: 'var(--text-main)',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    📸 AR Snap
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Recent Conversations */}
             {sortedRecentChats.length > 0 && (
               <>
@@ -4923,13 +5048,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               </>
             )}
 
-            {/* Empty state — only if truly no data at all */}
-            {recentChats.length === 0 && contactsNotInRecent.length === 0 && (
-              <div style={{ textAlign: 'center', padding: '3rem 1.5rem', color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-                <p style={{ margin: 0 }}>No conversations yet.</p>
-                <p style={{ fontSize: '0.82rem', marginTop: '0.4rem' }}>Type @username above to start messaging!</p>
-              </div>
-            )}
+            {/* Empty state fallback — Launchpad above handles 0-chat UX */}
           </div>
         )}
       </div>

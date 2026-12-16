@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import { AuthContext } from './AuthContext';
 import { BACKEND_URL } from '../utils/config';
 import { subscribeUserToPush, showPushNotification } from '../utils/notifications';
-import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateCachedMessageStatus } from '../utils/offlineStorage';
+import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateCachedMessageStatus, removeCachedMessages } from '../utils/offlineStorage';
 import { saveMessagesToLocalDb, parseChatParticipants, getCanonicalChatId } from '../utils/localDatabase';
 import { getOrInitDeviceIdentity, ensureDeviceIdentityRegistered, decryptMessageIfNeeded } from '../utils/e2eeCrypto';
 import { cacheIncomingMessageMedia } from '../utils/mediaCache';
@@ -542,25 +542,7 @@ export function SocketProvider({ children }) {
           if (data?.chatId) {
             const targetIds = [data.messageId, data.messageMongoId, data.clientTempId].filter(Boolean).map(String);
             if (targetIds.length > 0) {
-              const keys = [`pulsechat_msgs_${data.chatId}`];
-              if (data.chatId.includes('_')) {
-                const parts = data.chatId.split('_');
-                keys.push(`pulsechat_msgs_${parts[1]}_${parts[0]}`);
-              }
-              keys.forEach(k => {
-                const raw = localStorage.getItem(k);
-                if (raw) {
-                  const msgs = JSON.parse(raw);
-                  if (Array.isArray(msgs)) {
-                    const updated = msgs.filter(m =>
-                      !targetIds.includes(String(m.id)) &&
-                      !targetIds.includes(String(m._id)) &&
-                      (!m.clientTempId || !targetIds.includes(String(m.clientTempId)))
-                    );
-                    localStorage.setItem(k, JSON.stringify(updated));
-                  }
-                }
-              });
+              removeCachedMessages(data.chatId, targetIds);
             }
           }
         } catch (e) {}

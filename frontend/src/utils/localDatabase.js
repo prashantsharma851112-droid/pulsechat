@@ -838,16 +838,12 @@ export async function restoreFullDeviceBackup(fileContent, currentUser = null, p
       tx.onerror = (e) => reject(tx.error || e || new Error('IndexedDB transaction error'));
     });
 
-    // Populate per-chat localStorage cache ONLY AFTER atomic tx.oncomplete
-    chatBuckets.forEach((cMsgs, cId) => {
+    // Clear any stale legacy localStorage message caches; UI reads cleanly from IndexedDB + in-memory cache
+    chatBuckets.forEach((_, cId) => {
       try {
-        const sorted = cMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-        localStorage.setItem(`pulsechat_msgs_${cId}`, JSON.stringify(sorted.slice(-250)));
+        localStorage.removeItem(`pulsechat_msgs_${cId}`);
         if (cId.includes('_')) {
-          const canonical = cId.split('_').sort().join('_');
-          if (canonical !== cId) {
-            localStorage.setItem(`pulsechat_msgs_${canonical}`, JSON.stringify(sorted.slice(-250)));
-          }
+          localStorage.removeItem(`pulsechat_msgs_${cId.split('_').sort().join('_')}`);
         }
       } catch (_) {}
     });

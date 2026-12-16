@@ -756,34 +756,38 @@ router.put('/:chatId/read', authMiddleware, async (req, res) => {
         io.to(otherId).emit('chat_read_update', readPayload);
       }
 
-      // Delete read messages from MongoDB ONLY after recipient has seen/read them (Blue Tick confirmed)
-      try {
-        const candidateChatIds = [req.params.chatId, canonicalChatId].filter(Boolean);
-        const readerVariants = Array.from(new Set([
-          req.user.id,
-          req.user._id ? String(req.user._id) : null,
-          req.user.username
-        ].filter(Boolean)));
+      // Delete read messages from MongoDB ONLY for 1-on-1 chats after recipient reads them
+      // (Group chats retain queued encrypted messages until 24h TTL so offline members can still sync)
+      const isGroupChatId = String(req.params.chatId || '').startsWith('group_');
+      if (!isGroupChatId) {
+        try {
+          const candidateChatIds = [req.params.chatId, canonicalChatId].filter(Boolean);
+          const readerVariants = Array.from(new Set([
+            req.user.id,
+            req.user._id ? String(req.user._id) : null,
+            req.user.username
+          ].filter(Boolean)));
 
-        const deleteFilter = {
-          $or: [
-            { chatId: { $in: candidateChatIds } },
-            { receiverId: { $in: readerVariants } }
-          ],
-          senderId: { $nin: readerVariants }
-        };
-        const docsToDelete = await Message.find(deleteFilter)
-          .select('mediaUrl audioUrl mediaUrls')
-          .lean();
+          const deleteFilter = {
+            $or: [
+              { chatId: { $in: candidateChatIds } },
+              { receiverId: { $in: readerVariants } }
+            ],
+            senderId: { $nin: readerVariants }
+          };
+          const docsToDelete = await Message.find(deleteFilter)
+            .select('mediaUrl audioUrl mediaUrls')
+            .lean();
 
-        await Message.deleteMany(deleteFilter);
-        if (docsToDelete.length > 0) {
-          const { purgeOrphanedMediaFromDocs } = require('../utils/mediaCleanup');
-          setImmediate(() => {
-            purgeOrphanedMediaFromDocs(docsToDelete).catch(() => {});
-          });
-        }
-      } catch (e) {}
+          await Message.deleteMany(deleteFilter);
+          if (docsToDelete.length > 0) {
+            const { purgeOrphanedMediaFromDocs } = require('../utils/mediaCleanup');
+            setImmediate(() => {
+              purgeOrphanedMediaFromDocs(docsToDelete).catch(() => {});
+            });
+          }
+        } catch (e) {}
+      }
     }
     res.json({ success: true, ghostMode: false });
   } catch (err) {

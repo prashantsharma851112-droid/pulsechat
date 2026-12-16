@@ -683,6 +683,66 @@ export function filterValidMessageIds(ids) {
   return ids.filter(isValidMessageId).map(id => String(id).trim());
 }
 
+// Pure-IndexedDB message history cache with fast bounded in-memory LRU map (0 synchronous localStorage bloat)
+const IN_MEMORY_CHAT_CACHE = new Map();
+const MAX_IN_MEMORY_CHATS = 45;
+
+function setInMemoryChatMessages(canonicalKey, msgs) {
+  if (!canonicalKey || !Array.isArray(msgs)) return;
+  if (IN_MEMORY_CHAT_CACHE.has(canonicalKey)) {
+    IN_MEMORY_CHAT_CACHE.delete(canonicalKey);
+  }
+  IN_MEMORY_CHAT_CACHE.set(canonicalKey, msgs);
+  if (IN_MEMORY_CHAT_CACHE.size > MAX_IN_MEMORY_CHATS) {
+    const oldestKey = IN_MEMORY_CHAT_CACHE.keys().next().value;
+    if (oldestKey) IN_MEMORY_CHAT_CACHE.delete(oldestKey);
+  }
+}
+
+function getCanonicalCacheKey(chatId) {
+  return getCanonicalChatId(chatId) || String(chatId || '').trim();
+}
+
+function migrateLegacyLocalStorageMessages(chatId) {
+  if (typeof window === 'undefined' || !chatId) return [];
+  const candidateKeys = getChatStorageKeys(chatId);
+  let migrated = null;
+  for (const k of candidateKeys) {
+    const lsKey = `${STORAGE_KEYS.MESSAGES_PREFIX}${k}`;
+    try {
+      const raw = localStorage.getItem(lsKey);
+      if (raw) {
+        if (!migrated) {
+          const parsed = safeParse(raw, null);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            migrated = parsed;
+          }
+        }
+        localStorage.removeItem(lsKey);
+      }
+    } catch (_) {}
+  }
+  if (migrated && migrated.length > 0) {
+    const cKey = getCanonicalCacheKey(chatId);
+    setInMemoryChatMessages(cKey, migrated);
+    saveMessagesToLocalDb(cKey, migrated).catch(() => {});
+    return migrated;
+  }
+  return [];
+}
+
+export function clearLegacyMessageLocalStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys = Object.keys(localStorage);
+    for (const k of keys) {
+      if (k.startsWith(STORAGE_KEYS.MESSAGES_PREFIX)) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch (_) {}
+}
+
 // message history cache
 export function getDeletedForMeIds(userId) {
   if (typeof window === 'undefined' || !userId) return new Set();
@@ -705,17 +765,10 @@ export function addDeletedForMeId(userId, messageId) {
 
 export function getCachedMessages(chatId, userId = null) {
   if (typeof window === 'undefined' || !chatId) return [];
-  const candidateKeys = getChatStorageKeys(chatId);
-  let msgs = null;
-  for (const k of candidateKeys) {
-    const raw = localStorage.getItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${k}`);
-    if (raw) {
-      const parsed = safeParse(raw, null);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        msgs = parsed;
-        break;
-      }
-    }
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  let msgs = IN_MEMORY_CHAT_CACHE.get(canonicalKey);
+  if (!Array.isArray(msgs)) {
+    msgs = migrateLegacyLocalStorageMessages(chatId);
   }
   if (!Array.isArray(msgs)) msgs = [];
   if (userId) {
@@ -736,88 +789,77 @@ export function getCachedMessages(chatId, userId = null) {
 
 export function setCachedMessages(chatId, messages) {
   if (typeof window === 'undefined' || !chatId || !Array.isArray(messages)) return;
-  const targetKeys = getChatStorageKeys(chatId);
+  const canonicalKey = getCanonicalCacheKey(chatId);
 
-  // 1. Instant sync localStorage for 0ms initial load
-  for (const cId of targetKeys) {
-    try {
-      const trimmed = messages.slice(-250);
-      localStorage.setItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`, JSON.stringify(trimmed));
-    } catch (e) {
-      try {
-        const trimmed = messages.slice(-100);
-        localStorage.setItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`, JSON.stringify(trimmed));
-      } catch (err) {
-        console.warn('LocalStorage error setting messages', err);
-      }
-    }
-  }
+  // 1. Instant in-memory RAM cache (zero synchronous localStorage stringify blocking)
+  setInMemoryChatMessages(canonicalKey, messages.slice(-250));
 
-  // 2. Asynchronous local-first IndexedDB storage for unlimited history (thousands of messages)
-  for (const cId of targetKeys) {
-    try {
-      saveMessagesToLocalDb(cId, messages);
-    } catch (_) {}
-  }
+  // 2. Clean any stale legacy localStorage copies & persist authoritatively in IndexedDB
+  try {
+    saveMessagesToLocalDb(canonicalKey, messages).catch(() => {});
+  } catch (_) {}
 }
 
 export function clearCachedMessages(chatId) {
   if (!chatId) return;
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  IN_MEMORY_CHAT_CACHE.delete(canonicalKey);
   const targetKeys = getChatStorageKeys(chatId);
   for (const cId of targetKeys) {
+    IN_MEMORY_CHAT_CACHE.delete(cId);
     try {
       localStorage.removeItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`);
     } catch (e) {}
-    clearChatFromLocalDb(cId);
   }
+  clearChatFromLocalDb(canonicalKey);
 }
 
 export async function getCachedMessagesFromLocalDb(chatId, limit = 100, beforeTimestamp = null) {
-  return getMessagesFromLocalDb(chatId, limit, beforeTimestamp);
+  const res = await getMessagesFromLocalDb(chatId, limit, beforeTimestamp);
+  if (!beforeTimestamp && Array.isArray(res) && res.length > 0) {
+    const canonicalKey = getCanonicalCacheKey(chatId);
+    const existing = IN_MEMORY_CHAT_CACHE.get(canonicalKey);
+    if (!Array.isArray(existing) || existing.length < res.length) {
+      setInMemoryChatMessages(canonicalKey, res.slice(-250));
+    }
+  }
+  return res;
 }
 
 export function appendCachedMessage(chatId, message) {
   if (!chatId || !message) return;
-  const targetKeys = getChatStorageKeys(chatId);
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  const msgs = getCachedMessages(canonicalKey);
+  const targetId = message.id || message.clientTempId;
+  const targetTempId = message.clientTempId || message.tempId;
 
-  for (const cId of targetKeys) {
-    const msgs = getCachedMessages(cId);
-    const targetId = message.id || message.clientTempId;
-    const targetTempId = message.clientTempId || message.tempId;
+  const existingIdx = msgs.findIndex(m =>
+    (targetId && (m.id === targetId || m._id === targetId)) ||
+    (targetTempId && (m.clientTempId === targetTempId || m.tempId === targetTempId || m.id === targetTempId)) ||
+    (m.clientTempId && targetId && m.clientTempId === targetId)
+  );
 
-    const existingIdx = msgs.findIndex(m =>
-      (targetId && (m.id === targetId || m._id === targetId)) ||
-      (targetTempId && (m.clientTempId === targetTempId || m.tempId === targetTempId || m.id === targetTempId)) ||
-      (m.clientTempId && targetId && m.clientTempId === targetId)
-    );
-
-    if (existingIdx !== -1) {
-      const existing = msgs[existingIdx];
-      const updatedMsg = {
-        ...existing,
-        ...message,
-        content: message.content || existing.content || '',
-        _decrypted: message._decrypted || existing._decrypted || false
-      };
-      const nextMsgs = [...msgs];
-      nextMsgs[existingIdx] = updatedMsg;
-      try {
-        localStorage.setItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`, JSON.stringify(nextMsgs.slice(-250)));
-      } catch (e) {}
-      continue;
-    }
-
+  if (existingIdx !== -1) {
+    const existing = msgs[existingIdx];
+    const updatedMsg = {
+      ...existing,
+      ...message,
+      content: message.content || existing.content || '',
+      _decrypted: message._decrypted || existing._decrypted || false
+    };
+    const nextMsgs = [...msgs];
+    nextMsgs[existingIdx] = updatedMsg;
+    setInMemoryChatMessages(canonicalKey, nextMsgs.slice(-250));
+  } else {
     const nextMsgs = [...msgs, message].sort((a, b) =>
       new Date(a.timestamp || a.createdAt || 0) - new Date(b.timestamp || b.createdAt || 0)
     );
-    try {
-      localStorage.setItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`, JSON.stringify(nextMsgs.slice(-250)));
-    } catch (e) {}
+    setInMemoryChatMessages(canonicalKey, nextMsgs.slice(-250));
   }
 
-  // Also persist to IndexedDB asynchronously
+  // Persist directly to IndexedDB once
   try {
-    saveMessagesToLocalDb(chatId, [message]).catch(() => {});
+    saveMessagesToLocalDb(canonicalKey, [message]).catch(() => {});
   } catch (_) {}
 }
 
@@ -825,11 +867,9 @@ export function updateCachedMessageStatus(chatId, messageIdOrTempId, updates) {
   if (!chatId || !messageIdOrTempId || !updates) return;
   const targetId = String(messageIdOrTempId).trim();
   if (!isValidMessageId(targetId)) return;
-  const targetKeys = getChatStorageKeys(chatId);
-
-  for (const cId of targetKeys) {
-    const msgs = getCachedMessages(cId);
-    if (!Array.isArray(msgs) || msgs.length === 0) continue;
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  const msgs = getCachedMessages(canonicalKey);
+  if (Array.isArray(msgs) && msgs.length > 0) {
     let changed = false;
     const updated = msgs.map(m => {
       const isMatch = Boolean(
@@ -848,65 +888,56 @@ export function updateCachedMessageStatus(chatId, messageIdOrTempId, updates) {
       return m;
     });
     if (changed) {
-      setCachedMessages(cId, updated);
-      if (updates) {
-        try {
-          const updateObj = typeof updates === 'string' ? { status: updates } : updates;
-          updateMessageInLocalDb(targetId, updateObj);
-        } catch (_) {}
-      }
+      setInMemoryChatMessages(canonicalKey, updated.slice(-250));
     }
   }
+  try {
+    const updateObj = typeof updates === 'string' ? { status: updates } : updates;
+    updateMessageInLocalDb(targetId, updateObj);
+  } catch (_) {}
 }
 
 export function markAllCachedMessagesRead(chatId, myUserId) {
   if (!chatId) return;
-  const targetKeys = getChatStorageKeys(chatId);
-  const userObj = getCachedUser();
-  const myVars = new Set([myUserId, userObj?.id, userObj?._id, userObj?.username].filter(Boolean).map(String));
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  const msgs = getCachedMessages(canonicalKey);
+  if (!Array.isArray(msgs) || msgs.length === 0) return;
 
-  for (const cId of targetKeys) {
-    const msgs = getCachedMessages(cId);
-    if (!Array.isArray(msgs) || msgs.length === 0) continue;
-    let changed = false;
-    const updated = msgs.map(m => {
-      const isSentByMe = myVars.has(String(m.senderId));
-      if (isSentByMe && m.status !== 'read') {
-        changed = true;
-        return { ...m, status: 'read' };
-      }
-      if (!isSentByMe && m.status !== 'read') {
-        changed = true;
-        return { ...m, status: 'read' };
-      }
-      return m;
-    });
-    if (changed) {
-      setCachedMessages(cId, updated);
+  const changedMsgs = [];
+  const updated = msgs.map(m => {
+    if (m.status !== 'read') {
+      const next = { ...m, status: 'read' };
+      changedMsgs.push(next);
+      return next;
     }
+    return m;
+  });
+  if (changedMsgs.length > 0) {
+    setInMemoryChatMessages(canonicalKey, updated.slice(-250));
+    saveMessagesToLocalDb(canonicalKey, changedMsgs).catch(() => {});
   }
 }
 
 export function markAllCachedMessagesDelivered(chatId, myUserId) {
   if (!chatId) return;
-  const targetKeys = getChatStorageKeys(chatId);
+  const canonicalKey = getCanonicalCacheKey(chatId);
   const userObj = getCachedUser();
   const myVars = new Set([myUserId, userObj?.id, userObj?._id, userObj?.username].filter(Boolean).map(String));
+  const msgs = getCachedMessages(canonicalKey);
+  if (!Array.isArray(msgs) || msgs.length === 0) return;
 
-  for (const cId of targetKeys) {
-    const msgs = getCachedMessages(cId);
-    if (!Array.isArray(msgs) || msgs.length === 0) continue;
-    let changed = false;
-    const updated = msgs.map(m => {
-      if (myVars.has(String(m.senderId)) && m.status === 'sent') {
-        changed = true;
-        return { ...m, status: 'delivered' };
-      }
-      return m;
-    });
-    if (changed) {
-      setCachedMessages(cId, updated);
+  const changedMsgs = [];
+  const updated = msgs.map(m => {
+    if (myVars.has(String(m.senderId)) && m.status === 'sent') {
+      const next = { ...m, status: 'delivered' };
+      changedMsgs.push(next);
+      return next;
     }
+    return m;
+  });
+  if (changedMsgs.length > 0) {
+    setInMemoryChatMessages(canonicalKey, updated.slice(-250));
+    saveMessagesToLocalDb(canonicalKey, changedMsgs).catch(() => {});
   }
 }
 
@@ -915,9 +946,9 @@ export function removeCachedMessages(chatId, messageIds, userId = null) {
   const validIds = filterValidMessageIds(messageIds);
   if (validIds.length === 0) return;
   const idsSet = new Set(validIds);
-  const targetKeys = getChatStorageKeys(chatId);
-  for (const cId of targetKeys) {
-    const msgs = getCachedMessages(cId);
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  const msgs = getCachedMessages(canonicalKey);
+  if (Array.isArray(msgs) && msgs.length > 0) {
     const filtered = msgs.filter(m => {
       const isMatch = Boolean(
         (m.id && idsSet.has(String(m.id).trim())) ||
@@ -926,11 +957,11 @@ export function removeCachedMessages(chatId, messageIds, userId = null) {
       );
       return !isMatch;
     });
-    try {
-      localStorage.setItem(`${STORAGE_KEYS.MESSAGES_PREFIX}${cId}`, JSON.stringify(filtered.slice(-250)));
-      deleteMessagesFromLocalDb(validIds);
-    } catch (e) {}
+    setInMemoryChatMessages(canonicalKey, filtered.slice(-250));
   }
+  try {
+    deleteMessagesFromLocalDb(validIds);
+  } catch (e) {}
   if (userId) {
     validIds.forEach(id => addDeletedForMeId(userId, id));
   }
@@ -941,7 +972,8 @@ export function markCachedMessagesDeleted(chatId, messageIds) {
   const validIds = filterValidMessageIds(messageIds);
   if (validIds.length === 0) return;
   const idsSet = new Set(validIds);
-  const msgs = getCachedMessages(chatId);
+  const canonicalKey = getCanonicalCacheKey(chatId);
+  const msgs = getCachedMessages(canonicalKey);
   let changed = false;
   const updated = msgs.map(m => {
     const isMatch = Boolean(
@@ -956,7 +988,7 @@ export function markCachedMessagesDeleted(chatId, messageIds) {
     return m;
   });
   if (changed) {
-    setCachedMessages(chatId, updated);
+    setInMemoryChatMessages(canonicalKey, updated.slice(-250));
   }
   validIds.forEach(id => {
     updateMessageInLocalDb(id, { type: 'deleted', content: 'This message was deleted', mediaUrl: null, audioUrl: null, pollData: null });

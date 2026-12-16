@@ -673,6 +673,87 @@ export async function ensureDeviceIdentityRegistered(userId, token, apiBaseUrl =
   return p;
 }
 
+function extractValidEcDevices(devices = []) {
+  const validDevices = [];
+  const seenIds = new Set();
+  for (const dev of devices) {
+    if (!dev || dev.revoked || dev.isRevoked) continue;
+    const devId = dev.device_id || dev.deviceId;
+    if (!devId || seenIds.has(devId)) continue;
+    const keyObj = dev.keys || dev.publicKey;
+    let pubJwk = null;
+    if (keyObj && keyObj.kty === 'EC') {
+      pubJwk = keyObj;
+    } else if (keyObj && typeof keyObj === 'object') {
+      for (const [, v] of Object.entries(keyObj)) {
+        if (v && typeof v === 'object' && v.kty === 'EC') {
+          pubJwk = v;
+          break;
+        }
+      }
+    }
+    if (pubJwk) {
+      seenIds.add(devId);
+      validDevices.push({ deviceId: devId, publicKeyJwk: pubJwk });
+    }
+  }
+  return validDevices;
+}
+
+/**
+ * Fetches all active E2EE device public keys for a list of group members via batch /api/keys/query.
+ */
+export async function fetchGroupMemberDeviceKeys(memberIds = [], token, apiBaseUrl = '', bypassCache = false) {
+  const cleanIds = Array.from(new Set((memberIds || []).map(m => String(m?.id || m?._id || m || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return { error: 'NO_GROUP_MEMBERS', devices: [] };
+
+  const cacheKey = `group_keys_${cleanIds.slice().sort().join(',')}`;
+  if (!bypassCache) {
+    const cached = peerDeviceKeyCache.get(cacheKey);
+    if (cached && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+      return cached.result || cached;
+    }
+  }
+
+  try {
+    const backendUrl = apiBaseUrl || (typeof window !== 'undefined' ? (window.__BACKEND_URL__ || '') : '');
+    const res = await fetch(`${backendUrl}/api/keys/query`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ userIds: cleanIds })
+    });
+    if (!res.ok) {
+      return { error: 'GROUP_KEY_FETCH_FAILED', status: res.status, devices: [] };
+    }
+    const data = await res.json();
+    const deviceKeysMap = data?.device_keys || {};
+    const allRawDevices = [];
+    for (const uid of Object.keys(deviceKeysMap)) {
+      const devDict = deviceKeysMap[uid] || {};
+      allRawDevices.push(...Object.values(devDict));
+    }
+    const validDevices = extractValidEcDevices(allRawDevices);
+    if (validDevices.length > 0) {
+      const primary = validDevices[0];
+      const result = {
+        deviceId: primary.deviceId,
+        publicKeyJwk: primary.publicKeyJwk,
+        devices: validDevices,
+        deviceKeysByUser: deviceKeysMap
+      };
+      peerDeviceKeyCache.set(cacheKey, { result, expiresAt: Date.now() + 2 * 60 * 1000 });
+      return result;
+    }
+    return { error: 'NO_ACTIVE_KEYS', status: 200, devices: [] };
+  } catch (err) {
+    console.warn('Failed to fetch group member device keys:', err);
+    return { error: 'NETWORK_ERROR', status: 0, devices: [] };
+  }
+}
+
 /**
  * Fetches the peer's active device public key for E2EE session establishment
  */
@@ -698,29 +779,7 @@ export async function fetchPeerDevicePublicKey(peerId, token, apiBaseUrl = '', b
 
     if (res.ok) {
       const data = await res.json();
-      const devices = data.devices || [];
-      const validDevices = [];
-      for (const dev of devices) {
-        if (!dev || dev.revoked || dev.isRevoked) continue;
-        const keyObj = dev.keys || dev.publicKey;
-        let pubJwk = null;
-        if (keyObj && keyObj.kty === 'EC') {
-          pubJwk = keyObj;
-        } else if (keyObj && typeof keyObj === 'object') {
-          for (const [k, v] of Object.entries(keyObj)) {
-            if (v && typeof v === 'object' && v.kty === 'EC') {
-              pubJwk = v;
-              break;
-            }
-          }
-        }
-        if (pubJwk) {
-          validDevices.push({
-            deviceId: dev.device_id || dev.deviceId,
-            publicKeyJwk: pubJwk
-          });
-        }
-      }
+      const validDevices = extractValidEcDevices(data.devices || []);
       if (validDevices.length > 0) {
         const primary = validDevices[0];
         const result = {
@@ -787,6 +846,7 @@ export async function decryptMessageIfNeeded(msg, privateKey, myDeviceId = '') {
         pollData: decrypted.pollData !== undefined ? decrypted.pollData : msg.pollData,
         giftData: decrypted.giftData !== undefined ? decrypted.giftData : msg.giftData,
         storyReply: decrypted.storyReply !== undefined ? decrypted.storyReply : msg.storyReply,
+        duoPrompt: decrypted.duoPrompt !== undefined ? decrypted.duoPrompt : msg.duoPrompt,
         _decrypted: true
       };
     } else if (typeof decrypted === 'string') {

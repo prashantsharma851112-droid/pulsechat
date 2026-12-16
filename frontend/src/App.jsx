@@ -115,7 +115,15 @@ class ErrorBoundary extends React.Component {
 }
 
 export default function App() {
-  const { user, token, loading, updateUserProfile } = useContext(AuthContext);
+  const { user, token, loading, login, updateUserProfile } = useContext(AuthContext);
+  const [guestNickname, setGuestNickname] = useState('');
+  const [guestLoading, setGuestLoading] = useState(false);
+  const [guestError, setGuestError] = useState('');
+  const pendingInviteRoom = (() => {
+    if (typeof window === 'undefined') return '';
+    const p = new URLSearchParams(window.location.search);
+    return (p.get('coupleRoom') || p.get('watchRoom') || p.get('joinGame') || p.get('room') || '').trim().toUpperCase();
+  })();
   const { socket, lastNotification } = useContext(SocketContext);
   const [isRegisterView, setIsRegisterView] = useState(true);
   const [activeChat, setActiveChat] = useState(null);
@@ -812,9 +820,95 @@ export default function App() {
   }
 
   if (!user) {
+    const handleGuestRoomJoin = async (e) => {
+      e.preventDefault();
+      if (guestLoading) return;
+      setGuestLoading(true);
+      setGuestError('');
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/auth/guest-session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nickname: guestNickname.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.token || !data?.user) {
+          throw new Error(data?.error || 'Could not create guest session');
+        }
+        login(data);
+      } catch (err) {
+        setGuestError(err.message || 'Failed to join as guest');
+      } finally {
+        setGuestLoading(false);
+      }
+    };
+
     return (
       <ErrorBoundary>
         <React.Suspense fallback={<div style={{ height: '100dvh', background: '#0a0d14' }} />}>
+          {pendingInviteRoom && (
+            <div style={{
+              position: 'fixed',
+              top: '12px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9999,
+              width: 'min(430px, calc(100vw - 24px))',
+              background: 'linear-gradient(135deg, rgba(17,24,39,0.96), rgba(30,27,75,0.96))',
+              border: '1px solid rgba(236,72,153,0.45)',
+              borderRadius: '18px',
+              padding: '12px 14px',
+              boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
+              backdropFilter: 'blur(12px)'
+            }}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#fff', marginBottom: '4px' }}>
+                ⚡ Invited to Room <span style={{ color: '#f472b6' }}>{pendingInviteRoom}</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'rgba(255,255,255,0.75)', marginBottom: '8px' }}>
+                Jump right in as a Guest without email OTP — you can claim your handle anytime!
+              </div>
+              <form onSubmit={handleGuestRoomJoin} style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={guestNickname}
+                  onChange={(e) => setGuestNickname(e.target.value)}
+                  placeholder="Your nickname (optional)"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '8px 10px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                    background: 'rgba(255,255,255,0.08)',
+                    color: '#fff',
+                    fontSize: '0.82rem',
+                    outline: 'none'
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={guestLoading}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+                    color: '#fff',
+                    fontSize: '0.8rem',
+                    fontWeight: 800,
+                    cursor: guestLoading ? 'wait' : 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {guestLoading ? 'Joining...' : 'Join Instantly'}
+                </button>
+              </form>
+              {guestError && (
+                <div style={{ fontSize: '0.72rem', color: '#fca5a5', marginTop: '6px' }}>{guestError}</div>
+              )}
+            </div>
+          )}
           {isRegisterView ? (
             <Register switchToLogin={() => setIsRegisterView(false)} />
           ) : (

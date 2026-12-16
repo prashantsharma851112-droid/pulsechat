@@ -543,6 +543,30 @@ function registerWatchPartySocket(io, socket) {
     } catch (_) {}
   });
 
+  socket.on('watch_party_chat', (payload = {}) => {
+    try {
+      const roomId = sanitizeRoomId(payload.roomId);
+      if (!roomId) return;
+      const room = ephemeralWatchRooms.get(roomId);
+      if (!room || !room.participants.has(socket.id)) return;
+
+      const text = String(payload.text || '').trim().slice(0, 240);
+      if (!text) return;
+
+      const participant = room.participants.get(socket.id);
+      const chatEvent = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        roomId,
+        text,
+        senderUserId: participant?.userId || socket.id,
+        senderName: String(payload.senderName || participant?.name || 'Viewer').slice(0, 28),
+        sentAtMs: Date.now()
+      };
+
+      io.to(`${WATCH_ROOM_PREFIX}${roomId}`).emit('watch_party_chat_message', chatEvent);
+    } catch (_) {}
+  });
+
   // Live WebRTC AV (Audio + Corner Camera) Peer Signaling scoped strictly to Watch Party room
   socket.on('watch_party_rtc_signal', (payload = {}) => {
     try {

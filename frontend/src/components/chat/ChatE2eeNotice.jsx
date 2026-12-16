@@ -35,13 +35,13 @@ const ChatE2eeNotice = React.memo(function ChatE2eeNotice({
   const bannerText = isSelfChat
     ? 'Messages to yourself are end-to-end encrypted. No one else, not even PulseChat, can read, listen to, or share them.'
     : (isGroup
-      ? 'Messages and calls in this group stay private. Only group members can read, listen to, or share them.'
+      ? 'Messages and calls in this group are end-to-end encrypted. No one outside of this group, not even PulseChat, can read, listen to, or share them.'
       : 'Messages and calls are end-to-end encrypted. No one outside of this chat, not even PulseChat, can read, listen to, or share them.');
 
   const detailSubtitle = isSelfChat
     ? 'End-to-end encryption keeps the personal messages that you send to yourself private. No one else, not even PulseChat, can read, listen to, or share them. This includes your:'
     : (isGroup
-      ? `Messages, media, and calls in ${partnerName || 'this group'} stay private between members, with local device storage and auto-expiring delivery queues. This includes your:`
+      ? `End-to-end encryption keeps messages, media, and calls in ${partnerName || 'this group'} private between group members, with local device storage and auto-expiring delivery queues. This includes your:`
       : `End-to-end encryption keeps your personal messages and calls with ${partnerName || 'this contact'} private. No one else, not even PulseChat, can read, listen to, or share them. This includes your:`);
 
   return (

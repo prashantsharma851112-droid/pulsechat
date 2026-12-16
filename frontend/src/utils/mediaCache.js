@@ -11,6 +11,7 @@
  */
 
 import { saveMediaBlobToLocalDb, getMediaBlobFromLocalDb, deleteMediaBlobFromLocalDb } from './localDatabase';
+import { decryptAttachmentFile } from './e2eeCrypto';
 
 const MEDIA_CACHE_NAME = 'pulsechat-media-v1';
 const AUDIO_CACHE_NAME = 'pulsechat-audio-v1';
@@ -432,7 +433,6 @@ export async function getOrCacheDecryptedMediaUrl(remoteUrl, mediaKey, mediaIv, 
     const res = await fetch(remoteUrl);
     if (!res.ok) return remoteUrl;
     const ciphertext = await res.arrayBuffer();
-    const { decryptAttachmentFile } = await import('./e2eeCrypto');
     const decryptedBuffer = await decryptAttachmentFile(ciphertext, mediaKey, mediaIv);
     const blob = new Blob([decryptedBuffer], { type: mimeType });
     const blobUrl = URL.createObjectURL(blob);

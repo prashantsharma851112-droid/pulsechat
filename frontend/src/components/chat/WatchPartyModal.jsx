@@ -25,18 +25,36 @@ import {
   FolderOpen,
   KeyRound,
   Leaf,
-  ExternalLink
+  ExternalLink,
+  MessageCircle,
+  Captions,
+  Send
 } from 'lucide-react';
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
 import { BACKEND_URL } from '../../utils/config';
 
-const WATCH_RTC_CONFIG = {
-  iceServers: [
+function buildWatchRtcConfig() {
+  const servers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' }
+  ];
+
+  const envTurnUrls = String(import.meta.env.VITE_TURN_URLS || '').trim();
+  if (envTurnUrls) {
+    const urls = envTurnUrls.split(',').map((u) => u.trim()).filter(Boolean);
+    if (urls.length > 0) {
+      servers.push({
+        urls,
+        username: String(import.meta.env.VITE_TURN_USERNAME || ''),
+        credential: String(import.meta.env.VITE_TURN_CREDENTIAL || '')
+      });
+    }
+  }
+
+  servers.push(
     {
       urls: 'turn:openrelay.metered.ca:80',
       username: 'openrelay',
@@ -52,9 +70,20 @@ const WATCH_RTC_CONFIG = {
       username: 'openrelay',
       credential: 'openrelay'
     }
-  ],
-  iceCandidatePoolSize: 8
-};
+  );
+
+  return { iceServers: servers, iceCandidatePoolSize: 8 };
+}
+
+const WATCH_RTC_CONFIG = buildWatchRtcConfig();
+
+function convertSrtToVtt(rawText) {
+  const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) return 'WEBVTT\n\n';
+  if (/^WEBVTT/i.test(normalized)) return normalized;
+  const converted = normalized.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+  return `WEBVTT\n\n${converted}\n`;
+}
 
 function RemotePeerAudio({ stream, muted, onAutoplayBlocked }) {
   const audioRef = useRef(null);
@@ -498,11 +527,22 @@ export default function WatchPartyModal({
   const [isMediaBuffering, setIsMediaBuffering] = useState(false);
   const [remoteMirrorStream, setRemoteMirrorStream] = useState(null);
   const [remotePeers, setRemotePeers] = useState({}); // { [socketId]: { socketId, name, stream, hasVideoTrack, fallbackFrameUrl, micOn, camOn, connected } }
+  const [subtitleUrl, setSubtitleUrl] = useState('');
+  const [subtitleName, setSubtitleName] = useState('');
+  const [subtitlesVisible, setSubtitlesVisible] = useState(true);
+  const [showTheaterChat, setShowTheaterChat] = useState(false);
+  const [theaterMessages, setTheaterMessages] = useState([]);
+  const [theaterChatInput, setTheaterChatInput] = useState('');
+  const [unreadTheaterCount, setUnreadTheaterCount] = useState(0);
 
   const playerMountRef = useRef(null);
   const playerRef = useRef(null);
   const htmlVideoRef = useRef(null);
   const galleryInputRef = useRef(null);
+  const subtitleInputRef = useRef(null);
+  const subtitleUrlRef = useRef('');
+  const showTheaterChatRef = useRef(false);
+  const theaterChatEndRef = useRef(null);
   const stageContainerRef = useRef(null);
   const localBlobUrlRef = useRef('');
   const localFileRef = useRef(null);
@@ -1492,6 +1532,14 @@ export default function WatchPartyModal({
       }
     };
 
+    const onChatMessage = (evt) => {
+      if (!evt || canonicalWatchRoomId(evt.roomId) !== normalizedRoomId) return;
+      setTheaterMessages((prev) => [...prev.slice(-49), evt]);
+      if (!showTheaterChatRef.current) {
+        setUnreadTheaterCount((c) => Math.min(99, c + 1));
+      }
+    };
+
     socket.on('connect', joinWatchRoom);
     socket.on('disconnect', onDisconnect);
     socket.on('watch_party_state', onRoomState);
@@ -1502,6 +1550,7 @@ export default function WatchPartyModal({
     socket.on('watch_party_cam_frame', onCamFrame);
     socket.on('watch_party_mirror_signal', onMirrorSignal);
     socket.on('watch_party_reaction_burst', onReactionBurst);
+    socket.on('watch_party_chat_message', onChatMessage);
 
     return () => {
       socket.off('connect', joinWatchRoom);
@@ -1514,6 +1563,11 @@ export default function WatchPartyModal({
       socket.off('watch_party_cam_frame', onCamFrame);
       socket.off('watch_party_mirror_signal', onMirrorSignal);
       socket.off('watch_party_reaction_burst', onReactionBurst);
+      socket.off('watch_party_chat_message', onChatMessage);
+      if (subtitleUrlRef.current) {
+        try { URL.revokeObjectURL(subtitleUrlRef.current); } catch (_) {}
+        subtitleUrlRef.current = '';
+      }
       closeAllRtcPeers();
       closeAllMirrorPeers();
       clearLocalGalleryFile();
@@ -2278,6 +2332,32 @@ export default function WatchPartyModal({
         onChange={handlePickGalleryFile}
         style={{ display: 'none' }}
       />
+      <input
+        ref={subtitleInputRef}
+        type="file"
+        accept=".srt,.vtt,text/vtt,application/x-subrip"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          try {
+            const raw = await file.text();
+            const vtt = convertSrtToVtt(raw);
+            if (subtitleUrlRef.current) {
+              try { URL.revokeObjectURL(subtitleUrlRef.current); } catch (_) {}
+            }
+            const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
+            subtitleUrlRef.current = blobUrl;
+            setSubtitleUrl(blobUrl);
+            setSubtitleName(file.name.replace(/\.[^.]+$/, ''));
+            setSubtitlesVisible(true);
+            setSyncBanner(`Subtitles loaded: ${file.name}`);
+          } catch (_) {
+            setUrlError('Could not load subtitle file. Use .srt or .vtt format.');
+          }
+        }}
+        style={{ display: 'none' }}
+      />
 
       <style>{`
         .wp-topbar {
@@ -2932,7 +3012,17 @@ export default function WatchPartyModal({
                   objectFit: 'contain',
                   background: '#000'
                 }}
-              />
+              >
+                {subtitleUrl && (
+                  <track
+                    kind="subtitles"
+                    src={subtitleUrl}
+                    srcLang="en"
+                    label={subtitleName || 'Subtitles'}
+                    default={subtitlesVisible}
+                  />
+                )}
+              </video>
               {isMediaBuffering && !partnerLocalNotice && (
                 <div style={{
                   position: 'absolute',
@@ -3218,6 +3308,66 @@ export default function WatchPartyModal({
                       }}
                     >
                       {isMicOn ? <Mic size={14} /> : <MicOff size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleCornerCam}
+                      title={cornerCamActive ? 'Turn Off Corner Cam' : 'Live Mini Corner Cam'}
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '50%',
+                        border: cornerCamActive ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.2)',
+                        background: cornerCamActive ? 'rgba(34, 197, 94, 0.25)' : 'rgba(0,0,0,0.55)',
+                        color: cornerCamActive ? '#86efac' : '#e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {cornerCamActive ? <Video size={14} /> : <VideoOff size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendFloatingReaction(activeArItem.badge, true)}
+                      title="Flash AR Snap Reaction in Video Corner"
+                      style={{
+                        height: '32px',
+                        padding: '0 9px',
+                        borderRadius: '14px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #facc15, #f59e0b)',
+                        color: '#000',
+                        fontSize: '0.7rem',
+                        fontWeight: 900,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Camera size={12} />
+                      <span>AR</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleDeafen}
+                      title={isDeafened ? 'Unmute Partner Audio' : 'Mute Partner Audio'}
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '50%',
+                        border: isDeafened ? '1px solid rgba(239, 68, 68, 0.55)' : '1px solid rgba(56, 189, 248, 0.45)',
+                        background: isDeafened ? 'rgba(239, 68, 68, 0.2)' : 'rgba(0,0,0,0.55)',
+                        color: isDeafened ? '#fca5a5' : '#7dd3fc',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isDeafened ? <VolumeX size={14} /> : <Volume2 size={14} />}
                     </button>
                     <button
                       type="button"
@@ -3617,6 +3767,46 @@ export default function WatchPartyModal({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {(sourceKind === 'video' || sourceKind === 'local') && mediaUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!subtitleUrl) {
+                      subtitleInputRef.current?.click();
+                      return;
+                    }
+                    const nextVisible = !subtitlesVisible;
+                    setSubtitlesVisible(nextVisible);
+                    try {
+                      const track = htmlVideoRef.current?.textTracks?.[0];
+                      if (track) track.mode = nextVisible ? 'showing' : 'hidden';
+                    } catch (_) {}
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    subtitleInputRef.current?.click();
+                  }}
+                  title={subtitleUrl ? (subtitlesVisible ? 'Hide Subtitles (Right-click to change .srt/.vtt)' : 'Show Subtitles (Right-click to change)') : 'Load .srt / .vtt Subtitles'}
+                  style={{
+                    height: '30px',
+                    padding: '0 8px',
+                    borderRadius: '10px',
+                    border: subtitleUrl && subtitlesVisible ? '1px solid rgba(56,189,248,0.5)' : '1px solid rgba(255,255,255,0.1)',
+                    background: subtitleUrl && subtitlesVisible ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.05)',
+                    color: subtitleUrl && subtitlesVisible ? '#7dd3fc' : '#cbd5e1',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Captions size={13} />
+                  <span>CC</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -3746,7 +3936,144 @@ export default function WatchPartyModal({
               <span>{activeArItem.badge}</span>
               <Sparkles size={11} />
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showTheaterChat;
+                showTheaterChatRef.current = next;
+                setShowTheaterChat(next);
+                if (next) setUnreadTheaterCount(0);
+              }}
+              title="Toggle Quick Theater Chat"
+              style={{
+                height: '30px',
+                padding: '0 10px',
+                borderRadius: '15px',
+                border: showTheaterChat ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid rgba(255,255,255,0.12)',
+                background: showTheaterChat ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.06)',
+                color: showTheaterChat ? '#7dd3fc' : '#e2e8f0',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+                flexShrink: 0,
+                position: 'relative'
+              }}
+            >
+              <MessageCircle size={13} />
+              <span>Chat</span>
+              {unreadTheaterCount > 0 && !showTheaterChat && (
+                <span style={{
+                  minWidth: '15px',
+                  height: '15px',
+                  padding: '0 4px',
+                  borderRadius: '8px',
+                  background: '#f43f5e',
+                  color: '#fff',
+                  fontSize: '0.62rem',
+                  fontWeight: 900,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  {unreadTheaterCount}
+                </span>
+              )}
+            </button>
           </div>
+
+          {showTheaterChat && (
+            <div style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              padding: '8px',
+              borderRadius: '12px',
+              background: 'rgba(15, 23, 42, 0.92)',
+              border: '1px solid rgba(255,255,255,0.1)'
+            }}>
+              <div style={{
+                maxHeight: '115px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+                fontSize: '0.76rem'
+              }}>
+                {theaterMessages.length === 0 ? (
+                  <div style={{ color: '#64748b', textAlign: 'center', padding: '6px 0', fontSize: '0.72rem' }}>
+                    Say hi while watching (ephemeral — not saved to DB)
+                  </div>
+                ) : (
+                  theaterMessages.map((m) => (
+                    <div key={m.id} style={{ lineHeight: 1.3, color: '#e2e8f0' }}>
+                      <strong style={{ color: '#38bdf8', marginRight: '5px' }}>{m.senderName}:</strong>
+                      <span>{m.text}</span>
+                    </div>
+                  ))
+                )}
+                <div ref={theaterChatEndRef} />
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = theaterChatInput.trim();
+                  if (!clean || !socket?.connected) return;
+                  socket.emit('watch_party_chat', {
+                    roomId: normalizedRoomId,
+                    text: clean,
+                    senderName: user?.displayName || user?.name || user?.username || 'Viewer'
+                  });
+                  setTheaterChatInput('');
+                  setTimeout(() => theaterChatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
+                }}
+                style={{ display: 'flex', gap: '6px', alignItems: 'center' }}
+              >
+                <input
+                  type="text"
+                  value={theaterChatInput}
+                  onChange={(e) => setTheaterChatInput(e.target.value)}
+                  maxLength={240}
+                  placeholder="Type a quick watch party message..."
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: '30px',
+                    padding: '0 10px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#fff',
+                    fontSize: '0.75rem',
+                    outline: 'none'
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    height: '30px',
+                    padding: '0 10px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: '#38bdf8',
+                    color: '#082f49',
+                    fontWeight: 800,
+                    fontSize: '0.72rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer',
+                    flexShrink: 0
+                  }}
+                >
+                  <Send size={12} />
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       </div>
     </div>,

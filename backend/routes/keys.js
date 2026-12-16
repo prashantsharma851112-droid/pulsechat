@@ -31,6 +31,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 // Graceful models resolution: supports DeviceIdentity/ToDeviceTxn (PR #1)
 // and DeviceKey/OneTimePrekey (main) seamlessly.
 let User = null;
+let Group = null;
 let DeviceIdentity = null;
 let ToDeviceTxn = null;
 let DeviceKey = null;
@@ -38,6 +39,7 @@ let OneTimePrekey = null;
 let MessageLedger = null;
 
 try { User = require('../models/User'); } catch (_) {}
+try { Group = require('../models/Group'); } catch (_) {}
 try { DeviceIdentity = require('../models/DeviceIdentity'); } catch (_) {}
 try { ToDeviceTxn = require('../models/ToDeviceTxn'); } catch (_) {}
 try { DeviceKey = require('../models/DeviceKey'); } catch (_) {}
@@ -287,6 +289,19 @@ async function checkKeyExchangeAuthorization(senderId, recipientId) {
       ]
     }).lean();
     if (hasLedger) {
+      return { authorized: true, senderUser, recipientUser };
+    }
+  }
+
+  // Check Group co-membership for Group E2EE
+  if (Group && typeof Group.findOne === 'function' && (!Group.schema || mongoose.connection.readyState === 1)) {
+    const sharedGroup = await Group.findOne({
+      $and: [
+        { members: { $in: sIdentifiers } },
+        { members: { $in: rIdentifiers } }
+      ]
+    }).select('id').lean();
+    if (sharedGroup) {
       return { authorized: true, senderUser, recipientUser };
     }
   }

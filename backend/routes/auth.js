@@ -3,11 +3,46 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const rateLimitPkg = require('express-rate-limit');
 const config = require('../config');
 const db = require('../database/db');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const mailer = require('../utils/mailer');
+
+const rateLimit = rateLimitPkg.rateLimit || rateLimitPkg;
+const isTestEnv = () => process.env.NODE_ENV === 'test' && process.env.ENABLE_TEST_RATE_LIMIT !== 'true';
+const getClientIp = (req) => String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+
+const authCredentialLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: isTestEnv,
+  keyGenerator: (req) => `auth-cred:${getClientIp(req)}`,
+  message: { error: 'Too many authentication attempts. Please try again in 15 minutes.' }
+});
+
+const otpActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: isTestEnv,
+  keyGenerator: (req) => `auth-otp:${getClientIp(req)}:${String(req.body?.email || '').toLowerCase().trim()}`,
+  message: { error: 'Too many OTP requests. Please wait a few minutes before retrying.' }
+});
+
+const sessionRefreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: isTestEnv,
+  keyGenerator: (req) => `auth-refresh:${getClientIp(req)}`,
+  message: { error: 'Too many session refresh requests. Please slow down.' }
+});
 
 // Helper to send OTP mail with fast 2.5s response guarantee
 const safeSendOtpMail = async (email, otp, name, purpose = 'verification') => {
@@ -62,7 +97,7 @@ router.get('/google-client-id', (req, res) => {
 });
 
 // Register with Email, Password & Unique @username
-router.post('/register', async (req, res) => {
+router.post('/register', authCredentialLimiter, async (req, res) => {
   try {
     const { email, password, username, displayName, referralCode } = req.body;
 
@@ -203,7 +238,7 @@ router.post('/register', async (req, res) => {
 });
 
 // Login via Email OR Username + Password
-router.post('/login', async (req, res) => {
+router.post('/login', authCredentialLimiter, async (req, res) => {
   try {
     const { identifier, password } = req.body;
     if (!identifier || !password) {
@@ -290,7 +325,7 @@ router.post('/login', async (req, res) => {
 });
 
 // Resend OTP Code for Email Verification
-router.post('/resend-otp', async (req, res) => {
+router.post('/resend-otp', otpActionLimiter, async (req, res) => {
   try {
     const { email, userId } = req.body;
     if (!email && !userId) {
@@ -345,8 +380,11 @@ router.post('/resend-otp', async (req, res) => {
   }
 });
 
-// Diagnostic Test Endpoint: verify email sending via browser / curl
-router.get('/test-email', async (req, res) => {
+// Diagnostic Test Endpoint: verify email sending in non-production environments only
+router.get('/test-email', otpActionLimiter, async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({ error: 'Not found.' });
+  }
   try {
     const to = (req.query.to || process.env.SMTP_USER || process.env.BREVO_SENDER_EMAIL || '').trim();
     if (!to) {
@@ -373,7 +411,7 @@ router.get('/test-email', async (req, res) => {
 });
 
 // Request OTP for Email Verification (Alias / Compatibility)
-router.post('/send-otp', async (req, res) => {
+router.post('/send-otp', otpActionLimiter, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: 'Email is required.' });
@@ -414,7 +452,7 @@ router.post('/send-otp', async (req, res) => {
 });
 
 // Verify OTP & Activate Account / Log In
-router.post('/verify-otp', async (req, res) => {
+router.post('/verify-otp', otpActionLimiter, async (req, res) => {
   try {
     const { email, otp, userId } = req.body;
     if (!otp) return res.status(400).json({ error: 'OTP code is required.' });
@@ -527,7 +565,7 @@ router.post('/verify-otp', async (req, res) => {
 });
 
 // Request Password Reset OTP
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', otpActionLimiter, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) {
@@ -575,7 +613,7 @@ router.post('/forgot-password', async (req, res) => {
 });
 
 // Verify OTP & Reset Password
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', authCredentialLimiter, async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
     if (!email || !otp || !newPassword) {
@@ -623,7 +661,7 @@ router.post('/reset-password', async (req, res) => {
 
 // Google Sign-In / OAuth Authentication
 // Directly validates real Google accounts (already verified by Google)
-router.post('/google', async (req, res) => {
+router.post('/google', authCredentialLimiter, async (req, res) => {
   try {
     const { credential, referralCode } = req.body;
     if (!credential) {
@@ -766,7 +804,7 @@ router.get('/me', authMiddleware, async (req, res) => {
 });
 
 // Silent Session Renewal (WhatsApp/Antigravity Permanent Login - Never Auto-Logout)
-router.post('/refresh-session', async (req, res) => {
+router.post('/refresh-session', sessionRefreshLimiter, async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -812,6 +850,61 @@ router.post('/refresh-session', async (req, res) => {
   } catch (err) {
     console.error('Refresh Session Error:', err);
     res.status(401).json({ error: 'Session renewal failed.' });
+  }
+});
+
+const guestRateStore = new Map();
+
+// Instant 5-second Guest Pass for invited ?coupleRoom= / ?watchRoom= deep links
+router.post('/guest-session', async (req, res) => {
+  try {
+    const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const now = Date.now();
+    const entry = guestRateStore.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      guestRateStore.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    } else if (entry.count >= 12) {
+      return res.status(429).json({ error: 'Too many guest sessions from this network. Try signing in or wait a few minutes.' });
+    } else {
+      entry.count += 1;
+    }
+
+    const rawName = String(req.body?.nickname || '').replace(/[<>]/g, '').trim().slice(0, 24);
+    const suffix = Math.random().toString(36).substring(2, 6);
+    const randNum = Math.floor(1000 + Math.random() * 9000);
+    const displayName = rawName || `Guest ${randNum}`;
+    const username = `guest_${Date.now().toString(36).slice(-4)}${suffix}`;
+    const guestId = `guest_${Date.now()}_${suffix}`;
+    const email = `${username}@guest.pulsechat.local`;
+
+    const passwordHash = crypto.randomBytes(32).toString('hex');
+    const newUser = {
+      id: guestId,
+      email,
+      username,
+      passwordHash,
+      displayName,
+      avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${username}`,
+      status: 'Exploring PulseChat as Guest ⚡',
+      isEmailVerified: true,
+      isGuest: true,
+      pulseSparks: 50,
+      hasUsed3DTrial: false,
+      claimedFreeSparks: {},
+      createdAt: new Date().toISOString()
+    };
+
+    await db.saveUser(newUser);
+    const token = jwt.sign(
+      { id: newUser.id, username: newUser.username, email: newUser.email, isGuest: true },
+      config.JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+    const { passwordHash: _, otpCode: __, ...safeUser } = newUser;
+    res.status(201).json({ success: true, token, user: safeUser });
+  } catch (err) {
+    console.error('Guest session error:', err);
+    res.status(500).json({ error: 'Could not start guest session.' });
   }
 });
 
