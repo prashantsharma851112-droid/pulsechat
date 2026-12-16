@@ -4,8 +4,38 @@ import { App as CapApp } from '@capacitor/app';
 // Global stack of back handlers: { id, handler, priority }
 const backStack = [];
 let isCapacitorListenerAttached = false;
+let isRootGuardArmed = false;
+let unclaimedPrimePush = false;
 let lastBackPressTime = 0;
 let exitToastTimer = null;
+
+/**
+ * Ensures at least one user-activated history entry exists in Mobile Web / PWA
+ * so a single Back swipe never bypasses in-app handlers and exits the PWA.
+ */
+export function primeBackHistory(tag = 'pulse_nav') {
+  if (typeof window === 'undefined') return;
+  try {
+    isRootGuardArmed = true;
+    unclaimedPrimePush = true;
+    window.history.pushState({ pulseGuard: tag, ts: Date.now() }, '');
+  } catch (e) {}
+}
+
+function armRootHistoryOnUserGesture() {
+  if (typeof window === 'undefined' || isRootGuardArmed) return;
+  const arm = () => {
+    if (isRootGuardArmed) return;
+    isRootGuardArmed = true;
+    try {
+      if (!window.history.state?.pulseGuard && !window.history.state?.pulseBackId) {
+        window.history.pushState({ pulseGuard: 'root', ts: Date.now() }, '');
+      }
+    } catch (e) {}
+  };
+  window.addEventListener('pointerdown', arm, { once: true, capture: true, passive: true });
+  window.addEventListener('keydown', arm, { once: true, capture: true });
+}
 
 function showExitToast() {
   if (typeof document === 'undefined') return;
@@ -55,14 +85,22 @@ export function registerBackHandler(handler, options = {}) {
     priority: options.priority || 0
   };
 
-  // Insert maintaining priority (higher priority first) or at the end
-  backStack.push(entry);
-
-  // Push state to browser history for popstate listener
-  if (typeof window !== 'undefined' && options.pushState !== false) {
-    try {
-      window.history.pushState({ pulseBackId: id }, '');
-    } catch (e) {}
+  const existingIdx = options.id ? backStack.findIndex(item => item.id === options.id) : -1;
+  if (existingIdx !== -1) {
+    backStack[existingIdx] = entry;
+  } else {
+    backStack.push(entry);
+    // Claim primed user-activated history slot if available, otherwise push a fresh one
+    if (typeof window !== 'undefined' && options.pushState !== false) {
+      try {
+        if (unclaimedPrimePush) {
+          unclaimedPrimePush = false;
+          window.history.replaceState({ pulseBackId: id }, '');
+        } else {
+          window.history.pushState({ pulseBackId: id }, '');
+        }
+      } catch (e) {}
+    }
   }
 
   // Ensure listeners are initialized
@@ -102,6 +140,7 @@ export function popBackHandler() {
 export function initBackListeners() {
   if (isCapacitorListenerAttached || typeof window === 'undefined') return;
   isCapacitorListenerAttached = true;
+  armRootHistoryOnUserGesture();
 
   // 1. Capacitor Android Hardware / Swipe Back Button
   try {

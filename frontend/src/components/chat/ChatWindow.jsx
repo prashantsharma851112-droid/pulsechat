@@ -23,7 +23,7 @@ import { playSound, playPulseAuraSound, stopPulseAuraSound, setPulseAuraVolume, 
 import { BACKEND_URL } from '../../utils/config';
 import { executeTranslation } from '../../utils/translator';
 import { isEmotionalTriggerMessage, calculateConversationMoodTimeline } from '../../utils/sentiment';
-import { useBackHandler } from '../../utils/backNavigation';
+import { useBackHandler, primeBackHistory } from '../../utils/backNavigation';
 import { runWorkerTask } from '../../workers/pulseWorkerBridge';
 
 // Core 4-Dot Drawer Modals imported directly to ensure 100% offline availability with ZERO chunk reload errors
@@ -1621,7 +1621,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   useBackHandler(() => handleCloseChess(true), showChessModal);
   useBackHandler(() => setShowEmojiBurstPicker(false), showEmojiBurstPicker);
   useBackHandler(() => setShowProModal(false), showProModal);
-  useBackHandler(() => setShowWatchParty(false), showWatchParty);
   const [groupMembersMap, setGroupMembersMap] = useState({});
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
@@ -8420,6 +8419,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               <button
                 type="button"
                 onClick={() => {
+                  primeBackHistory('watch_party_invite');
                   setWatchPartyInitialUrl(incomingWatchInvite.videoId ? `https://www.youtube.com/watch?v=${incomingWatchInvite.videoId}` : '');
                   setShowWatchParty(true);
                   setIncomingWatchInvite(null);
@@ -9751,6 +9751,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
                 <button
                   type="button"
                   onClick={() => {
+                    primeBackHistory('watch_party_folder');
                     setShowAppsFolderModal(false);
                     setWatchPartyInitialUrl('');
                     setShowWatchParty(true);

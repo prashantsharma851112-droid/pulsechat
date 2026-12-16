@@ -4,7 +4,7 @@ import { SocketContext } from '../../context/SocketContext';
 import { ThemeContext } from '../../context/ThemeContext';
 import { Search, Settings, User, LogOut, Users, CheckCircle2, Plus, EyeOff, ShieldAlert, Bell, WifiOff, RotateCw, UserPlus, UserCheck, MessageCircle, Clock, Check, CheckCheck, Sparkles, Crown, Zap, MoreVertical, ArrowRightLeft, Trash2, Compass, Edit3, Pin, Music, Disc, Play, Pause, Headphones, ArrowLeft, Archive, ArchiveRestore, BellOff, Lock, Info, Camera, ChevronDown, X, Heart } from 'lucide-react';
 import FriendsTab from './FriendsTab';
-import { useBackHandler } from '../../utils/backNavigation';
+import { useBackHandler, primeBackHistory } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
 import PulseVibesBar from '../vibes/PulseVibesBar';
 import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/VibeAuraRing';
@@ -1573,7 +1573,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useBackHandler(() => setShowTopMenu(false), showTopMenu);
   useBackHandler(() => setShowSwitchAccountMenu(false), showSwitchAccountMenu);
   useBackHandler(() => setShowNotificationsModal(false), showNotificationsModal);
-  useBackHandler(() => setShowWatchPartyModal(false), showWatchPartyModal);
   useBackHandler(() => setShowSnapCameraModal(false), showSnapCameraModal);
   useBackHandler(() => setPendingSnapToSend(null), Boolean(pendingSnapToSend));
   useBackHandler(() => setShowPanicModal(false), showPanicModal);
@@ -5215,6 +5214,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               aria-label={label}
               onClick={() => {
                 if (key === 'watch') {
+                  primeBackHistory('watch_party');
                   setShowWatchPartyModal(true);
                 } else {
                   setNavTab(key);

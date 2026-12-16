@@ -348,7 +348,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
     setActiveGameRoomCode('');
   };
 
-  useBackHandler(handleExitGame, Boolean(selectedGame));
+  useBackHandler(handleExitGame, Boolean(selectedGame) && selectedGame !== 'watch');
 
   const renderFullViewportGame = (gameEl) => {
     const wrapper = (

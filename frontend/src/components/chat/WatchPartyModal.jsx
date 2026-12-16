@@ -570,6 +570,7 @@ export default function WatchPartyModal({
   const arBubbleTimerRef = useRef(null);
   const autoplayCheckTimerRef = useRef(null);
   const isPlayingRef = useRef(false);
+  const isFullscreenRef = useRef(false);
   const currentSecRef = useRef(0);
   const playbackRateRef = useRef(1);
   const sourceKindRef = useRef(sourceKind);
@@ -579,6 +580,7 @@ export default function WatchPartyModal({
   const remoteMirrorStreamRef = useRef(remoteMirrorStream);
 
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  useEffect(() => { isFullscreenRef.current = isFullscreen; }, [isFullscreen]);
   useEffect(() => { currentSecRef.current = currentSec; }, [currentSec]);
   useEffect(() => { playbackRateRef.current = playbackRate; }, [playbackRate]);
   useEffect(() => { isMicOnRef.current = isMicOn; }, [isMicOn]);
@@ -737,6 +739,11 @@ export default function WatchPartyModal({
       const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
       if (!fsEl) {
         try { window.screen?.orientation?.unlock?.(); } catch (_) {}
+        if (isFullscreenRef.current) {
+          setIsFullscreen(false);
+          setIsForceLandscape(false);
+          setShowFsControls(true);
+        }
       }
       updateOrientation();
     };
@@ -799,8 +806,13 @@ export default function WatchPartyModal({
     onClose?.();
   }, [exitFullscreen, stopCornerCam, stopMicStream, closeAllRtcPeers, closeAllMirrorPeers, clearLocalGalleryFile, destroyHls, destroyYtPlayer, revokeLocalBlob, socket, normalizedRoomId, onClose]);
 
-  useBackHandler(handleCloseModal, isOpen);
-  useBackHandler(exitFullscreen, isOpen && isFullscreen);
+  useBackHandler(handleCloseModal, isOpen, { id: 'watch-party-modal' });
+  useBackHandler(exitFullscreen, isOpen && isFullscreen, { id: 'watch-party-fullscreen' });
+  useBackHandler(() => {
+    showTheaterChatRef.current = false;
+    setShowTheaterChat(false);
+  }, isOpen && showTheaterChat, { id: 'watch-party-chat' });
+  useBackHandler(() => setShowJoinRoomInput(false), isOpen && showJoinRoomInput, { id: 'watch-party-join' });
 
   // Sync incoming initialUrl if modal opened with a link
   useEffect(() => {

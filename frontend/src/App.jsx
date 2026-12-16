@@ -35,7 +35,7 @@ import { isAppLockEnabled, isChatMuted } from './utils/securityLock';
 import { BACKEND_URL } from './utils/config';
 import { updateUserProfileInStorage, clearUnreadCount, clearGroupUnreadCount, getCachedAllUsers, getCachedGroups, formatMessagePreview } from './utils/offlineStorage';
 import { getLocalDatabaseStats } from './utils/localDatabase';
-import { initBackListeners, useBackHandler } from './utils/backNavigation';
+import { initBackListeners, useBackHandler, primeBackHistory } from './utils/backNavigation';
 import { Zap, AlertTriangle } from 'lucide-react';
 
 class ErrorBoundary extends React.Component {
@@ -526,7 +526,7 @@ export default function App() {
     }
     setActiveChat(chat);
     if (chat) {
-      window.history.pushState({ chatOpen: true }, '');
+      primeBackHistory('chat_open');
     }
   };
 
