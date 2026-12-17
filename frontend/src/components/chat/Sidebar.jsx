@@ -825,6 +825,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [allVibeGroups, setAllVibeGroups] = useState([]);
   const [showPulseZone, setShowPulseZone] = useState(false);
   const [showWatchPartyModal, setShowWatchPartyModal] = useState(false);
+  const [watchPartyInitialUrl, setWatchPartyInitialUrl] = useState('');
   const [showSparksWallet, setShowSparksWallet] = useState(false);
   const [showVibeSelector, setShowVibeSelector] = useState(false);
   const [showTopMenu, setShowTopMenu] = useState(false);
@@ -1698,6 +1699,34 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     };
     window.addEventListener('pulsechat_open_tab', handleOpenTab);
     return () => window.removeEventListener('pulsechat_open_tab', handleOpenTab);
+  }, []);
+
+  // Open Watch Party directly from PWA Shortcut (?openWatch=1) or Web Share Target (?shareUrl=...) when no chat is active
+  useEffect(() => {
+    const consumePendingWatch = (url = '') => {
+      if (window.__pulsechat_active_chat) return;
+      if (url) setWatchPartyInitialUrl(url);
+      setShowWatchPartyModal(true);
+    };
+
+    if (window.__pendingWatchPartyUrl) {
+      const pendingUrl = window.__pendingWatchPartyUrl;
+      window.__pendingWatchPartyUrl = '';
+      consumePendingWatch(pendingUrl);
+    } else if (window.__pendingWatchPartyShortcut) {
+      window.__pendingWatchPartyShortcut = false;
+      consumePendingWatch('');
+    }
+
+    const handleOpenWatch = (e) => {
+      if (window.__pulsechat_active_chat) return;
+      const incomingUrl = e.detail?.url || '';
+      window.__pendingWatchPartyUrl = '';
+      window.__pendingWatchPartyShortcut = false;
+      consumePendingWatch(incomingUrl);
+    };
+    window.addEventListener('pulsechat_open_watch_party', handleOpenWatch);
+    return () => window.removeEventListener('pulsechat_open_watch_party', handleOpenWatch);
   }, []);
 
   useEffect(() => {
@@ -5624,7 +5653,11 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           >
             <WatchPartyModal
               isOpen={true}
-              onClose={() => setShowWatchPartyModal(false)}
+              initialUrl={watchPartyInitialUrl}
+              onClose={() => {
+                setShowWatchPartyModal(false);
+                setWatchPartyInitialUrl('');
+              }}
             />
           </React.Suspense>
         </ModalErrorBoundary>

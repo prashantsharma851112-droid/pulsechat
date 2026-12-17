@@ -119,6 +119,7 @@ function buildPublicRoomState(room, extra = {}) {
       : null,
     participantCount: participants.length,
     participants,
+    queue: Array.isArray(room.queue) ? room.queue : [],
     ...extra
   };
 }
@@ -337,6 +338,8 @@ function registerWatchPartySocket(io, socket) {
           chatId: targetChatId,
           partnerId: targetPartnerId,
           participants: new Map(),
+          queue: [],
+          lastAutoAdvanceMs: 0,
           updatedAt: Date.now()
         };
         ephemeralWatchRooms.set(roomId, room);
@@ -466,13 +469,53 @@ function registerWatchPartySocket(io, socket) {
         room.positionSec = computeEffectivePositionSec(room, nowMs);
         room.playbackRate = clampRate(payload.playbackRate);
         room.lastSyncServerMs = nowMs;
+      } else if (action === 'queue_add') {
+        if (!Array.isArray(room.queue)) room.queue = [];
+        if (room.queue.length >= 20) return;
+        const kind = sanitizeSourceKind(payload.sourceKind);
+        const ytId = isValidYouTubeId(payload.videoId) ? payload.videoId.trim() : '';
+        const safeUrl = sanitizeMediaUrl(payload.mediaUrl);
+        if (kind === 'youtube' && !ytId) return;
+        if ((kind === 'video' || kind === 'iframe') && !safeUrl) return;
+        if (kind === 'local') return;
+
+        room.queue.push({
+          id: `${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+          sourceKind: kind,
+          videoId: kind === 'youtube' ? ytId : '',
+          mediaUrl: kind === 'youtube' ? '' : safeUrl,
+          title: String(payload.videoTitle || (kind === 'youtube' ? `YouTube (${ytId})` : 'Queued Video')).slice(0, 120),
+          addedBy: participant?.name || 'Viewer'
+        });
+      } else if (action === 'queue_remove') {
+        if (!Array.isArray(room.queue)) room.queue = [];
+        const targetId = String(payload.itemId || '').trim();
+        room.queue = room.queue.filter((item) => item.id !== targetId);
+      } else if (action === 'queue_clear') {
+        room.queue = [];
+      } else if (action === 'queue_next') {
+        if (!Array.isArray(room.queue) || room.queue.length === 0) return;
+        if (payload.isAuto && nowMs - (room.lastAutoAdvanceMs || 0) < 1500) return;
+        const nextItem = room.queue.shift();
+        if (!nextItem) return;
+        room.lastAutoAdvanceMs = nowMs;
+        room.sourceKind = nextItem.sourceKind;
+        room.videoId = nextItem.videoId || '';
+        room.mediaUrl = nextItem.mediaUrl || '';
+        room.videoTitle = nextItem.title || '';
+        room.localStream = null;
+        abortPendingRangesForRoom(roomId);
+        room.positionSec = 0;
+        room.isPlaying = true;
+        room.lastSyncServerMs = nowMs;
       } else {
         return;
       }
 
       room.updatedAt = nowMs;
       const state = buildPublicRoomState(room, {
-        action,
+        action: action === 'queue_next' ? 'load' : action,
+        autoAdvanced: action === 'queue_next',
         commandId: payload.commandId ? String(payload.commandId).slice(0, 48) : `${nowMs}`,
         actorSocketId: socket.id,
         actorUserId: participant?.userId || '',

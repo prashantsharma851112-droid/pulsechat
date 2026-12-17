@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pulsechat-v8';
+const CACHE_NAME = 'pulsechat-v9';
 const MEDIA_CACHE_NAME = 'pulsechat-media-v1';
 const AUDIO_CACHE_NAME = 'pulsechat-audio-v1';
 const STATIC_ASSETS = [
@@ -238,6 +238,9 @@ self.addEventListener('push', (event) => {
     vibrate: [250, 100, 250, 100, 250],
     data: { url: targetUrl, messageId, chatId, senderId, isGroup }
   };
+  if (chatId && !String(tag || '').startsWith('pc-call-')) {
+    options.actions = [{ action: 'mark_read', title: '✓ Mark Read' }];
+  }
 
   const tasks = [
     self.registration.showNotification(title, options)
@@ -260,13 +263,83 @@ self.addEventListener('push', (event) => {
   event.waitUntil(Promise.all(tasks));
 });
 
-// Notification clicked - open app or focus existing window and open direct chat
+function readSwAuthContext() {
+  return new Promise((resolve) => {
+    try {
+      const req = self.indexedDB.open('pulsechat_sw_meta', 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('auth')) {
+          db.createObjectStore('auth', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = (e) => {
+        try {
+          const db = e.target.result;
+          const tx = db.transaction('auth', 'readonly');
+          const getReq = tx.objectStore('auth').get('session');
+          getReq.onsuccess = () => {
+            const val = getReq.result || null;
+            try { db.close(); } catch (_) {}
+            resolve(val);
+          };
+          getReq.onerror = () => {
+            try { db.close(); } catch (_) {}
+            resolve(null);
+          };
+        } catch (_) {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+// Notification clicked - support Mark Read action or open direct chat
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notifData = event.notification.data || {};
   const chatId = notifData.chatId || '';
   const senderId = notifData.senderId || '';
   const isGroup = !!notifData.isGroup;
+
+  if (event.action === 'mark_read') {
+    const work = [];
+    work.push(
+      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        clientList.forEach((client) => {
+          try {
+            client.postMessage({
+              type: 'MARK_CHAT_READ',
+              chatId,
+              senderId,
+              isGroup
+            });
+          } catch (_) {}
+        });
+      })
+    );
+    if (chatId) {
+      work.push(
+        readSwAuthContext().then((authCtx) => {
+          if (!authCtx?.token) return;
+          const base = String(authCtx.backendUrl || self.registration.scope).replace(/\/+$/, '');
+          return fetch(`${base}/api/messages/${encodeURIComponent(chatId)}/read`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authCtx.token}`
+            }
+          }).catch(() => {});
+        })
+      );
+    }
+    event.waitUntil(Promise.all(work));
+    return;
+  }
 
   const params = new URLSearchParams();
   if (chatId) params.set('openChat', chatId);

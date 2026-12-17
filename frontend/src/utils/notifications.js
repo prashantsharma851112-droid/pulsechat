@@ -151,6 +151,45 @@ export function dismissNotificationBanner() {
   }
 }
 
+// persist auth session + backend URL to IndexedDB so sw.js can mark chats read when app is closed
+export async function saveSwAuthContext(token = null, backendUrl = BACKEND_URL) {
+  if (typeof window === 'undefined' || !window.indexedDB) return;
+  try {
+    await new Promise((resolve) => {
+      const req = window.indexedDB.open('pulsechat_sw_meta', 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('auth')) {
+          db.createObjectStore('auth', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = (e) => {
+        try {
+          const db = e.target.result;
+          const tx = db.transaction('auth', 'readwrite');
+          const store = tx.objectStore('auth');
+          if (token) {
+            store.put({ id: 'session', token, backendUrl, updatedAt: Date.now() });
+          } else {
+            store.delete('session');
+          }
+          tx.oncomplete = () => {
+            try { db.close(); } catch (_) {}
+            resolve();
+          };
+          tx.onerror = () => {
+            try { db.close(); } catch (_) {}
+            resolve();
+          };
+        } catch (_) {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+    });
+  } catch (_) {}
+}
+
 // resolve notification icon URL (convert DiceBear SVG to PNG for Android/Chrome compatibility)
 export function resolveNotificationIcon(rawIcon) {
   if (!rawIcon || typeof rawIcon !== 'string') return '/icon-192.png';
@@ -189,14 +228,18 @@ export async function showPushNotification(title, body, icon = '/icon-192.png', 
       }
 
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
+        const notifOpts = {
           body,
           icon: resolvedIcon,
           tag: tag || 'pulsechat-notification',
           renotify: true,
           vibrate: [200, 100, 200],
           data: notifPayloadData
-        });
+        };
+        if (notifPayloadData.chatId && !String(tag || '').startsWith('pc-call-')) {
+          notifOpts.actions = [{ action: 'mark_read', title: '✓ Mark Read' }];
+        }
+        await reg.showNotification(title, notifOpts);
         return;
       }
     }

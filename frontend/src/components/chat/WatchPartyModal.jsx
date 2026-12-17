@@ -28,7 +28,12 @@ import {
   ExternalLink,
   MessageCircle,
   Captions,
-  Send
+  Send,
+  ListPlus,
+  ListVideo,
+  PictureInPicture2,
+  SkipForward,
+  Trash2
 } from 'lucide-react';
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
@@ -534,6 +539,9 @@ export default function WatchPartyModal({
   const [theaterMessages, setTheaterMessages] = useState([]);
   const [theaterChatInput, setTheaterChatInput] = useState('');
   const [unreadTheaterCount, setUnreadTheaterCount] = useState(0);
+  const [watchQueue, setWatchQueue] = useState([]);
+  const [showQueueDrawer, setShowQueueDrawer] = useState(false);
+  const [isPipActive, setIsPipActive] = useState(false);
 
   const playerMountRef = useRef(null);
   const playerRef = useRef(null);
@@ -542,6 +550,7 @@ export default function WatchPartyModal({
   const subtitleInputRef = useRef(null);
   const subtitleUrlRef = useRef('');
   const showTheaterChatRef = useRef(false);
+  const watchQueueRef = useRef([]);
   const theaterChatEndRef = useRef(null);
   const stageContainerRef = useRef(null);
   const localBlobUrlRef = useRef('');
@@ -581,6 +590,7 @@ export default function WatchPartyModal({
 
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { isFullscreenRef.current = isFullscreen; }, [isFullscreen]);
+  useEffect(() => { watchQueueRef.current = watchQueue; }, [watchQueue]);
   useEffect(() => { currentSecRef.current = currentSec; }, [currentSec]);
   useEffect(() => { playbackRateRef.current = playbackRate; }, [playbackRate]);
   useEffect(() => { isMicOnRef.current = isMicOn; }, [isMicOn]);
@@ -832,6 +842,9 @@ export default function WatchPartyModal({
   // Apply authoritative remote playback state onto YT or HTML5 Video player without feedback loop
   const applyRemoteState = useCallback((state, allowOwnEcho = false) => {
     if (!state) return;
+    if (Array.isArray(state.queue)) {
+      setWatchQueue(state.queue);
+    }
     lastRemoteStateRef.current = state;
 
     const mySocketId = socket?.id;
@@ -916,7 +929,7 @@ export default function WatchPartyModal({
       setSyncBanner(`${state.actorName}: ${verb}`);
     }
 
-    if (isSelfOrigin) return;
+    if (isSelfOrigin && !state.autoAdvanced) return;
 
     remoteSyncBlockUntilRef.current = Date.now() + 1500;
 
@@ -1680,6 +1693,8 @@ export default function WatchPartyModal({
               } else if (st === 2) {
                 setIsPlaying(false);
                 emitWatchCommand('pause', { isPlaying: false, positionSec: nowPos });
+              } else if (st === 0 && watchQueueRef.current.length > 0) {
+                emitWatchCommand('queue_next', { isAuto: true });
               }
             },
             onPlaybackRateChange: (evt) => {
@@ -2050,6 +2065,40 @@ export default function WatchPartyModal({
     } else {
       setSyncBanner(`Playing from device: ${file.name}`);
     }
+  };
+
+  const handleAddToQueue = (rawUrl) => {
+    const target = typeof rawUrl === 'string' ? rawUrl : urlInput;
+    const resolved = resolveWatchVideoSource(target);
+    if (!resolved) {
+      setUrlError('Valid video link paste karein queue mein add karne ke liye.');
+      return;
+    }
+    setUrlError('');
+    emitWatchCommand('queue_add', {
+      sourceKind: resolved.kind,
+      videoId: resolved.videoId || '',
+      mediaUrl: resolved.mediaUrl || '',
+      videoTitle: resolved.title || (resolved.kind === 'youtube' ? `YouTube (${resolved.videoId})` : 'Queued Video')
+    });
+    if (typeof rawUrl !== 'string') setUrlInput('');
+    setShowQueueDrawer(true);
+    setSyncBanner('Added video to Up-Next Queue!');
+  };
+
+  const handleTogglePip = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        setIsPipActive(false);
+        return;
+      }
+      const el = htmlVideoRef.current;
+      if (el && typeof el.requestPictureInPicture === 'function') {
+        await el.requestPictureInPicture();
+        setIsPipActive(true);
+      }
+    } catch (_) {}
   };
 
   const handleTogglePlayPause = () => {
@@ -2738,7 +2787,7 @@ export default function WatchPartyModal({
           <button
             type="submit"
             style={{
-              padding: '8px 16px',
+              padding: '8px 14px',
               borderRadius: '11px',
               border: 'none',
               background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
@@ -2750,6 +2799,28 @@ export default function WatchPartyModal({
             }}
           >
             Play
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddToQueue()}
+            title="Add link to Up-Next Queue"
+            style={{
+              padding: '8px 10px',
+              borderRadius: '11px',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              background: 'rgba(56, 189, 248, 0.14)',
+              color: '#7dd3fc',
+              fontSize: '0.74rem',
+              fontWeight: 800,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <ListPlus size={14} />
+            <span>Queue</span>
           </button>
         </form>
         {urlError && (
@@ -2997,6 +3068,13 @@ export default function WatchPartyModal({
                   if (Date.now() < remoteSyncBlockUntilRef.current) return;
                   emitWatchCommand('seek', { positionSec: e.currentTarget.currentTime || 0, isPlaying: !e.currentTarget.paused });
                 }}
+                onEnded={() => {
+                  if (watchQueueRef.current.length > 0) {
+                    emitWatchCommand('queue_next', { isAuto: true });
+                  }
+                }}
+                onEnterPictureInPicture={() => setIsPipActive(true)}
+                onLeavePictureInPicture={() => setIsPipActive(false)}
                 onError={() => {
                   // If an external website URL isn't a raw stream file, seamlessly switch to embedded iframe player
                   if (sourceKindRef.current === 'video' && isHlsStreamUrl(mediaUrlRef.current)) {
@@ -3779,6 +3857,31 @@ export default function WatchPartyModal({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {(sourceKind === 'video' || sourceKind === 'local') && mediaUrl && typeof document !== 'undefined' && document.pictureInPictureEnabled && (
+                <button
+                  type="button"
+                  onClick={handleTogglePip}
+                  title={isPipActive ? 'Exit Picture-in-Picture' : 'Floating Picture-in-Picture'}
+                  style={{
+                    height: '30px',
+                    padding: '0 8px',
+                    borderRadius: '10px',
+                    border: isPipActive ? '1px solid rgba(168,85,247,0.55)' : '1px solid rgba(255,255,255,0.1)',
+                    background: isPipActive ? 'rgba(168,85,247,0.22)' : 'rgba(255,255,255,0.05)',
+                    color: isPipActive ? '#e9d5ff' : '#cbd5e1',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <PictureInPicture2 size={13} />
+                  <span>PiP</span>
+                </button>
+              )}
+
               {(sourceKind === 'video' || sourceKind === 'local') && mediaUrl && (
                 <button
                   type="button"
@@ -3868,6 +3971,54 @@ export default function WatchPartyModal({
                 }}
               >
                 <RefreshCw size={13} />
+              </button>
+
+              {watchQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => emitWatchCommand('queue_next', { isAuto: false })}
+                  title="Play Next in Queue"
+                  style={{
+                    height: '30px',
+                    padding: '0 8px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(16,185,129,0.45)',
+                    background: 'rgba(16,185,129,0.16)',
+                    color: '#6ee7b7',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <SkipForward size={13} />
+                  <span>Next</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowQueueDrawer((v) => !v)}
+                title="Up-Next Playlist Queue"
+                style={{
+                  height: '30px',
+                  padding: '0 8px',
+                  borderRadius: '10px',
+                  border: showQueueDrawer ? '1px solid rgba(56,189,248,0.5)' : '1px solid rgba(255,255,255,0.1)',
+                  background: showQueueDrawer ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.05)',
+                  color: showQueueDrawer ? '#7dd3fc' : '#cbd5e1',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  cursor: 'pointer'
+                }}
+              >
+                <ListVideo size={13} />
+                <span>{watchQueue.length}</span>
               </button>
 
               <button
@@ -3996,6 +4147,66 @@ export default function WatchPartyModal({
               )}
             </button>
           </div>
+
+          {showQueueDrawer && (
+            <div style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              padding: '8px',
+              borderRadius: '12px',
+              background: 'rgba(15, 23, 42, 0.94)',
+              border: '1px solid rgba(56, 189, 248, 0.25)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.74rem', fontWeight: 800, color: '#7dd3fc' }}>
+                <span>Up-Next Queue ({watchQueue.length})</span>
+                {watchQueue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => emitWatchCommand('queue_clear')}
+                    style={{ background: 'transparent', border: 'none', color: '#fca5a5', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Clear All
+                  </button>
+                )}
+              </div>
+              {watchQueue.length === 0 ? (
+                <div style={{ fontSize: '0.72rem', color: '#64748b', padding: '4px 0' }}>
+                  Paste any YouTube or video URL above and tap <strong>+ Queue</strong> to auto-play next.
+                </div>
+              ) : (
+                <div style={{ maxHeight: '110px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {watchQueue.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '5px 8px',
+                        borderRadius: '8px',
+                        background: 'rgba(255,255,255,0.05)',
+                        fontSize: '0.74rem'
+                      }}
+                    >
+                      <span style={{ minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#e2e8f0' }}>
+                        {idx + 1}. {item.title || item.videoId || item.mediaUrl} <span style={{ color: '#64748b' }}>• {item.addedBy}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => emitWatchCommand('queue_remove', { itemId: item.id })}
+                        title="Remove from queue"
+                        style={{ background: 'transparent', border: 'none', color: '#fca5a5', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {showTheaterChat && (
             <div style={{

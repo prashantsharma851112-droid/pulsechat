@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useRef } from 'r
 import { io } from 'socket.io-client';
 import { AuthContext } from './AuthContext';
 import { BACKEND_URL } from '../utils/config';
-import { subscribeUserToPush, showPushNotification } from '../utils/notifications';
+import { subscribeUserToPush, showPushNotification, saveSwAuthContext } from '../utils/notifications';
 import { updateUserProfileInStorage, appendCachedMessage, updateRecentChatSnippet, updateGroupSnippet, getCachedGroups, formatMessagePreview, updateCachedMessageStatus, removeCachedMessages, resolveSenderDisplayInfo } from '../utils/offlineStorage';
 import { saveMessagesToLocalDb, parseChatParticipants, getCanonicalChatId } from '../utils/localDatabase';
 import { getOrInitDeviceIdentity, ensureDeviceIdentityRegistered, decryptMessageIfNeeded } from '../utils/e2eeCrypto';
@@ -40,8 +40,9 @@ export function SocketProvider({ children }) {
     }
   }, [user, token]);
 
-  // Silently register Web Push subscription if permission already granted (no prompt)
+  // Silently register Web Push subscription & keep SW auth context fresh
   useEffect(() => {
+    saveSwAuthContext(token || null, BACKEND_URL);
     if (user?.id && token) {
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         subscribeUserToPush(token).catch(() => {});

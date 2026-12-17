@@ -582,7 +582,7 @@ export default function App() {
     }
   }, [token, user]);
 
-  // Deep-link from notification clicks (when app opens with ?openChat=...)
+  // Deep-link from notification clicks, PWA shortcuts & Web Share Target (when app opens with ?openChat=... / ?openWatch=1 / ?shareUrl=...)
   useEffect(() => {
     if (!user) return;
 
@@ -591,6 +591,13 @@ export default function App() {
     const senderId = urlParams.get('senderId');
     const isGroup = urlParams.get('isGroup') === '1' || urlParams.get('isGroup') === 'true';
     const coupleRoom = urlParams.get('coupleRoom') || urlParams.get('watchRoom') || urlParams.get('joinGame') || urlParams.get('room');
+    const openWatch = urlParams.get('openWatch') === '1' || urlParams.get('openWatch') === 'true';
+    const tabParam = urlParams.get('tab');
+    const rawShareUrl = urlParams.get('shareUrl') || '';
+    const rawShareText = urlParams.get('shareText') || '';
+    const rawShareTitle = urlParams.get('shareTitle') || '';
+    const combinedShare = `${rawShareUrl} ${rawShareText}`.trim();
+    const extractedShareUrl = (combinedShare.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i)?.[0] || '').trim();
 
     if (coupleRoom) {
       window.__pendingCoupleRoomCode = coupleRoom.trim().toUpperCase();
@@ -598,11 +605,25 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('pulsechat_open_couple_room', {
         detail: { roomCode: coupleRoom.trim().toUpperCase() }
       }));
+    } else if (openWatch || extractedShareUrl) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      if (extractedShareUrl) {
+        window.__pendingWatchPartyUrl = extractedShareUrl;
+      } else {
+        window.__pendingWatchPartyShortcut = true;
+      }
+      primeBackHistory('watch_party_share');
+      window.dispatchEvent(new CustomEvent('pulsechat_open_watch_party', {
+        detail: { url: extractedShareUrl, title: rawShareTitle }
+      }));
+    } else if (tabParam) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      window.dispatchEvent(new CustomEvent('pulsechat_open_tab', { detail: { tab: tabParam } }));
     } else if (openChat || senderId) {
       window.history.replaceState({}, document.title, window.location.pathname);
       openChatById(openChat, senderId, isGroup);
     }
-  }, [user, openChatById]);
+  }, [user, openChatById, socket]);
 
   // Handle service worker & desktop notification click events
   useEffect(() => {
@@ -612,6 +633,21 @@ export default function App() {
       if (event.data?.type === 'OPEN_CHAT') {
         const { chatId, senderId, isGroup } = event.data;
         openChatById(chatId, senderId, isGroup);
+      } else if (event.data?.type === 'MARK_CHAT_READ') {
+        const { chatId, senderId, isGroup } = event.data;
+        const targetId = chatId || senderId;
+        if (user?.id && targetId) {
+          if (isGroup || String(targetId).startsWith('group_')) {
+            clearGroupUnreadCount(user.id, targetId);
+          } else {
+            clearUnreadCount(user.id, targetId);
+            if (senderId) clearUnreadCount(user.id, senderId);
+            window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+          }
+        }
+        if (socket?.connected && chatId) {
+          socket.emit('mark_chat_read', { chatId });
+        }
       }
     };
 
@@ -641,7 +677,7 @@ export default function App() {
       }
       window.removeEventListener('pulsechat_open_chat', handleCustomEvent);
     };
-  }, [user, openChatById]);
+  }, [user, openChatById, socket]);
 
   const pendingIceCandidatesRef = useRef([]);
 
