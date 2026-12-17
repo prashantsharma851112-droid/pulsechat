@@ -551,6 +551,8 @@ export default function WatchPartyModal({
   const subtitleUrlRef = useRef('');
   const showTheaterChatRef = useRef(false);
   const watchQueueRef = useRef([]);
+  const wakeLockRef = useRef(null);
+  const mediaControlsRef = useRef({});
   const theaterChatEndRef = useRef(null);
   const stageContainerRef = useRef(null);
   const localBlobUrlRef = useRef('');
@@ -1835,9 +1837,136 @@ export default function WatchPartyModal({
       } else if (isPlayingRef.current && sourceKindRef.current === 'iframe') {
         setCurrentSec((prev) => prev + playbackRateRef.current * 0.5);
       }
+
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
+        try {
+          const curDur = sourceKindRef.current === 'youtube'
+            ? Number(player?.getDuration?.() || 0)
+            : ((sourceKindRef.current === 'video' || sourceKindRef.current === 'local') && htmlEl && Number.isFinite(htmlEl.duration) ? htmlEl.duration : 0);
+          const curPos = sourceKindRef.current === 'youtube'
+            ? Number(player?.getCurrentTime?.() || 0)
+            : ((sourceKindRef.current === 'video' || sourceKindRef.current === 'local') && htmlEl ? Number(htmlEl.currentTime || 0) : 0);
+          if (curDur > 0 && curPos >= 0 && curPos <= curDur) {
+            navigator.mediaSession.setPositionState({
+              duration: curDur,
+              playbackRate: playbackRateRef.current || 1,
+              position: curPos
+            });
+          }
+        } catch (_) {}
+      }
     }, 500);
     return () => clearInterval(timer);
   }, [isOpen, videoId, mediaUrl, remoteMirrorStream, ytReady, isSeeking]);
+
+  // 3.5. Keep mobile screen awake while actively watching in Watch Party
+  useEffect(() => {
+    let cancelled = false;
+    const releaseWakeLock = async () => {
+      if (wakeLockRef.current) {
+        try { await wakeLockRef.current.release(); } catch (_) {}
+        wakeLockRef.current = null;
+      }
+    };
+    const requestWakeLock = async () => {
+      if (cancelled || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+      if (!isOpen || !isPlaying || (!videoId && !mediaUrl && !remoteMirrorStream)) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (wakeLockRef.current) return;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          sentinel.release?.().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        sentinel.addEventListener?.('release', () => {
+          if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+        });
+      } catch (_) {}
+    };
+
+    if (isOpen && isPlaying && (videoId || mediaUrl || remoteMirrorStream)) {
+      requestWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestWakeLock();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisChange);
+    }
+    return () => {
+      cancelled = true;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisChange);
+      }
+      releaseWakeLock();
+    };
+  }, [isOpen, isPlaying, videoId, mediaUrl, remoteMirrorStream]);
+
+  // 3.6. Lock-screen & notification MediaSession controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const hasActiveVideo = Boolean(isOpen && (videoId || mediaUrl || remoteMirrorStream));
+    if (!hasActiveVideo) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+        ['play', 'pause', 'seekbackward', 'seekforward', 'seekto', 'nexttrack'].forEach((act) => {
+          try { navigator.mediaSession.setActionHandler(act, null); } catch (_) {}
+        });
+      } catch (_) {}
+      return;
+    }
+
+    try {
+      if (typeof window !== 'undefined' && 'MediaMetadata' in window) {
+        navigator.mediaSession.metadata = new window.MediaMetadata({
+          title: mediaTitle || (videoId ? 'YouTube Watch Party' : 'PulseChat Watch Party'),
+          artist: 'PulseChat Theater',
+          album: `Room ${normalizedRoomId.toUpperCase()}`,
+          artwork: [
+            { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
+          ]
+        });
+      }
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (!isPlayingRef.current) mediaControlsRef.current.togglePlayPause?.();
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (isPlayingRef.current) mediaControlsRef.current.togglePlayPause?.();
+      });
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        mediaControlsRef.current.seekBy?.(-(details?.seekOffset || 10));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        mediaControlsRef.current.seekBy?.(details?.seekOffset || 10);
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details?.seekTime === 'number') {
+          mediaControlsRef.current.seekTo?.(details.seekTime);
+        }
+      });
+      navigator.mediaSession.setActionHandler(
+        'nexttrack',
+        watchQueue.length > 0 ? () => mediaControlsRef.current.playNext?.() : null
+      );
+    } catch (_) {}
+
+    return () => {
+      try {
+        ['play', 'pause', 'seekbackward', 'seekforward', 'seekto', 'nexttrack'].forEach((act) => {
+          try { navigator.mediaSession.setActionHandler(act, null); } catch (_) {}
+        });
+      } catch (_) {}
+    };
+  }, [isOpen, videoId, mediaUrl, mediaTitle, remoteMirrorStream, isPlaying, normalizedRoomId, watchQueue.length]);
 
   const syncTracksWithAllPeers = useCallback(async () => {
     for (const [sid, pc] of rtcPeersRef.current.entries()) {
@@ -2157,6 +2286,23 @@ export default function WatchPartyModal({
     } catch (_) {}
     setCurrentSec(nextPos);
     emitWatchCommand('seek', { positionSec: nextPos, isPlaying });
+  };
+
+  mediaControlsRef.current = {
+    togglePlayPause: handleTogglePlayPause,
+    seekBy: handleSeekBy,
+    seekTo: (val) => {
+      try {
+        if (sourceKindRef.current === 'youtube') {
+          playerRef.current?.seekTo?.(val, true);
+        } else if ((sourceKindRef.current === 'video' || sourceKindRef.current === 'local') && htmlVideoRef.current) {
+          htmlVideoRef.current.currentTime = val;
+        }
+      } catch (_) {}
+      setCurrentSec(val);
+      emitWatchCommand('seek', { positionSec: val, isPlaying: isPlayingRef.current });
+    },
+    playNext: () => emitWatchCommand('queue_next', { isAuto: false })
   };
 
   const handleJoinRoomCode = (e) => {
