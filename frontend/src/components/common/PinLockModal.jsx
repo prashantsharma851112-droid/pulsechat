@@ -1,7 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Lock, X, Delete, Check, ShieldCheck, KeyRound } from 'lucide-react';
-import { getSecurityPin, setSecurityPin, verifySecurityPin } from '../../utils/securityLock';
+import { Lock, X, Delete, Check, ShieldCheck, KeyRound, Fingerprint } from 'lucide-react';
+import {
+  getSecurityPin,
+  setSecurityPin,
+  verifySecurityPin,
+  isBiometricEnabled,
+  verifyBiometricCredential
+} from '../../utils/securityLock';
 
 export default function PinLockModal({
   isOpen = true,
@@ -17,6 +23,40 @@ export default function PinLockModal({
   const [confirmPin, setConfirmPin] = useState('');
   const [isConfirmingStep, setIsConfirmingStep] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const biometricAutoTriedRef = useRef(false);
+
+  const handleBiometricUnlock = useCallback(async (isAutoPrompt = false) => {
+    if (mode !== 'verify' || !isBiometricEnabled()) return;
+    setBiometricBusy(true);
+    try {
+      const result = await verifyBiometricCredential();
+      if (result?.ok) {
+        if (onSuccess) onSuccess();
+      } else if (!isAutoPrompt && result?.error !== 'NotAllowedError' && result?.error !== 'AbortError') {
+        setErrorMsg('Biometric verification failed. Use your 4-digit PIN.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  }, [mode, onSuccess]);
+
+  useEffect(() => {
+    if (isOpen) {
+      const bioReady = mode === 'verify' && isBiometricEnabled();
+      setBiometricAvailable(bioReady);
+      if (bioReady && !biometricAutoTriedRef.current) {
+        biometricAutoTriedRef.current = true;
+        const t = setTimeout(() => {
+          handleBiometricUnlock(true);
+        }, 160);
+        return () => clearTimeout(t);
+      }
+    } else {
+      biometricAutoTriedRef.current = false;
+    }
+  }, [isOpen, mode, handleBiometricUnlock]);
   const [isShaking, setIsShaking] = useState(false);
 
   const handleClose = () => {
@@ -275,8 +315,31 @@ export default function PinLockModal({
             </button>
           ))}
 
-          {/* Empty spacer / clear */}
-          <div />
+          {/* Biometric Unlock button (verify mode) or empty spacer */}
+          {mode === 'verify' && biometricAvailable ? (
+            <button
+              type="button"
+              onClick={() => handleBiometricUnlock(false)}
+              disabled={biometricBusy}
+              title="Unlock with Fingerprint / Face"
+              style={{
+                height: '54px',
+                borderRadius: '16px',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: '#34d399',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: biometricBusy ? 'wait' : 'pointer',
+                transition: 'all 0.12s ease'
+              }}
+            >
+              <Fingerprint size={22} />
+            </button>
+          ) : (
+            <div />
+          )}
 
           {/* 0 */}
           <button

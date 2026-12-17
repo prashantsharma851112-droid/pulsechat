@@ -1775,6 +1775,15 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
 
   // Reply state (WhatsApp style)
   const [replyTo, setReplyTo] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const editingMessageRef = useRef(null);
+  useEffect(() => {
+    editingMessageRef.current = editingMessage;
+  }, [editingMessage]);
+  useEffect(() => {
+    setEditingMessage(null);
+    editingMessageRef.current = null;
+  }, [chatId]);
   const replyInputRef = useRef(null);
 
   // Track if this is the initial load (to use instant scroll vs smooth scroll)
@@ -4432,7 +4441,79 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     // it decrypts and persists to IndexedDB before dispatching pulsechat_new_message below.
     socket.on('poll_updated', handlePollUpdate);
     socket.on('poll_edited', handlePollEdit);
+    const handleMessageEdited = async (data) => {
+      if (!data || !data.messageId) return;
+      const incomingChat = data.chatId || data.canonicalChatId;
+      if (incomingChat && !matchesConversation(data.chatId, data.canonicalChatId, { isGroup, activeChatId, activeChat, currentUserId: user?.id, user, chatId, partnerId: activeChat?.id })) {
+        return;
+      }
+      const targetId = String(data.messageId).trim();
+      const tempMatchId = data.clientTempId ? String(data.clientTempId).trim() : '';
+      const myIds = new Set([user?.id, user?._id, user?.username].filter(Boolean).map(String));
+
+      let decryptedContent = data.content;
+      let wasDecrypted = !data.isEncrypted;
+      if (data.isEncrypted && data.envelope) {
+        try {
+          const identity = myIdentityRef.current || (user?.id && token ? await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL) : null);
+          if (identity && !myIdentityRef.current) myIdentityRef.current = identity;
+          if (identity?.keyPair?.privateKey) {
+            const dec = await decryptMessageIfNeeded(
+              { id: targetId, isEncrypted: true, envelope: data.envelope, content: data.content, chatId: incomingChat || chatId },
+              identity.keyPair.privateKey,
+              identity.deviceId
+            );
+            if (dec && typeof dec.content === 'string' && dec._decrypted) {
+              decryptedContent = dec.content;
+              wasDecrypted = true;
+            }
+          }
+        } catch (_) {}
+      }
+
+      const editedAtVal = data.editedAt || new Date().toISOString();
+      setMessages(prev => {
+        let updatedLatest = null;
+        const next = prev.map((m, idx) => {
+          const isMatch = Boolean(
+            (m.id && String(m.id).trim() === targetId) ||
+            (m._id && String(m._id).trim() === targetId) ||
+            (tempMatchId && m.clientTempId && String(m.clientTempId).trim() === tempMatchId)
+          );
+          if (!isMatch) return m;
+          const isMine = m.senderId && myIds.has(String(m.senderId));
+          const preservedMinePlaintext = !wasDecrypted && isMine && m._decrypted && m.content && m.content !== '[Encrypted Message]';
+          const nextMsg = {
+            ...m,
+            content: preservedMinePlaintext ? m.content : decryptedContent,
+            isEncrypted: Boolean(data.isEncrypted),
+            envelope: data.envelope || null,
+            isEdited: true,
+            editedAt: editedAtVal,
+            ...((wasDecrypted || preservedMinePlaintext) ? { _decrypted: true } : {})
+          };
+          if (idx === prev.length - 1) updatedLatest = nextMsg;
+          return nextMsg;
+        });
+        setCachedMessages(chatId, next);
+        if (updatedLatest && user?.id) {
+          updateRecentChatSnippet(user.id, chatId, updatedLatest, { ...activeChat, avatar: chatAvatar || activeChat?.avatar });
+          window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+        }
+        return next;
+      });
+
+      updateCachedMessageStatus(chatId, targetId, {
+        ...(wasDecrypted ? { content: decryptedContent, _decrypted: true } : {}),
+        isEncrypted: Boolean(data.isEncrypted),
+        envelope: data.envelope || null,
+        isEdited: true,
+        editedAt: editedAtVal
+      });
+    };
+
     socket.on('message_deleted', handleMessageDeleted);
+    socket.on('message_edited', handleMessageEdited);
     socket.on('message_read_update', handleReadUpdate);
     socket.on('chat_read_update', handleChatReadUpdate);
     socket.on('message_delivered_update', handleMessageDeliveredUpdate);
@@ -4534,6 +4615,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       socket.off('poll_updated', handlePollUpdate);
       socket.off('poll_edited', handlePollEdit);
       socket.off('message_deleted', handleMessageDeleted);
+      socket.off('message_edited', handleMessageEdited);
       socket.off('message_read_update', handleReadUpdate);
       socket.off('chat_read_update', handleChatReadUpdate);
       socket.off('message_delivered_update', handleMessageDeliveredUpdate);
@@ -5325,7 +5407,127 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     setShowScheduleModal(true);
   }, []);
 
+  const handleStartEditMessage = useCallback((msg) => {
+    if (!msg || msg.type !== 'text') return;
+    setReplyTo(null);
+    setEditingMessage(msg);
+    editingMessageRef.current = msg;
+    inputCapsuleRef.current?.setText(msg.content || '');
+    replyInputRef.current?.focus();
+  }, []);
+
+  const handleSubmitEditMessage = useCallback(async (rawText, targetMsg) => {
+    const trimmed = String(rawText || '').trim();
+    setEditingMessage(null);
+    editingMessageRef.current = null;
+    if (!trimmed || !targetMsg) return;
+    if (trimmed === String(targetMsg.content || '').trim()) return;
+
+    const createdMs = new Date(targetMsg.timestamp || targetMsg.createdAt || 0).getTime();
+    if (!createdMs || Date.now() - createdMs > 15 * 60 * 1000) {
+      setActionToast('Messages can only be edited within 15 minutes.');
+      setTimeout(() => setActionToast(''), 3000);
+      return;
+    }
+
+    const msgId = targetMsg.id || targetMsg._id || targetMsg.clientTempId;
+    if (!msgId) return;
+    const editedAt = new Date().toISOString();
+    const targetPartnerId = String(activeChat?.id || activeChat?._id || activeChat?.userId || activeChat?.username || '').trim();
+
+    let wireContent = trimmed;
+    let isEncrypted = false;
+    let envelope = null;
+
+    if (!isAnonymousBot && (isGroup ? Boolean(chatId) : Boolean(targetPartnerId))) {
+      try {
+        const enc = await encryptPayloadForTarget(
+          {
+            type: 'text',
+            content: trimmed,
+            ...(targetMsg.replyTo ? { replyTo: targetMsg.replyTo } : {})
+          },
+          {
+            userId: user.id,
+            partnerId: targetPartnerId,
+            isGroupChat: isGroup,
+            groupId: chatId,
+            groupMembers: activeChat?.members || (isGroup ? Object.keys(groupMembersMap || {}) : null),
+            token,
+            backendUrl: BACKEND_URL,
+            identityRef: myIdentityRef
+          }
+        );
+        envelope = enc.envelope;
+        isEncrypted = true;
+        wireContent = '[Encrypted Message]';
+      } catch (e) {
+        console.warn('Edit E2EE re-encryption error:', e);
+        setActionToast(e.toast || '🔒 Encryption failed. Edit not sent.');
+        setTimeout(() => setActionToast(''), 3500);
+        return;
+      }
+    }
+
+    setMessages(prev => {
+      let updatedLatest = null;
+      const next = prev.map((m, idx) => {
+        const isMatch = Boolean(
+          (m.id && String(m.id) === String(msgId)) ||
+          (m._id && String(m._id) === String(msgId)) ||
+          (m.clientTempId && String(m.clientTempId) === String(msgId))
+        );
+        if (!isMatch) return m;
+        const nextMsg = {
+          ...m,
+          content: trimmed,
+          isEdited: true,
+          editedAt,
+          isEncrypted,
+          envelope,
+          _decrypted: true
+        };
+        if (idx === prev.length - 1) updatedLatest = nextMsg;
+        return nextMsg;
+      });
+      setCachedMessages(chatId, next);
+      if (updatedLatest && user?.id) {
+        updateRecentChatSnippet(user.id, chatId, updatedLatest, { ...activeChat, avatar: chatAvatar || activeChat?.avatar });
+        window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+      }
+      return next;
+    });
+
+    updateCachedMessageStatus(chatId, msgId, {
+      content: trimmed,
+      isEdited: true,
+      editedAt,
+      isEncrypted,
+      envelope,
+      _decrypted: true
+    });
+
+    if (socket && socket.connected) {
+      socket.emit('edit_message', {
+        messageId: msgId,
+        chatId,
+        content: wireContent,
+        isEncrypted,
+        envelope
+      }, (ack) => {
+        if (ack?.error) {
+          setActionToast('Could not save edit on server.');
+          setTimeout(() => setActionToast(''), 3000);
+        }
+      });
+    }
+  }, [activeChat, isAnonymousBot, isGroup, chatId, user?.id, groupMembersMap, token, chatAvatar, socket]);
+
   const handleSendText = useCallback((incomingText, forceInstant = false) => {
+    if (editingMessageRef.current) {
+      handleSubmitEditMessage(incomingText, editingMessageRef.current);
+      return;
+    }
     const textToSend = typeof incomingText === 'string' ? incomingText : (inputCapsuleRef.current?.getText() || '');
     if (!textToSend || !textToSend.trim()) return;
 
@@ -7813,6 +8015,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           handlePinMessage={handlePinMessage}
           handleUnpinMessage={handleUnpinMessage}
           setShowMessageInfoModal={setShowMessageInfoModal}
+          onStartEditMessage={handleStartEditMessage}
           isGroup={isGroup}
           blockUser={blockUser}
           setBlockStatus={setBlockStatus}
@@ -8776,6 +8979,54 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
               onSubmitAnswer={handleSendDuoPromptAnswer}
             />
           )}
+        </div>
+      )}
+
+      {/* WhatsApp-Style Edit Message Preview Strip */}
+      {editingMessage && (
+        <div className="chat-glass-bar" style={{
+          padding: '8px 16px',
+          background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 85%, transparent)' : 'var(--bg-sidebar)',
+          backdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
+          WebkitBackdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
+          borderTop: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          position: 'relative',
+          zIndex: 2
+        }}>
+          <div style={{ color: 'var(--accent)', flexShrink: 0 }}>
+            <Edit3 size={16} />
+          </div>
+          <div style={{
+            flex: 1,
+            background: 'rgba(0,0,0,0.15)',
+            borderLeft: '3px solid var(--accent)',
+            borderRadius: '8px',
+            padding: '6px 10px',
+            minWidth: 0
+          }}>
+            <div style={{ fontWeight: 700, fontSize: '0.75rem', color: 'var(--accent)', marginBottom: '2px' }}>
+              Editing message
+            </div>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {editingMessage.content || ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingMessage(null);
+              editingMessageRef.current = null;
+              inputCapsuleRef.current?.clear();
+            }}
+            className="icon-btn-ghost"
+            title="Cancel edit"
+            style={{ flexShrink: 0 }}
+          >
+            <X size={18} />
+          </button>
         </div>
       )}
 

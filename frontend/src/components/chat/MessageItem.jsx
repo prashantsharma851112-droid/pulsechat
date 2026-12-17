@@ -2994,6 +2994,11 @@ function MessageItem({
             {isStarred && (
               <Star size={11} fill="#f59e0b" color="#f59e0b" style={{ marginRight: '1px', flexShrink: 0 }} title="Starred message" />
             )}
+            {message.isEdited && (
+              <span style={{ fontSize: '0.62rem', opacity: 0.72, fontStyle: 'italic', marginRight: '3px' }}>
+                Edited
+              </span>
+            )}
             <span>{timeStr}</span>
             {isMine && (
               <span style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -3578,7 +3583,9 @@ function areMessagePropsEqual(prevProps, nextProps) {
       p.isUploading !== n.isUploading ||
       p.reactions !== n.reactions ||
       p.pollData !== n.pollData ||
-      p.viewedBy !== n.viewedBy
+      p.viewedBy !== n.viewedBy ||
+      p.isEdited !== n.isEdited ||
+      p.editedAt !== n.editedAt
     ) {
       return false;
     }

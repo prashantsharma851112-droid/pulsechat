@@ -35,6 +35,7 @@ import {
   SkipForward,
   Trash2
 } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
@@ -476,7 +477,77 @@ export default function WatchPartyModal({
   onShareLinkToChat = null
 }) {
   const { socket } = useContext(SocketContext);
-  const { user } = useContext(AuthContext);
+  const { user, token } = useContext(AuthContext);
+  const [ytSearchResults, setYtSearchResults] = useState([]);
+  const [ytSearching, setYtSearching] = useState(false);
+  const [showYtSearchDropdown, setShowYtSearchDropdown] = useState(false);
+  const [ytSearchError, setYtSearchError] = useState('');
+  const ytSearchAbortRef = useRef(null);
+  const ytSearchTimerRef = useRef(null);
+
+  const handleSearchYouTube = useCallback(async (rawQuery) => {
+    const queryStr = String(typeof rawQuery === 'string' ? rawQuery : urlInput || '').trim();
+    if (!queryStr || resolveWatchVideoSource(queryStr)) {
+      setShowYtSearchDropdown(false);
+      return;
+    }
+    if (!token) {
+      setYtSearchError('Please sign in again to search YouTube.');
+      setShowYtSearchDropdown(true);
+      return;
+    }
+    if (ytSearchAbortRef.current) {
+      try { ytSearchAbortRef.current.abort(); } catch (_) {}
+    }
+    const controller = new AbortController();
+    ytSearchAbortRef.current = controller;
+    setYtSearching(true);
+    setYtSearchError('');
+    setShowYtSearchDropdown(true);
+    try {
+      const resp = await fetch(
+        `${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(queryStr)}&mode=video`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal
+        }
+      );
+      if (!resp.ok) throw new Error('Search failed');
+      const items = await resp.json();
+      if (controller.signal.aborted) return;
+      setYtSearchResults(Array.isArray(items) ? items : []);
+      if (!Array.isArray(items) || items.length === 0) {
+        setYtSearchError('No videos found. Try another search.');
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setYtSearchResults([]);
+      setYtSearchError('Could not load YouTube search results.');
+    } finally {
+      if (ytSearchAbortRef.current === controller) {
+        setYtSearching(false);
+      }
+    }
+  }, [urlInput, token]);
+
+  useEffect(() => {
+    if (ytSearchTimerRef.current) clearTimeout(ytSearchTimerRef.current);
+    const trimmed = String(urlInput || '').trim();
+    if (trimmed.length < 3 || resolveWatchVideoSource(trimmed)) {
+      if (!trimmed) {
+        setShowYtSearchDropdown(false);
+        setYtSearchResults([]);
+        setYtSearchError('');
+      }
+      return;
+    }
+    ytSearchTimerRef.current = setTimeout(() => {
+      handleSearchYouTube(trimmed);
+    }, 450);
+    return () => {
+      if (ytSearchTimerRef.current) clearTimeout(ytSearchTimerRef.current);
+    };
+  }, [urlInput, handleSearchYouTube]);
 
   const fallbackRoomRef = useRef(`watch-${Math.floor(1000 + Math.random() * 9000)}`);
   const [activeRoomId, setActiveRoomId] = useState(() =>
@@ -2900,75 +2971,237 @@ export default function WatchPartyModal({
           </form>
         )}
 
-        {/* Universal Video Link + Gallery / Device Picker Bar */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleLoadUrl();
-          }}
-          style={{ display: 'flex', gap: '6px', alignItems: 'center', flexShrink: 0 }}
-        >
-          <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <Link2 size={14} color="#64748b" style={{ position: 'absolute', left: '10px', pointerEvents: 'none' }} />
-            <input
-              type="text"
-              value={urlInput}
-              onChange={(e) => {
-                setUrlInput(e.target.value);
-                if (urlError) setUrlError('');
-              }}
-              placeholder="Paste any video link (YouTube, web, MP4)..."
+        {/* Universal Video Link + YouTube Search + Gallery Picker Bar */}
+        <div style={{ position: 'relative', flexShrink: 0 }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (resolveWatchVideoSource(urlInput)) {
+                setShowYtSearchDropdown(false);
+                handleLoadUrl();
+              } else {
+                handleSearchYouTube(urlInput);
+              }
+            }}
+            style={{ display: 'flex', gap: '6px', alignItems: 'center', flexShrink: 0 }}
+          >
+            <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <Link2 size={14} color="#64748b" style={{ position: 'absolute', left: '10px', pointerEvents: 'none' }} />
+              <input
+                type="text"
+                value={urlInput}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (urlError) setUrlError('');
+                }}
+                onFocus={() => {
+                  if (ytSearchResults.length > 0 && !resolveWatchVideoSource(urlInput)) {
+                    setShowYtSearchDropdown(true);
+                  }
+                }}
+                placeholder="Search YouTube or paste video link (MP4, web)..."
+                style={{
+                  width: '100%',
+                  padding: '8px 60px 8px 30px',
+                  borderRadius: '11px',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  background: 'rgba(255,255,255,0.05)',
+                  color: '#fff',
+                  fontSize: '0.8rem',
+                  outline: 'none'
+                }}
+              />
+              {urlInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrlInput('');
+                    setShowYtSearchDropdown(false);
+                    setYtSearchResults([]);
+                    setYtSearchError('');
+                    if (urlError) setUrlError('');
+                  }}
+                  title="Clear input"
+                  style={{
+                    position: 'absolute',
+                    right: '30px',
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#94a3b8',
+                    cursor: 'pointer',
+                    padding: '4px',
+                    display: 'flex',
+                    alignItems: 'center'
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSearchYouTube(urlInput)}
+                title="Search YouTube inside Watch Party"
+                style={{
+                  position: 'absolute',
+                  right: '6px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#38bdf8',
+                  cursor: 'pointer',
+                  padding: '4px',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+              >
+                <Search size={14} />
+              </button>
+            </div>
+            <button
+              type="submit"
               style={{
-                width: '100%',
-                padding: '8px 10px 8px 30px',
+                padding: '8px 14px',
                 borderRadius: '11px',
-                border: '1px solid rgba(255,255,255,0.1)',
-                background: 'rgba(255,255,255,0.05)',
+                border: 'none',
+                background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
                 color: '#fff',
-                fontSize: '0.8rem',
-                outline: 'none'
+                fontSize: '0.76rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
               }}
-            />
-          </div>
-          <button
-            type="submit"
-            style={{
-              padding: '8px 14px',
-              borderRadius: '11px',
-              border: 'none',
-              background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
-              color: '#fff',
-              fontSize: '0.76rem',
-              fontWeight: 800,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            Play
-          </button>
-          <button
-            type="button"
-            onClick={() => handleAddToQueue()}
-            title="Add link to Up-Next Queue"
-            style={{
-              padding: '8px 10px',
-              borderRadius: '11px',
-              border: '1px solid rgba(56, 189, 248, 0.35)',
-              background: 'rgba(56, 189, 248, 0.14)',
-              color: '#7dd3fc',
-              fontSize: '0.74rem',
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <ListPlus size={14} />
-            <span>Queue</span>
-          </button>
-        </form>
+            >
+              {resolveWatchVideoSource(urlInput) || !String(urlInput || '').trim() ? 'Play' : 'Search'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowYtSearchDropdown(false);
+                handleAddToQueue();
+              }}
+              title="Add link to Up-Next Queue"
+              style={{
+                padding: '8px 10px',
+                borderRadius: '11px',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                background: 'rgba(56, 189, 248, 0.14)',
+                color: '#7dd3fc',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <ListPlus size={14} />
+              <span>Queue</span>
+            </button>
+          </form>
+
+          {showYtSearchDropdown && (
+            <div style={{
+              marginTop: '6px',
+              background: 'rgba(15, 23, 42, 0.96)',
+              border: '1px solid rgba(56, 189, 248, 0.3)',
+              borderRadius: '12px',
+              padding: '8px',
+              maxHeight: '260px',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              boxShadow: '0 12px 32px rgba(0,0,0,0.55)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#7dd3fc' }}>
+                  {ytSearching ? 'Searching YouTube...' : `YouTube Results (${ytSearchResults.length})`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowYtSearchDropdown(false)}
+                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '2px' }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {ytSearchError && !ytSearching && ytSearchResults.length === 0 && (
+                <div style={{ fontSize: '0.74rem', color: '#94a3b8', padding: '6px 4px' }}>{ytSearchError}</div>
+              )}
+              {ytSearchResults.map((item) => {
+                const videoUrl = item.youtubeUrl || (item.youtubeId ? `https://www.youtube.com/watch?v=${item.youtubeId}` : '');
+                if (!videoUrl) return null;
+                return (
+                  <div
+                    key={item.trackId || item.youtubeId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px',
+                      borderRadius: '9px',
+                      background: 'rgba(255,255,255,0.04)',
+                      border: '1px solid rgba(255,255,255,0.06)'
+                    }}
+                  >
+                    <img
+                      src={item.albumArt}
+                      alt={item.songTitle}
+                      style={{ width: '56px', height: '36px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0, background: '#020617' }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.songTitle}
+                      </div>
+                      <div style={{ fontSize: '0.66rem', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.artistName}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowYtSearchDropdown(false);
+                        handleLoadUrl(videoUrl);
+                      }}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #f43f5e, #ec4899)',
+                        color: '#fff',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    >
+                      Play
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleAddToQueue(videoUrl);
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                        background: 'rgba(56, 189, 248, 0.14)',
+                        color: '#7dd3fc',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    >
+                      + Queue
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
         {urlError && (
           <div style={{ fontSize: '0.72rem', color: '#fca5a5', paddingLeft: '4px' }}>{urlError}</div>
         )}

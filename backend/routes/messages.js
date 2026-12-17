@@ -1208,6 +1208,7 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
   try {
     const q = req.query.q || '';
     if (!q.trim()) return res.json([]);
+    const isVideoMode = req.query.mode === 'video';
 
     const endpoints = [
       'https://jiosaavn-api-tan.vercel.app/api/search/songs?query=',
@@ -1217,7 +1218,7 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
 
     let fullSongItems = [];
 
-    for (const ep of endpoints) {
+    for (const ep of (isVideoMode ? [] : endpoints)) {
       try {
         const fetchRes = await fetch(ep + encodeURIComponent(q.trim()));
         if (fetchRes.ok) {
@@ -1270,7 +1271,7 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
     }
 
     // YouTube Fallback Scraper if Saavn API yields zero items
-    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q.trim() + ' full song audio');
+    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(isVideoMode ? q.trim() : `${q.trim()} full song audio`);
     const response = await fetch(searchUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -1278,7 +1279,7 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
     });
     const html = await response.text();
     const matches = [...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)];
-    const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, 10);
+    const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, isVideoMode ? 8 : 10);
 
     const ytItems = await Promise.all(videoIds.map(async (vId) => {
       try {
@@ -1288,9 +1289,10 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
         return {
           trackId: `yt_${vId}`,
           youtubeId: vId,
-          songTitle: info.title || 'YouTube Track',
-          artistName: info.author_name || 'YouTube Music',
+          songTitle: info.title || (isVideoMode ? 'YouTube Video' : 'YouTube Track'),
+          artistName: info.author_name || (isVideoMode ? 'YouTube' : 'YouTube Music'),
           albumArt: info.thumbnail_url || `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
+          youtubeUrl: `https://www.youtube.com/watch?v=${vId}`,
           audioUrl: `https://www.youtube-nocookie.com/embed/${vId}?autoplay=1&enablejsapi=1`,
           isFullSong: true
         };

@@ -2216,6 +2216,138 @@ io.on('connection', (socket) => {
     io.to(chatId).emit('message_deleted', { messageId: cleanId });
   });
 
+  // Edit Sent Message Handler (WhatsApp-style 15-minute window, sender-only)
+  socket.on('edit_message', async (payload = {}, ackCallback) => {
+    try {
+      const callerId = socket.userId ? String(socket.userId) : '';
+      const myKeys = [
+        callerId,
+        socket.userCustomId,
+        socket.userMongoId,
+        socket.userUsername
+      ].filter(Boolean).map(String);
+      if (myKeys.length === 0) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'UNAUTHENTICATED' });
+        return;
+      }
+
+      const cleanId = String(payload?.messageId || '').trim();
+      if (!cleanId || cleanId === 'undefined' || cleanId === 'null') {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'INVALID_MESSAGE_ID' });
+        return;
+      }
+
+      const existing = await Message.findOne({
+        $or: [
+          { id: cleanId },
+          { clientTempId: cleanId },
+          ...(mongoose.Types.ObjectId.isValid(cleanId) ? [{ _id: cleanId }] : [])
+        ]
+      }).lean();
+
+      if (!existing || existing.type !== 'text') {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'MESSAGE_NOT_EDITABLE' });
+        return;
+      }
+
+      if (!myKeys.includes(String(existing.senderId || ''))) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'UNAUTHORIZED_EDIT' });
+        return;
+      }
+
+      const createdMs = new Date(existing.timestamp || existing.createdAt || 0).getTime();
+      if (!createdMs || Date.now() - createdMs > 15 * 60 * 1000) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'EDIT_WINDOW_EXPIRED' });
+        return;
+      }
+
+      const targetChatId = String(payload?.chatId || existing.chatId || '').trim();
+      if (targetChatId) {
+        const isAuth = await isUserAuthorizedForChat(targetChatId, callerId);
+        if (!isAuth) {
+          if (typeof ackCallback === 'function') ackCallback({ error: 'UNAUTHORIZED_CHAT' });
+          return;
+        }
+      }
+
+      const isEncrypted = Boolean(payload?.isEncrypted && payload?.envelope && typeof payload.envelope === 'object');
+      const newContent = isEncrypted
+        ? String(payload?.content || '[Encrypted Message]')
+        : String(payload?.content || '').trim();
+
+      if (!isEncrypted && !newContent) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'EMPTY_CONTENT' });
+        return;
+      }
+      if (newContent.length > 5000) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'MESSAGE_TOO_LONG' });
+        return;
+      }
+
+      const updatedMsg = await db.editMessage(cleanId, {
+        content: newContent,
+        isEncrypted,
+        envelope: isEncrypted ? payload.envelope : null,
+        editedAt: new Date()
+      });
+
+      if (!updatedMsg) {
+        if (typeof ackCallback === 'function') ackCallback({ error: 'MESSAGE_NOT_FOUND' });
+        return;
+      }
+
+      const editedAtIso = updatedMsg.editedAt ? new Date(updatedMsg.editedAt).toISOString() : new Date().toISOString();
+      const resolvedChatId = updatedMsg.chatId || targetChatId;
+      const canonicalChatId = (resolvedChatId && resolvedChatId.includes('_'))
+        ? resolvedChatId.split('_').sort().join('_')
+        : resolvedChatId;
+
+      const editEventPayload = {
+        messageId: updatedMsg.id || cleanId,
+        clientTempId: updatedMsg.clientTempId || null,
+        chatId: resolvedChatId,
+        canonicalChatId,
+        content: updatedMsg.content,
+        isEncrypted: Boolean(updatedMsg.isEncrypted),
+        envelope: updatedMsg.envelope || null,
+        isEdited: true,
+        editedAt: editedAtIso
+      };
+
+      if (resolvedChatId) io.to(resolvedChatId).emit('message_edited', editEventPayload);
+      if (canonicalChatId && canonicalChatId !== resolvedChatId) {
+        io.to(canonicalChatId).emit('message_edited', editEventPayload);
+      }
+
+      if (updatedMsg.isGroup) {
+        try {
+          const Group = require('./models/Group');
+          const grp = await Group.findOne({ id: resolvedChatId }).select('members').lean();
+          if (grp && Array.isArray(grp.members)) {
+            grp.members.forEach((memberId) => {
+              if (memberId) io.to(`user_${memberId}`).emit('message_edited', editEventPayload);
+            });
+          }
+        } catch (_) {}
+      } else {
+        const otherId = updatedMsg.receiverId && !myKeys.includes(String(updatedMsg.receiverId))
+          ? String(updatedMsg.receiverId)
+          : await getOtherParticipantId(resolvedChatId, callerId);
+        if (otherId) {
+          const rRooms = await resolveUserRooms(otherId);
+          rRooms.forEach((r) => io.to(r).emit('message_edited', editEventPayload));
+        }
+        const sRooms = (await resolveUserRooms(callerId)).filter((r) => !socket.rooms.has(r));
+        sRooms.forEach((r) => io.to(r).emit('message_edited', editEventPayload));
+      }
+
+      if (typeof ackCallback === 'function') ackCallback({ success: true, message: editEventPayload });
+    } catch (err) {
+      console.error('edit_message error:', err);
+      if (typeof ackCallback === 'function') ackCallback({ error: 'EDIT_FAILED' });
+    }
+  });
+
   // Delete Message For Me Handler (Single user deletion)
   socket.on('delete_message_for_me', async ({ messageId, chatId, userId }) => {
     const targetUser = userId || socket.userId;

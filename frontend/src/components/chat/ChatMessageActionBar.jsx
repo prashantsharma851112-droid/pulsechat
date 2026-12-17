@@ -12,6 +12,7 @@ import {
   Info,
   Ban
 } from 'lucide-react';
+import { Edit3 } from 'lucide-react';
 
 const ChatMessageActionBar = React.memo(function ChatMessageActionBar({
   chatWallpaper,
@@ -35,6 +36,7 @@ const ChatMessageActionBar = React.memo(function ChatMessageActionBar({
   handlePinMessage,
   handleUnpinMessage,
   setShowMessageInfoModal,
+  onStartEditMessage,
   isGroup,
   blockUser,
   setBlockStatus,
@@ -203,6 +205,31 @@ const ChatMessageActionBar = React.memo(function ChatMessageActionBar({
                   >
                     <Pin size={16} color="var(--accent)" />
                     <span>{pinnedMessage?.id === selectedActionMessages[0]?.id ? 'Unpin message' : 'Pin message'}</span>
+                  </button>
+                )}
+
+                {selectedActionMessages.length === 1 && (() => {
+                  const target = selectedActionMessages[0];
+                  const isOwn = Boolean(target && (
+                    (user?.id && String(target.senderId) === String(user.id)) ||
+                    (user?._id && String(target.senderId) === String(user._id)) ||
+                    (user?.username && String(target.senderId) === String(user.username))
+                  ));
+                  const createdMs = new Date(target?.timestamp || target?.createdAt || 0).getTime();
+                  const withinWindow = Boolean(createdMs && (Date.now() - createdMs <= 15 * 60 * 1000));
+                  return isOwn && target?.type === 'text' && target?.status !== 'failed' && withinWindow;
+                })() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedActionMessages[0];
+                      setShowActionMoreMenu(false);
+                      setSelectedActionMessages([]);
+                      onStartEditMessage?.(target);
+                    }}
+                  >
+                    <Edit3 size={16} color="var(--accent)" />
+                    <span>Edit</span>
                   </button>
                 )}
 

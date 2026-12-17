@@ -46,6 +46,9 @@ const messageSchema = new mongoose.Schema({
   replyTo: { type: Object, default: null }, // { id, content, type, senderId, senderName }
   // WhatsApp-style forwarded indicator
   isForwarded: { type: Boolean, default: false },
+  // WhatsApp-style edit indicator (15-min edit window)
+  isEdited: { type: Boolean, default: false },
+  editedAt: { type: Date, default: null },
   // Instagram-style Story reply / reaction / share data
   storyReply: { type: Object, default: null },
   // Instagram-style Vanish Mode (Permanent Auto-evaporate on chat exit)

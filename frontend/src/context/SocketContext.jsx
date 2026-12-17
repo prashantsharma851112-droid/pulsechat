@@ -553,6 +553,54 @@ export function SocketProvider({ children }) {
         handleIncomingDurableMessage(msg);
       });
 
+      newSocket.on('message_edited', async (data) => {
+        try {
+          if (!data || !data.messageId) return;
+          const targetChatId = data.chatId || data.canonicalChatId;
+          const curUser = userRef.current || user;
+          const curId = curUser?.id || curUser?._id;
+          if (!targetChatId || !curId) return;
+
+          let decryptedContent = data.content;
+          let wasDecrypted = !data.isEncrypted;
+          if (data.isEncrypted && data.envelope) {
+            let identity = deviceIdentityRef.current;
+            if (!identity && curId) {
+              try {
+                identity = await getOrInitDeviceIdentity(curId);
+                deviceIdentityRef.current = identity;
+              } catch (_) {}
+            }
+            if (identity?.keyPair?.privateKey) {
+              try {
+                const dec = await decryptMessageIfNeeded(
+                  { id: data.messageId, isEncrypted: true, envelope: data.envelope, content: data.content, chatId: targetChatId },
+                  identity.keyPair.privateKey,
+                  identity.deviceId
+                );
+                if (dec && typeof dec.content === 'string' && dec._decrypted) {
+                  decryptedContent = dec.content;
+                  wasDecrypted = true;
+                }
+              } catch (_) {}
+            }
+          }
+
+          const updates = {
+            ...(wasDecrypted ? { content: decryptedContent, _decrypted: true } : {}),
+            isEncrypted: Boolean(data.isEncrypted),
+            envelope: data.envelope || null,
+            isEdited: true,
+            editedAt: data.editedAt || new Date().toISOString()
+          };
+          updateCachedMessageStatus(targetChatId, data.messageId, updates);
+          if (data.clientTempId) {
+            updateCachedMessageStatus(targetChatId, data.clientTempId, updates);
+          }
+          window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+        } catch (_) {}
+      });
+
       newSocket.on('aura_changed', (data) => {
         try {
           window.dispatchEvent(new CustomEvent('pulsechat_aura_changed', { detail: data }));

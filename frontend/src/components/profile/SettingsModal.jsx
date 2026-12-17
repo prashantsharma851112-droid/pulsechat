@@ -10,6 +10,7 @@ import {
   Ghost, Search, Volume2, VolumeX, Download, Upload, Database, CheckCircle, KeyRound, QrCode,
   Camera, Smartphone, Copy
 } from 'lucide-react';
+import { Fingerprint } from 'lucide-react';
 import { requestNotificationPermission, showPushNotification } from '../../utils/notifications';
 import { playSound } from '../../utils/audio';
 import { BACKEND_URL } from '../../utils/config';
@@ -28,7 +29,18 @@ import { getProAuraRingClass } from '../common/VibeAuraRing';
 import { useBackHandler } from '../../utils/backNavigation';
 import { DISGUISE_PRESETS, getAppDisguise, applyAppDisguise } from '../../utils/appDisguise';
 import PinLockModal from '../common/PinLockModal';
-import { isAppLockEnabled, setAppLockEnabled, getSecurityPin, isChatMuted, setChatMuted, getMutedChats } from '../../utils/securityLock';
+import {
+  isAppLockEnabled,
+  setAppLockEnabled,
+  getSecurityPin,
+  isChatMuted,
+  setChatMuted,
+  getMutedChats,
+  isBiometricSupported,
+  isBiometricEnabled,
+  registerBiometricCredential,
+  disableBiometricUnlock
+} from '../../utils/securityLock';
 
 const THEMES = [
   { id: 'midnight_amoled', name: '🖤 Midnight AMOLED (Default)', color: '#000000', isPro: false },
@@ -1246,10 +1258,37 @@ export default function SettingsModal({
   const [notificationSearchQuery, setNotificationSearchQuery] = useState('');
   const [mutedChatIds, setMutedChatIds] = useState(() => getMutedChats());
 
-  // App Lock (PIN Security)
+  // App Lock (PIN & Biometric Security)
   const [appLockEnabledState, setAppLockEnabledState] = useState(() => isAppLockEnabled());
   const [showAppLockPinModal, setShowAppLockPinModal] = useState(false);
   const [appLockPinMode, setAppLockPinMode] = useState('setup');
+  const [biometricSupportedState] = useState(() => isBiometricSupported());
+  const [biometricEnabledState, setBiometricEnabledState] = useState(() => isBiometricEnabled());
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricStatusMsg, setBiometricStatusMsg] = useState('');
+
+  const handleToggleBiometricUnlock = async () => {
+    if (biometricBusy) return;
+    setBiometricStatusMsg('');
+    if (biometricEnabledState) {
+      disableBiometricUnlock();
+      setBiometricEnabledState(false);
+      return;
+    }
+    setBiometricBusy(true);
+    try {
+      const result = await registerBiometricCredential(user?.displayName || user?.username || 'PulseChat User');
+      if (result?.ok) {
+        setBiometricEnabledState(true);
+        setBiometricStatusMsg('Fingerprint / Face unlock enabled ✨');
+      } else {
+        setBiometricEnabledState(false);
+        setBiometricStatusMsg(result?.message || 'Could not enable biometric unlock.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
 
   const handleToggleChatMuteInSettings = (targetContact) => {
     if (!user?.id || !targetContact?.id) return;
@@ -2358,23 +2397,90 @@ export default function SettingsModal({
                 </div>
 
                 {appLockEnabledState && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAppLockPinMode('change');
-                        setShowAppLockPinModal(true);
-                      }}
-                      className="btn-secondary"
-                      style={{
-                        padding: '6px 14px',
-                        fontSize: '0.78rem',
-                        borderRadius: '8px',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Change PIN 🔑
-                    </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                    {biometricSupportedState && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div
+                          onClick={handleToggleBiometricUnlock}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            cursor: biometricBusy ? 'wait' : 'pointer',
+                            gap: '10px',
+                            padding: '4px 0'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div style={{
+                              width: '34px',
+                              height: '34px',
+                              borderRadius: '10px',
+                              background: biometricEnabledState ? 'rgba(16, 185, 129, 0.15)' : 'var(--hover-bg)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0
+                            }}>
+                              <Fingerprint size={18} color={biometricEnabledState ? '#10b981' : 'var(--text-muted)'} />
+                            </div>
+                            <div>
+                              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                                Fingerprint / Face Unlock
+                              </div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                {biometricBusy
+                                  ? 'Waiting for device biometric...'
+                                  : 'Unlock App & Locked Chats in 1 tap (PIN stays as backup)'}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{
+                            width: '38px',
+                            height: '22px',
+                            borderRadius: '11px',
+                            background: biometricEnabledState ? '#10b981' : 'var(--border)',
+                            position: 'relative',
+                            transition: 'all 0.2s ease',
+                            flexShrink: 0
+                          }}>
+                            <div style={{
+                              width: '18px',
+                              height: '18px',
+                              borderRadius: '50%',
+                              background: '#fff',
+                              position: 'absolute',
+                              top: '2px',
+                              left: biometricEnabledState ? '18px' : '2px',
+                              transition: 'all 0.2s ease'
+                            }} />
+                          </div>
+                        </div>
+                        {biometricStatusMsg && (
+                          <div style={{ fontSize: '0.71rem', color: biometricEnabledState ? '#10b981' : '#f59e0b', paddingLeft: '44px' }}>
+                            {biometricStatusMsg}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppLockPinMode('change');
+                          setShowAppLockPinModal(true);
+                        }}
+                        className="btn-secondary"
+                        style={{
+                          padding: '6px 14px',
+                          fontSize: '0.78rem',
+                          borderRadius: '8px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Change PIN 🔑
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

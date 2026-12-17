@@ -393,6 +393,45 @@ module.exports = {
     return msg.toObject();
   },
 
+  editMessage: async (msgId, updates = {}) => {
+    const cleanId = String(msgId || '').trim();
+    if (!cleanId) return null;
+    const mongoose = require('mongoose');
+    const query = {
+      $or: [
+        { id: cleanId },
+        { clientTempId: cleanId },
+        ...(mongoose.Types.ObjectId.isValid(cleanId) ? [{ _id: cleanId }] : [])
+      ]
+    };
+    const msg = await Message.findOne(query);
+    if (!msg) return null;
+
+    if (typeof updates.content === 'string') {
+      msg.content = updates.content;
+    }
+    if (typeof updates.isEncrypted === 'boolean') {
+      msg.isEncrypted = updates.isEncrypted;
+    }
+    if (updates.envelope !== undefined) {
+      msg.envelope = updates.envelope;
+      msg.markModified('envelope');
+    }
+    msg.isEdited = true;
+    msg.editedAt = updates.editedAt ? new Date(updates.editedAt) : new Date();
+
+    await msg.save();
+
+    if (msg.chatId) {
+      try {
+        const redis = require('../utils/redis');
+        redis.invalidateChat(msg.chatId).catch(() => {});
+      } catch {}
+    }
+
+    return msg.toObject();
+  },
+
   deleteMessageForMe: async (msgId, userId) => {
     if (!msgId || !userId) return null;
     const msg = await Message.findOne({ id: msgId });

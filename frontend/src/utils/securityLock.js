@@ -271,3 +271,171 @@ export function setChatArchived(userId, chatId, archived) {
     window.dispatchEvent(new CustomEvent('pulsechat_archived_chats_updated', { detail: { chatId, target, archived: !!archived } }));
   } catch (e) {}
 }
+
+const BIOMETRIC_ENABLED_KEY = 'pulsechat_biometric_enabled';
+const BIOMETRIC_CRED_ID_KEY = 'pulsechat_biometric_cred_id';
+const BIOMETRIC_USER_ID_KEY = 'pulsechat_biometric_user_id';
+
+function base64UrlEncode(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const base64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function isBiometricSupported() {
+  try {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    if (window.isSecureContext === false) return false;
+    return (
+      typeof window.PublicKeyCredential !== 'undefined' &&
+      typeof navigator.credentials?.create === 'function' &&
+      typeof navigator.credentials?.get === 'function'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getBiometricCredentialId() {
+  try {
+    return localStorage.getItem(BIOMETRIC_CRED_ID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function isBiometricEnabled() {
+  try {
+    return (
+      isBiometricSupported() &&
+      localStorage.getItem(BIOMETRIC_ENABLED_KEY) === 'true' &&
+      Boolean(getBiometricCredentialId())
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function disableBiometricUnlock() {
+  try {
+    localStorage.setItem(BIOMETRIC_ENABLED_KEY, 'false');
+    localStorage.removeItem(BIOMETRIC_CRED_ID_KEY);
+    window.dispatchEvent(new CustomEvent('pulsechat_biometric_changed', { detail: { enabled: false } }));
+  } catch {}
+}
+
+export async function registerBiometricCredential(userLabel = 'PulseChat User') {
+  if (!isBiometricSupported()) {
+    return { ok: false, error: 'NOT_SUPPORTED', message: 'Biometric unlock is not supported on this device or connection.' };
+  }
+  try {
+    let userHandleB64 = '';
+    try {
+      userHandleB64 = localStorage.getItem(BIOMETRIC_USER_ID_KEY) || '';
+    } catch {}
+    let userHandleBytes;
+    if (userHandleB64) {
+      userHandleBytes = base64UrlDecode(userHandleB64);
+    } else {
+      userHandleBytes = new Uint8Array(16);
+      window.crypto.getRandomValues(userHandleBytes);
+      try {
+        localStorage.setItem(BIOMETRIC_USER_ID_KEY, base64UrlEncode(userHandleBytes));
+      } catch {}
+    }
+
+    const challenge = new Uint8Array(32);
+    window.crypto.getRandomValues(challenge);
+    const label = String(userLabel || 'PulseChat User').slice(0, 64);
+
+    const credential = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: 'PulseChat' },
+        user: {
+          id: userHandleBytes,
+          name: label,
+          displayName: label
+        },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 }
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+          residentKey: 'preferred'
+        },
+        timeout: 60000,
+        attestation: 'none'
+      }
+    });
+
+    if (!credential || !credential.rawId) {
+      return { ok: false, error: 'EMPTY_CREDENTIAL', message: 'Could not register biometric credential.' };
+    }
+
+    const credId = base64UrlEncode(credential.rawId);
+    localStorage.setItem(BIOMETRIC_CRED_ID_KEY, credId);
+    localStorage.setItem(BIOMETRIC_ENABLED_KEY, 'true');
+    window.dispatchEvent(new CustomEvent('pulsechat_biometric_changed', { detail: { enabled: true } }));
+    return { ok: true, credentialId: credId };
+  } catch (err) {
+    const errName = err?.name || 'BIOMETRIC_ERROR';
+    let message = 'Biometric setup failed. Ensure screen lock / fingerprint is set on this device.';
+    if (errName === 'NotAllowedError' || errName === 'AbortError') {
+      message = 'Biometric prompt was cancelled or timed out.';
+    } else if (errName === 'NotSupportedError' || errName === 'SecurityError') {
+      message = 'Device biometric authenticator unavailable in this browser/WebView.';
+    }
+    return { ok: false, error: errName, message };
+  }
+}
+
+export async function verifyBiometricCredential() {
+  if (!isBiometricEnabled()) {
+    return { ok: false, error: 'NOT_ENABLED' };
+  }
+  try {
+    const credId = getBiometricCredentialId();
+    const rawId = base64UrlDecode(credId);
+    const challenge = new Uint8Array(32);
+    window.crypto.getRandomValues(challenge);
+
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        allowCredentials: [
+          {
+            id: rawId,
+            type: 'public-key',
+            transports: ['internal', 'hybrid']
+          }
+        ],
+        userVerification: 'required',
+        timeout: 60000
+      }
+    });
+
+    if (!assertion || !assertion.rawId) {
+      return { ok: false, error: 'VERIFICATION_FAILED' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.name || 'BIOMETRIC_FAILED' };
+  }
+}
