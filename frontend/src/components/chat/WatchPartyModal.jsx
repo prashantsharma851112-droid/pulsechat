@@ -478,6 +478,26 @@ export default function WatchPartyModal({
 }) {
   const { socket } = useContext(SocketContext);
   const { user, token } = useContext(AuthContext);
+
+  const fallbackRoomRef = useRef(`watch-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [activeRoomId, setActiveRoomId] = useState(() =>
+    canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current))
+  );
+  useEffect(() => {
+    const next = canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current));
+    if (next) setActiveRoomId(next);
+  }, [roomId, chatId]);
+
+  const normalizedRoomId = activeRoomId;
+  const [showJoinRoomInput, setShowJoinRoomInput] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(() => Boolean(socket?.connected));
+  const [autoplayMuted, setAutoplayMuted] = useState(false);
+  const [ytEmbedError, setYtEmbedError] = useState('');
+
+  const [urlInput, setUrlInput] = useState(initialUrl || '');
+  const [urlError, setUrlError] = useState('');
   const [ytSearchResults, setYtSearchResults] = useState([]);
   const [ytSearching, setYtSearching] = useState(false);
   const [showYtSearchDropdown, setShowYtSearchDropdown] = useState(false);
@@ -548,26 +568,6 @@ export default function WatchPartyModal({
       if (ytSearchTimerRef.current) clearTimeout(ytSearchTimerRef.current);
     };
   }, [urlInput, handleSearchYouTube]);
-
-  const fallbackRoomRef = useRef(`watch-${Math.floor(1000 + Math.random() * 9000)}`);
-  const [activeRoomId, setActiveRoomId] = useState(() =>
-    canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current))
-  );
-  useEffect(() => {
-    const next = canonicalWatchRoomId(roomId || (chatId ? `chat_${chatId}` : fallbackRoomRef.current));
-    if (next) setActiveRoomId(next);
-  }, [roomId, chatId]);
-
-  const normalizedRoomId = activeRoomId;
-  const [showJoinRoomInput, setShowJoinRoomInput] = useState(false);
-  const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
-  const [socketConnected, setSocketConnected] = useState(() => Boolean(socket?.connected));
-  const [autoplayMuted, setAutoplayMuted] = useState(false);
-  const [ytEmbedError, setYtEmbedError] = useState('');
-
-  const [urlInput, setUrlInput] = useState(initialUrl || '');
-  const [urlError, setUrlError] = useState('');
   const initialResolved = resolveWatchVideoSource(initialUrl);
   const [sourceKind, setSourceKind] = useState(() => initialResolved?.kind || '');
   const [videoId, setVideoId] = useState(() => initialResolved?.videoId || '');

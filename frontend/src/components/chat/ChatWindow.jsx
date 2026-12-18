@@ -8495,113 +8495,6 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             </span>
           </div>
         )}
-        {!isGroup && !isAnonymousBot && friendshipStatus !== 'friends' && (
-          <div className="chat-glass-bar" style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            padding: '8px 16px',
-            margin: '8px auto 12px auto',
-            maxWidth: '540px',
-            width: 'calc(100% - 24px)',
-            borderRadius: '20px',
-            background: 'rgba(24, 24, 27, 0.94)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
-            fontSize: '0.82rem',
-            color: 'var(--text-muted)',
-            zIndex: 10
-          }}>
-            {friendshipStatus === 'pending_sent' ? (
-              <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                  <Clock size={15} color="#f59e0b" style={{ flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    Sync request sent to <strong style={{ color: 'var(--text-main)' }}>{activeChat.displayName || activeChat.username}</strong>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCancelFriendRequest}
-                  style={{
-                    background: 'rgba(239, 68, 68, 0.15)',
-                    color: '#f87171',
-                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                    borderRadius: '16px',
-                    padding: '4px 13px',
-                    fontSize: '0.74rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Cancel sync request"
-                >
-                  Cancel Request
-                </button>
-              </>
-            ) : friendshipStatus === 'pending_received' ? (
-              <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                  <Sparkles size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <strong style={{ color: 'var(--text-main)' }}>{activeChat.displayName || activeChat.username}</strong> wants to connect
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAcceptFriendRequest}
-                  style={{
-                    background: 'var(--accent, #6366f1)',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '16px',
-                    padding: '5px 16px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 8px rgba(99, 102, 241, 0.4)',
-                    flexShrink: 0
-                  }}
-                >
-                  Accept
-                </button>
-              </>
-            ) : (
-              <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                  <Sparkles size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    Sync with <strong style={{ color: 'var(--text-main)' }}>{activeChat.displayName || activeChat.username}</strong> to chat
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSendFriendRequest}
-                  style={{
-                    background: 'var(--accent, #6366f1)',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '16px',
-                    padding: '5px 16px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    boxShadow: '0 2px 8px rgba(99, 102, 241, 0.4)',
-                    flexShrink: 0
-                  }}
-                >
-                  <Sparkles size={12} /> Sync
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
         {incomingWatchInvite && !showWatchParty && (
           <div style={{
             display: 'flex',
@@ -9130,7 +9023,166 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           <ShieldAlert size={18} color="var(--text-muted)" />
           <span>You cannot reply to this conversation.</span>
         </div>
-      ) : (!isGroup && !isAnonymousBot && friendshipStatus !== 'friends') ? null : isAnonymousBot ? (
+      ) : (!isGroup && !isAnonymousBot && friendshipStatus !== 'friends') ? (
+        <div className="chat-glass-bar" style={{
+          padding: '0.85rem 1rem calc(0.85rem + env(safe-area-inset-bottom, 0px)) 1rem',
+          background: (chatWallpaper && chatWallpaper !== 'none') ? 'color-mix(in srgb, var(--bg-sidebar) 88%, transparent)' : 'var(--bg-sidebar)',
+          backdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
+          WebkitBackdropFilter: (chatWallpaper && chatWallpaper !== 'none') ? 'blur(16px)' : 'none',
+          borderTop: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          position: 'relative',
+          zIndex: 2
+        }}>
+          {friendshipStatus === 'checking' ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', width: '100%', color: 'var(--text-muted)', fontSize: '0.84rem', padding: '4px 0' }}>
+              <Clock size={16} color="var(--text-muted)" />
+              <span>Checking sync status...</span>
+            </div>
+          ) : friendshipStatus === 'pending_sent' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                <div style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '50%',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}>
+                  <Clock size={16} color="#f59e0b" />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    Sync request sent to {activeChat.displayName || activeChat.username}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    Not synced yet — messaging unlocks once accepted
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelFriendRequest}
+                style={{
+                  background: 'rgba(239, 68, 68, 0.15)',
+                  color: '#f87171',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  borderRadius: '16px',
+                  padding: '6px 14px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap'
+                }}
+                title="Cancel sync request"
+              >
+                Cancel Request
+              </button>
+            </>
+          ) : friendshipStatus === 'pending_received' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                <div style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '50%',
+                  background: 'color-mix(in srgb, var(--accent) 16%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--accent) 35%, transparent)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}>
+                  <Sparkles size={16} color="var(--accent)" />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {activeChat.displayName || activeChat.username} wants to connect
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    Accept sync request to unlock chat & calls
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAcceptFriendRequest}
+                style={{
+                  background: 'var(--accent, #6366f1)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '16px',
+                  padding: '7px 16px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 8px rgba(99, 102, 241, 0.4)',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                Accept
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                <div style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '50%',
+                  background: 'color-mix(in srgb, var(--accent) 16%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--accent) 35%, transparent)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}>
+                  <Lock size={15} color="var(--accent)" />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    Not friends with {activeChat.displayName || activeChat.username}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    Chat is unavailable until you sync
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSendFriendRequest}
+                style={{
+                  background: 'var(--accent, #6366f1)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '16px',
+                  padding: '7px 16px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  boxShadow: '0 2px 8px rgba(99, 102, 241, 0.4)',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <Sparkles size={13} /> Sync
+              </button>
+            </>
+          )}
+        </div>
+      ) : isAnonymousBot ? (
         <div className="chat-glass-bar" style={{
           padding: '1rem 1.2rem',
           paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
