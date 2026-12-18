@@ -239,7 +239,10 @@ self.addEventListener('push', (event) => {
     data: { url: targetUrl, messageId, chatId, senderId, isGroup }
   };
   if (chatId && !String(tag || '').startsWith('pc-call-')) {
-    options.actions = [{ action: 'mark_read', title: '✓ Mark Read' }];
+    options.actions = [
+      { action: 'mark_read', title: '✓ Mark Read' },
+      { action: 'reply', type: 'text', title: '↩ Reply', placeholder: 'Type a reply...' }
+    ];
   }
 
   const tasks = [
@@ -298,13 +301,95 @@ function readSwAuthContext() {
   });
 }
 
-// Notification clicked - support Mark Read action or open direct chat
+function dispatchSwReplyToActiveClient(client, payload) {
+  return new Promise((resolve) => {
+    try {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(false), 450);
+      channel.port1.onmessage = (msgEvt) => {
+        clearTimeout(timer);
+        resolve(Boolean(msgEvt?.data?.ack));
+      };
+      client.postMessage(payload, [channel.port2]);
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+// Notification clicked - support Mark Read, inline Reply, or open direct chat
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notifData = event.notification.data || {};
   const chatId = notifData.chatId || '';
   const senderId = notifData.senderId || '';
   const isGroup = !!notifData.isGroup;
+
+  if (event.action === 'reply') {
+    const replyText = typeof event.reply === 'string' ? event.reply.trim() : '';
+    if (replyText && chatId) {
+      event.waitUntil(
+        (async () => {
+          let handledByClient = false;
+          try {
+            const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+            const appClients = clientList.filter((c) => c.url && c.url.startsWith(self.registration.scope));
+            for (const client of appClients) {
+              const acked = await dispatchSwReplyToActiveClient(client, {
+                type: 'NOTIFICATION_REPLY',
+                chatId,
+                senderId,
+                isGroup,
+                replyText,
+                replyToMessageId: notifData.messageId || null
+              });
+              if (acked) {
+                handledByClient = true;
+                break;
+              }
+            }
+          } catch (_) {}
+
+          if (!handledByClient) {
+            const authCtx = await readSwAuthContext();
+            if (authCtx?.token) {
+              const base = String(authCtx.backendUrl || self.registration.scope).replace(/\/+$/, '');
+              const receiverId = isGroup ? '' : senderId;
+              await fetch(`${base}/api/messages/send`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${authCtx.token}`
+                },
+                body: JSON.stringify({
+                  chatId,
+                  receiverId,
+                  isGroup,
+                  content: replyText,
+                  type: 'text',
+                  replyTo: notifData.messageId ? {
+                    id: notifData.messageId,
+                    type: 'text',
+                    senderId: senderId || ''
+                  } : null,
+                  clientTempId: `sw_reply_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+                })
+              }).catch(() => {});
+              await fetch(`${base}/api/messages/${encodeURIComponent(chatId)}/read`, {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${authCtx.token}`
+                }
+              }).catch(() => {});
+            }
+          }
+        })()
+      );
+      return;
+    }
+    // If browser doesn't support inline text input or text is empty, fall through to open chat
+  }
 
   if (event.action === 'mark_read') {
     const work = [];

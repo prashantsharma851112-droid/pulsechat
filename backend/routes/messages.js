@@ -964,23 +964,44 @@ router.post('/anonymous', async (req, res) => {
   }
 });
 
-// Send message via HTTP (Offline Outbox sync fallback)
+// Send message via HTTP (Offline Outbox sync & SW Notification Reply fallback)
 router.post('/send', authMiddleware, async (req, res) => {
   try {
-    const { chatId, receiverId, isGroup, content, type, audioUrl, mediaUrl, pollData, replyTo, clientTempId } = req.body;
+    const {
+      chatId,
+      receiverId,
+      isGroup,
+      content,
+      type,
+      audioUrl,
+      mediaUrl,
+      pollData,
+      replyTo,
+      clientTempId,
+      isEncrypted: clientIsEncrypted,
+      envelope: clientEnvelope
+    } = req.body;
     const senderId = req.user.id;
 
     if (!chatId) return res.status(400).json({ error: 'chatId is required' });
 
+    let effectiveReceiverId = receiverId ? String(receiverId).trim() : '';
+    if (!effectiveReceiverId && !isGroup) {
+      const sep = String(chatId).includes('::') ? '::' : '_';
+      const parts = String(chatId).split(sep).filter(Boolean);
+      const other = parts.find(p => String(p) !== String(senderId));
+      if (other) effectiveReceiverId = String(other);
+    }
+
     // Check if blocked in 1-to-1 chat
-    if (receiverId && !isGroup) {
-      const blockStatus = await db.isUserBlocked(senderId, receiverId);
+    if (effectiveReceiverId && !isGroup) {
+      const blockStatus = await db.isUserBlocked(senderId, effectiveReceiverId);
       if (blockStatus.isBlocked) {
         return res.status(403).json({ error: 'Blocked contact' });
       }
 
       // Check friendship for 1-to-1: both users must be synced
-      if (senderId !== receiverId) {
+      if (senderId !== effectiveReceiverId) {
         const sUser = await User.findOne({
           $or: [
             { id: senderId },
@@ -990,13 +1011,13 @@ router.post('/send', authMiddleware, async (req, res) => {
         });
         const rUser = await User.findOne({
           $or: [
-            { id: receiverId },
-            ...(mongoose.Types.ObjectId.isValid(receiverId) ? [{ _id: receiverId }] : []),
-            { username: receiverId }
+            { id: effectiveReceiverId },
+            ...(mongoose.Types.ObjectId.isValid(effectiveReceiverId) ? [{ _id: effectiveReceiverId }] : []),
+            { username: effectiveReceiverId }
           ]
         });
         if (sUser && rUser) {
-          const rIds = [rUser.id, rUser._id?.toString(), rUser.username, receiverId].filter(Boolean);
+          const rIds = [rUser.id, rUser._id?.toString(), rUser.username, effectiveReceiverId].filter(Boolean);
           const sIds = [sUser.id, sUser._id?.toString(), sUser.username, senderId].filter(Boolean);
           const isFriend = sUser.friends?.some(f => rIds.includes(f)) || rUser.friends?.some(f => sIds.includes(f));
           if (!isFriend) {
@@ -1112,14 +1133,22 @@ router.post('/send', authMiddleware, async (req, res) => {
       }
     }
 
+    const hasValidEnvelope = Boolean(
+      clientIsEncrypted &&
+      clientEnvelope &&
+      typeof clientEnvelope === 'object' &&
+      typeof clientEnvelope.ciphertext === 'string' &&
+      clientEnvelope.ciphertext.length > 0
+    );
+
     const newMsg = {
-      id: 'msg_' + Date.now(),
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       clientTempId: clientTempId || null,
       chatId,
       senderId,
-      receiverId: receiverId || '',
+      receiverId: effectiveReceiverId || '',
       isGroup: !!isGroup,
-      content: content || '',
+      content: hasValidEnvelope ? '[Encrypted Message]' : (content || ''),
       type: type || 'text',
       audioUrl: finalAudioUrl,
       mediaUrl: finalMediaUrl,
@@ -1133,43 +1162,91 @@ router.post('/send', authMiddleware, async (req, res) => {
       timestamp: new Date().toISOString(),
       reactions: {},
       replyTo: replyTo || null,
+      isEncrypted: hasValidEnvelope,
+      envelope: hasValidEnvelope ? clientEnvelope : null,
       expiresAt
     };
 
     await db.saveMessage(newMsg);
 
-    const io = req.app.get('io');
-    if (io) {
-      const isSenderObj = mongoose.Types.ObjectId.isValid(senderId);
-      const sender = await User.findOne({
-        $or: [
-          { id: senderId },
-          ...(isSenderObj ? [{ _id: senderId }] : []),
-          { username: senderId }
-        ]
-      }).select('displayName name username avatar').lean();
-
-      const enrichedMsg = {
-        ...newMsg,
-        senderName: sender?.displayName || sender?.name || sender?.username || senderId,
-        senderUsername: sender?.username || '',
-        senderAvatar: sender?.avatar || null
-      };
-
-      if (isGroup && chatId) {
-        try {
-          const Group = require('../models/Group');
-          const groupDoc = await Group.findOne({ id: chatId }).select('id name avatar').lean();
-          if (groupDoc) {
-            enrichedMsg.groupName = groupDoc.name;
-            enrichedMsg.groupAvatar = groupDoc.avatar || null;
-          }
-        } catch (_) {}
+    const canonicalChatId = (!isGroup && String(chatId).includes('_'))
+      ? String(chatId).split('_').sort().join('_')
+      : chatId;
+    try {
+      const redis = require('../utils/redis');
+      redis.invalidateChat(chatId).catch(() => {});
+      if (canonicalChatId && canonicalChatId !== chatId) {
+        redis.invalidateChat(canonicalChatId).catch(() => {});
       }
+    } catch {}
 
-      io.to(chatId).emit('new_message', enrichedMsg);
-      if (receiverId && !isGroup) {
-        io.to(`user_${receiverId}`).emit('message_notification', enrichedMsg);
+    const io = req.app.get('io');
+    const dispatchWebPush = req.app.get('dispatchWebPush');
+    const isSenderObj = mongoose.Types.ObjectId.isValid(senderId);
+    const sender = await User.findOne({
+      $or: [
+        { id: senderId },
+        ...(isSenderObj ? [{ _id: senderId }] : []),
+        { username: senderId }
+      ]
+    }).select('displayName name username avatar').lean();
+
+    const senderDisplayName = sender?.displayName || sender?.name || sender?.username || senderId;
+    const enrichedMsg = {
+      ...newMsg,
+      senderName: senderDisplayName,
+      senderUsername: sender?.username || '',
+      senderAvatar: sender?.avatar || null
+    };
+
+    if (isGroup && chatId) {
+      try {
+        const Group = require('../models/Group');
+        const groupDoc = await Group.findOne({ id: chatId }).select('id name avatar members').lean();
+        if (groupDoc) {
+          enrichedMsg.groupName = groupDoc.name;
+          enrichedMsg.groupAvatar = groupDoc.avatar || null;
+          if (io) {
+            io.to(chatId).emit('new_message', enrichedMsg);
+            if (Array.isArray(groupDoc.members)) {
+              groupDoc.members.forEach((memberId) => {
+                if (!memberId) return;
+                io.to(`user_${memberId}`).emit('new_message', enrichedMsg);
+                if (String(memberId) !== String(senderId)) {
+                  io.to(`user_${memberId}`).emit('message_notification', enrichedMsg);
+                }
+              });
+            }
+          }
+          if (typeof dispatchWebPush === 'function' && Array.isArray(groupDoc.members)) {
+            const pushBody = hasValidEnvelope ? 'New encrypted message' : (newMsg.content || 'New message');
+            groupDoc.members.forEach((memberId) => {
+              if (memberId && String(memberId) !== String(senderId)) {
+                dispatchWebPush(memberId, `👥 ${groupDoc.name}`, `${senderDisplayName}: ${pushBody}`, `pc-${chatId}`, chatId, newMsg.id, senderId, true, groupDoc.avatar || sender?.avatar || null);
+              }
+            });
+          }
+        } else if (io) {
+          io.to(chatId).emit('new_message', enrichedMsg);
+        }
+      } catch (_) {
+        if (io) io.to(chatId).emit('new_message', enrichedMsg);
+      }
+    } else {
+      if (io) {
+        io.to(chatId).emit('new_message', enrichedMsg);
+        if (canonicalChatId && canonicalChatId !== chatId) {
+          io.to(canonicalChatId).emit('new_message', enrichedMsg);
+        }
+        io.to(`user_${senderId}`).emit('new_message', enrichedMsg);
+        if (effectiveReceiverId) {
+          io.to(`user_${effectiveReceiverId}`).emit('new_message', enrichedMsg);
+          io.to(`user_${effectiveReceiverId}`).emit('message_notification', enrichedMsg);
+        }
+      }
+      if (typeof dispatchWebPush === 'function' && effectiveReceiverId && String(effectiveReceiverId) !== String(senderId)) {
+        const pushBody = hasValidEnvelope ? 'New encrypted message' : (newMsg.content || 'New message');
+        dispatchWebPush(effectiveReceiverId, senderDisplayName, pushBody, `pc-${chatId}`, chatId, newMsg.id, senderId, false, sender?.avatar || null);
       }
     }
 

@@ -33,8 +33,18 @@ const PinLockModal = lazyWithRetry(() => import('./components/common/PinLockModa
 const ChatRestorePromptModal = lazyWithRetry(() => import('./components/common/ChatRestorePromptModal'));
 import { isAppLockEnabled, isChatMuted } from './utils/securityLock';
 import { BACKEND_URL } from './utils/config';
-import { updateUserProfileInStorage, clearUnreadCount, clearGroupUnreadCount, getCachedAllUsers, getCachedGroups, formatMessagePreview } from './utils/offlineStorage';
-import { getLocalDatabaseStats } from './utils/localDatabase';
+import {
+  updateUserProfileInStorage,
+  clearUnreadCount,
+  clearGroupUnreadCount,
+  getCachedAllUsers,
+  getCachedGroups,
+  formatMessagePreview,
+  appendCachedMessage,
+  updateRecentChatSnippet,
+  updateGroupSnippet
+} from './utils/offlineStorage';
+import { getLocalDatabaseStats, saveMessagesToLocalDb } from './utils/localDatabase';
 import { initBackListeners, useBackHandler, primeBackHistory } from './utils/backNavigation';
 import { Zap, AlertTriangle } from 'lucide-react';
 
@@ -648,6 +658,150 @@ export default function App() {
         if (socket?.connected && chatId) {
           socket.emit('mark_chat_read', { chatId });
         }
+      } else if (event.data?.type === 'NOTIFICATION_REPLY') {
+        const { chatId, senderId, isGroup, replyText, replyToMessageId } = event.data;
+        const cleanReply = typeof replyText === 'string' ? replyText.trim() : '';
+        if (!cleanReply || !chatId || !user?.id) return;
+        try {
+          if (event.ports && event.ports[0]) {
+            event.ports[0].postMessage({ ack: true });
+          }
+        } catch (_) {}
+
+        if (isGroup || String(chatId).startsWith('group_')) {
+          clearGroupUnreadCount(user.id, chatId);
+        } else {
+          clearUnreadCount(user.id, chatId);
+          if (senderId) clearUnreadCount(user.id, senderId);
+        }
+        window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+        if (socket?.connected) {
+          socket.emit('mark_chat_read', { chatId });
+        }
+
+        (async () => {
+          try {
+            let targetReceiverId = isGroup ? '' : (senderId || '');
+            if (!isGroup && !targetReceiverId && String(chatId).includes('_')) {
+              const parts = String(chatId).split('_');
+              const myIds = new Set([user.id, user._id, user.username].filter(Boolean).map(String));
+              targetReceiverId = parts.find(p => p && !myIds.has(String(p))) || '';
+            }
+
+            let wireContent = cleanReply;
+            let isEncrypted = false;
+            let envelope = null;
+
+            if (token && (isGroup ? Boolean(chatId) : Boolean(targetReceiverId))) {
+              try {
+                const {
+                  ensureDeviceIdentityRegistered,
+                  fetchPeerDevicePublicKey,
+                  fetchGroupMemberDeviceKeys,
+                  encryptMessageEnvelope
+                } = await import('./utils/e2eeCrypto');
+                const identity = await ensureDeviceIdentityRegistered(user.id, token, BACKEND_URL);
+                let peerDevice = null;
+                if (isGroup) {
+                  const grp = getCachedGroups(user.id).find(g => String(g?.id || g?._id) === String(chatId));
+                  let memberIds = Array.isArray(grp?.members) ? grp.members.map(String).filter(Boolean) : [];
+                  if (memberIds.length === 0) {
+                    const gRes = await fetch(`${BACKEND_URL}/api/groups/${encodeURIComponent(chatId)}`, {
+                      headers: { Authorization: `Bearer ${token}` }
+                    }).catch(() => null);
+                    if (gRes?.ok) {
+                      const gData = await gRes.json().catch(() => null);
+                      if (Array.isArray(gData?.members)) memberIds = gData.members.map(String).filter(Boolean);
+                    }
+                  }
+                  if (!memberIds.includes(String(user.id))) memberIds.push(String(user.id));
+                  if (memberIds.length > 0) {
+                    peerDevice = await fetchGroupMemberDeviceKeys(memberIds, token, BACKEND_URL);
+                  }
+                } else {
+                  peerDevice = await fetchPeerDevicePublicKey(targetReceiverId, token, BACKEND_URL);
+                }
+
+                if (peerDevice?.publicKeyJwk && identity) {
+                  envelope = await encryptMessageEnvelope(
+                    {
+                      type: 'text',
+                      content: cleanReply,
+                      ...(replyToMessageId ? { replyTo: { id: replyToMessageId, type: 'text', senderId: senderId || '' } } : {})
+                    },
+                    peerDevice,
+                    identity.deviceId,
+                    peerDevice.deviceId,
+                    identity.publicKeyJwk
+                  );
+                  isEncrypted = true;
+                  wireContent = '[Encrypted Message]';
+                }
+              } catch (_) {}
+            }
+
+            const tempId = `notif_reply_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            const nowIso = new Date().toISOString();
+            const replyToObj = replyToMessageId ? { id: replyToMessageId, type: 'text', senderId: senderId || '' } : null;
+            const localMsg = {
+              id: tempId,
+              clientTempId: tempId,
+              chatId,
+              senderId: user.id,
+              senderName: user.displayName || user.username || 'You',
+              senderAvatar: user.avatar || null,
+              receiverId: targetReceiverId,
+              isGroup: !!isGroup,
+              content: cleanReply,
+              type: 'text',
+              status: 'sent',
+              timestamp: nowIso,
+              reactions: {},
+              replyTo: replyToObj,
+              isEncrypted,
+              envelope,
+              _decrypted: true
+            };
+
+            appendCachedMessage(chatId, localMsg);
+            saveMessagesToLocalDb(chatId, [localMsg]).catch(() => {});
+            if (isGroup) {
+              updateGroupSnippet(user.id, chatId, localMsg, { isViewing: false, increment: false });
+            } else {
+              updateRecentChatSnippet(user.id, chatId, localMsg, null, { isViewing: false, increment: false });
+            }
+            window.dispatchEvent(new CustomEvent('pulsechat_new_message', { detail: localMsg }));
+            window.dispatchEvent(new CustomEvent('pulsechat_recent_updated'));
+
+            const wirePayload = {
+              chatId,
+              senderId: user.id,
+              receiverId: targetReceiverId,
+              isGroup: !!isGroup,
+              content: wireContent,
+              type: 'text',
+              clientTempId: tempId,
+              replyTo: replyToObj,
+              isEncrypted,
+              envelope
+            };
+
+            if (socket?.connected) {
+              socket.emit('send_message', wirePayload);
+            } else if (token) {
+              await fetch(`${BACKEND_URL}/api/messages/send`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify(wirePayload)
+              });
+            }
+          } catch (err) {
+            console.warn('Notification reply send error:', err);
+          }
+        })();
       }
     };
 
@@ -677,7 +831,7 @@ export default function App() {
       }
       window.removeEventListener('pulsechat_open_chat', handleCustomEvent);
     };
-  }, [user, openChatById, socket]);
+  }, [user, token, openChatById, socket]);
 
   const pendingIceCandidatesRef = useRef([]);
 

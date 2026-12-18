@@ -237,7 +237,10 @@ export async function showPushNotification(title, body, icon = '/icon-192.png', 
           data: notifPayloadData
         };
         if (notifPayloadData.chatId && !String(tag || '').startsWith('pc-call-')) {
-          notifOpts.actions = [{ action: 'mark_read', title: '✓ Mark Read' }];
+          notifOpts.actions = [
+            { action: 'mark_read', title: '✓ Mark Read' },
+            { action: 'reply', type: 'text', title: '↩ Reply', placeholder: 'Type a reply...' }
+          ];
         }
         await reg.showNotification(title, notifOpts);
         return;

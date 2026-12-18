@@ -660,6 +660,8 @@ const dispatchWebPush = async (targetUserId, title, body, tag, chatTargetId, mes
   }
 };
 
+app.set('dispatchWebPush', dispatchWebPush);
+
 io.on('connection', (socket) => {
   console.log('⚡ Socket Connected:', socket.id);
   registerQrSyncSocket(io, socket);
