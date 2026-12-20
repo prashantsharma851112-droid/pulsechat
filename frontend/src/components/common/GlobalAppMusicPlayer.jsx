@@ -1,20 +1,32 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAppMusic, useAppMusicProgress } from '../../context/AppMusicContext';
+import { useBackHandler } from '../../utils/backNavigation';
+import { lazyWithRetry } from '../../utils/lazyRetry';
 import {
   Play,
   Pause,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  Heart,
+  FolderPlus,
+  ListMusic,
   Volume2,
   VolumeX,
   X,
   Music,
   Disc,
-  EyeOff,
   Maximize2,
   Minimize2,
-  GripHorizontal,
   ChevronDown,
-  Expand
+  Expand,
+  Plus,
+  Check
 } from 'lucide-react';
+
+const SpotifyMusicModal = lazyWithRetry(() => import('./SpotifyMusicModal'));
 
 const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
   const {
@@ -23,13 +35,38 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
     isPlaying,
     isDucked,
     isMuted,
+    shuffle,
+    repeatMode,
+    playlists,
+    isPickerOpen,
+    isFullPlayerOpen,
+    openFullPlayer,
+    closeFullPlayer,
     togglePlayPause,
+    playNext,
+    playPrevious,
+    toggleShuffle,
+    cycleRepeatMode,
+    isTrackLiked,
+    toggleLikeTrack,
+    createPlaylist,
+    addTrackToPlaylist,
     toggleMute,
     clearTrack,
     openMusicPicker,
     seek
   } = useAppMusic();
   const { progress, duration } = useAppMusicProgress();
+  const [showAddToPlSheet, setShowAddToPlSheet] = useState(false);
+  const [quickPlName, setQuickPlName] = useState('');
+
+  useBackHandler(() => {
+    if (showAddToPlSheet) {
+      setShowAddToPlSheet(false);
+      return;
+    }
+    closeFullPlayer();
+  }, isFullPlayerOpen);
 
   // Hide / Minimize State
   const [isMinimized, setIsMinimized] = useState(() => {
@@ -258,7 +295,13 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
     window.addEventListener('touchend', handleResizeEnd);
   };
 
-  if (!currentTrack) return null;
+  if (!currentTrack) {
+    return (
+      <React.Suspense fallback={null}>
+        {isPickerOpen && <SpotifyMusicModal />}
+      </React.Suspense>
+    );
+  }
 
   const percent = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
 
@@ -268,6 +311,406 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
     const r = sec % 60;
     return `${m}:${r < 10 ? '0' : ''}${r}`;
   };
+
+  const currentLiked = isTrackLiked(currentTrack);
+
+  // Full-Screen Spotify "Now Playing" Card View
+  if (isFullPlayerOpen) {
+    return (
+      <>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1210,
+            background: '#090b10',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            animation: 'pulseFadeIn 0.18s ease-out'
+          }}
+        >
+          {/* Ambient Blurred Artwork Backdrop */}
+          {currentTrack.artworkUrl && (
+            <div style={{
+              position: 'absolute',
+              inset: 0,
+              backgroundImage: `url(${currentTrack.artworkUrl})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              filter: 'blur(48px) saturate(1.5)',
+              opacity: 0.36,
+              transform: 'scale(1.15)',
+              pointerEvents: 'none'
+            }} />
+          )}
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'linear-gradient(180deg, rgba(9,11,16,0.55) 0%, rgba(9,11,16,0.88) 60%, #090b10 100%)',
+            pointerEvents: 'none'
+          }} />
+
+          <div style={{
+            position: 'relative',
+            zIndex: 2,
+            flex: 1,
+            maxWidth: '480px',
+            width: '100%',
+            margin: '0 auto',
+            padding: 'calc(14px + env(safe-area-inset-top, 0px)) 20px calc(20px + env(safe-area-inset-bottom, 0px)) 20px',
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+          }}>
+            {/* Top Bar */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <button
+                type="button"
+                onClick={closeFullPlayer}
+                style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer'
+                }}
+                title="Minimize Now Playing"
+              >
+                <ChevronDown size={20} />
+              </button>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.12em', color: 'rgba(255,255,255,0.68)' }}>
+                  NOW PLAYING
+                </div>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fff' }}>
+                  Pulse Music
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  closeFullPlayer();
+                  openMusicPicker('queue');
+                }}
+                style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer'
+                }}
+                title="Open Queue & Playlists"
+              >
+                <ListMusic size={18} />
+              </button>
+            </div>
+
+            {/* Large Album Artwork */}
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '12px 0' }}>
+              <div style={{
+                width: 'min(290px, 72vw)',
+                height: 'min(290px, 72vw)',
+                borderRadius: '22px',
+                overflow: 'hidden',
+                boxShadow: '0 24px 60px rgba(0,0,0,0.75)',
+                border: '1px solid rgba(255,255,255,0.15)',
+                background: '#18181b',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                {currentTrack.artworkUrl ? (
+                  <img src={currentTrack.artworkUrl} alt={currentTrack.songTitle} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                ) : (
+                  <Disc size={92} color="#1db954" className={isPlaying && !isDucked ? 'vinyl-spin' : ''} />
+                )}
+              </div>
+            </div>
+
+            {/* Title, Artist, Like & Add-to-Playlist */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '1.22rem', fontWeight: 900, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {currentTrack.songTitle}
+                  </div>
+                  <div style={{ fontSize: '0.86rem', color: 'rgba(255,255,255,0.7)', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {isDucked ? 'Paused while chat music plays' : (currentTrack.artistName || 'PulseChat Music')}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddToPlSheet(true)}
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '50%',
+                      border: '1px solid rgba(255,255,255,0.15)',
+                      background: 'rgba(255,255,255,0.08)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer'
+                    }}
+                    title="Add to Playlist"
+                  >
+                    <FolderPlus size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLikeTrack(currentTrack)}
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '50%',
+                      border: 'none',
+                      background: 'rgba(255,255,255,0.08)',
+                      color: currentLiked ? '#1db954' : '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer'
+                    }}
+                    title={currentLiked ? 'Unlike' : 'Like'}
+                  >
+                    <Heart size={20} fill={currentLiked ? '#1db954' : 'none'} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrubbable Progress Bar */}
+              <div>
+                <div
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                    if (duration > 0) seek(ratio * duration);
+                  }}
+                  style={{
+                    width: '100%',
+                    height: '6px',
+                    borderRadius: '999px',
+                    background: 'rgba(255,255,255,0.18)',
+                    cursor: 'pointer',
+                    overflow: 'hidden'
+                  }}
+                >
+                  <div style={{
+                    height: '100%',
+                    width: `${percent}%`,
+                    background: '#1db954',
+                    borderRadius: '999px'
+                  }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'rgba(255,255,255,0.65)', marginTop: '6px', fontWeight: 600 }}>
+                  <span>{formatSecs(progress)}</span>
+                  <span>{formatSecs(duration)}</span>
+                </div>
+              </div>
+
+              {/* Main Spotify Transport Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+                <button
+                  type="button"
+                  onClick={toggleShuffle}
+                  style={{ background: 'transparent', border: 'none', color: shuffle ? '#1db954' : 'rgba(255,255,255,0.65)', cursor: 'pointer', padding: '8px' }}
+                  title={shuffle ? 'Shuffle On' : 'Shuffle Off'}
+                >
+                  <Shuffle size={20} />
+                </button>
+                <button
+                  type="button"
+                  onClick={playPrevious}
+                  style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', padding: '8px' }}
+                  title="Previous Track"
+                >
+                  <SkipBack size={28} fill="#fff" />
+                </button>
+                <button
+                  type="button"
+                  onClick={togglePlayPause}
+                  style={{
+                    width: '64px',
+                    height: '64px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: '#ffffff',
+                    color: '#090b10',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    boxShadow: '0 8px 26px rgba(0,0,0,0.5)'
+                  }}
+                  title={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying && !isDucked ? (
+                    <Pause size={28} fill="#090b10" />
+                  ) : (
+                    <Play size={28} fill="#090b10" style={{ marginLeft: '3px' }} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playNext(false)}
+                  style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', padding: '8px' }}
+                  title="Next Track"
+                >
+                  <SkipForward size={28} fill="#fff" />
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleRepeatMode}
+                  style={{ background: 'transparent', border: 'none', color: repeatMode === 'off' ? 'rgba(255,255,255,0.65)' : '#1db954', cursor: 'pointer', padding: '8px' }}
+                  title={`Repeat: ${repeatMode}`}
+                >
+                  {repeatMode === 'one' ? <Repeat1 size={20} /> : <Repeat size={20} />}
+                </button>
+              </div>
+
+              {/* Bottom Utility Bar */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '4px' }}>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: '999px', padding: '7px 12px', color: isMuted ? '#f87171' : '#e2e8f0', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  <span>{isMuted ? 'Muted' : 'Sound'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeFullPlayer();
+                    openMusicPicker('playlists');
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(29,185,84,0.16)', border: '1px solid rgba(29,185,84,0.35)', borderRadius: '999px', padding: '7px 14px', color: '#1db954', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  <Music size={14} />
+                  <span>Playlists & Browse</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Add-to-Playlist Sheet inside Full Card */}
+          {showAddToPlSheet && (
+            <div
+              onClick={() => setShowAddToPlSheet(false)}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'rgba(0,0,0,0.72)',
+                zIndex: 10,
+                display: 'flex',
+                alignItems: 'flex-end',
+                justifyContent: 'center'
+              }}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  width: '100%',
+                  maxWidth: '480px',
+                  background: '#161822',
+                  borderTop: '1px solid rgba(255,255,255,0.14)',
+                  borderRadius: '22px 22px 0 0',
+                  padding: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  maxHeight: '60vh'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: '0.92rem', fontWeight: 800, color: '#fff' }}>Add to Playlist</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddToPlSheet(false)}
+                    style={{ border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const pl = createPlaylist(quickPlName);
+                    if (pl) {
+                      addTrackToPlaylist(pl.id, currentTrack);
+                      setQuickPlName('');
+                      setShowAddToPlSheet(false);
+                    }
+                  }}
+                  style={{ display: 'flex', gap: '6px' }}
+                >
+                  <input
+                    type="text"
+                    value={quickPlName}
+                    onChange={(e) => setQuickPlName(e.target.value)}
+                    placeholder="New playlist name..."
+                    style={{ flex: 1, padding: '8px 12px', borderRadius: '10px', border: '1px solid rgba(29,185,84,0.35)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.82rem', outline: 'none' }}
+                  />
+                  <button type="submit" style={{ padding: '8px 12px', borderRadius: '10px', border: 'none', background: '#1db954', color: '#052e16', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}>
+                    Create
+                  </button>
+                </form>
+                <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {playlists.map(pl => {
+                    const already = (pl.tracks || []).some(t => t.trackId === currentTrack.trackId || t.audioUrl === currentTrack.audioUrl);
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          addTrackToPlaylist(pl.id, currentTrack);
+                          setShowAddToPlSheet(false);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          border: '1px solid rgba(255,255,255,0.08)',
+                          background: 'rgba(255,255,255,0.04)',
+                          color: '#fff',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <span>{pl.name} ({(pl.tracks || []).length})</span>
+                        {already ? <Check size={15} color="#1db954" /> : <Plus size={15} color="#1db954" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        <React.Suspense fallback={null}>
+          {isPickerOpen && <SpotifyMusicModal />}
+        </React.Suspense>
+      </>
+    );
+  }
 
   // Effective dimensions
   const posX = position?.x ?? Math.max(10, (window.innerWidth - (isMinimized ? 52 : cardWidth)) / 2);
@@ -279,6 +722,7 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
   // -------------------------------------------------------------
   if (isMinimized) {
     return (
+      <>
       <div
         ref={miniRef}
         onMouseDown={handleStartDrag}
@@ -391,13 +835,18 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
           <Expand size={9} />
         </div>
       </div>
+      <React.Suspense fallback={null}>
+        {isPickerOpen && <SpotifyMusicModal />}
+      </React.Suspense>
+      </>
     );
   }
 
   // -------------------------------------------------------------
-  // RENDER: EXPANDED / NORMAL STATE (Draggable & Resizable Card)
+  // RENDER: EXPANDED / NORMAL STATE (Draggable & Resizable Spotify Card)
   // -------------------------------------------------------------
   return (
+    <>
     <div
       ref={cardRef}
       onMouseDown={handleStartDrag}
@@ -407,13 +856,13 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
         if (e.target.closest('button, input, [data-no-drag="true"], .progress-bar-seek, [data-resize-handle="true"]')) {
           return;
         }
-        // If user was actively dragging/moving the card, don't minimize
+        // If user was actively dragging/moving the card, don't expand
         if (hasMovedRef.current) {
           return;
         }
-        handleToggleMinimize(e);
+        openFullPlayer();
       }}
-      title="Pulse Music · Tap card to minimize to floating vinyl disc · Drag anywhere to move"
+      title="Tap card to open Full Spotify Now Playing Card · Drag anywhere to move"
       style={{
         position: 'fixed',
         left: `${posX}px`,
@@ -501,12 +950,12 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
         justifyContent: 'space-between',
         gap: isCompactMode ? '6px' : '8px'
       }}>
-        {/* Track Artwork / Disc Icon (Click to Change Song) */}
+        {/* Track Artwork / Disc Icon (Tap to Open Full Now Playing Card) */}
         <div
           data-no-drag="true"
           onClick={(e) => {
             e.stopPropagation();
-            openMusicPicker && openMusicPicker();
+            openFullPlayer();
           }}
           style={{
             position: 'relative',
@@ -629,53 +1078,56 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
           </div>
         </div>
 
-        {/* Action Buttons Group */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isCompactMode ? '3px' : '5px', flexShrink: 0 }}>
-          {/* Mute Toggle (Hidden in ultra-compact mode) */}
+        {/* Action Buttons Group (Spotify Mini Card Controls) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompactMode ? '2px' : '4px', flexShrink: 0 }}>
+          {/* Like Toggle (Hidden in ultra-compact mode) */}
           {!isCompactMode && (
             <button
               type="button"
               data-no-drag="true"
               onClick={(e) => {
                 e.stopPropagation();
-                toggleMute();
+                toggleLikeTrack(currentTrack);
               }}
               className="icon-btn-ghost"
               style={{
-                width: '28px',
-                height: '28px',
+                width: '26px',
+                height: '26px',
                 borderRadius: '50%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: isMuted ? '#ef4444' : 'var(--text-muted)',
+                color: currentLiked ? '#1db954' : 'var(--text-muted)',
                 cursor: 'pointer'
               }}
-              title={isMuted ? 'Unmute' : 'Mute'}
+              title={currentLiked ? 'Liked' : 'Like Song'}
             >
-              {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              <Heart size={14} fill={currentLiked ? '#1db954' : 'none'} />
             </button>
           )}
 
-          {/* Quick Size Toggle Button (Compact / Standard / Wide) */}
+          {/* Previous Track */}
           <button
             type="button"
             data-no-drag="true"
-            onClick={handleCycleSize}
+            onClick={(e) => {
+              e.stopPropagation();
+              playPrevious();
+            }}
             className="icon-btn-ghost"
             style={{
-              width: '28px',
-              height: '28px',
+              width: '26px',
+              height: '26px',
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--text-muted)',
+              color: '#e2e8f0',
               cursor: 'pointer'
             }}
-            title={`Size: ${cardWidth}px · Tap to cycle size (Small / Medium / Wide)`}
+            title="Previous Track"
           >
-            {cardWidth < 300 ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+            <SkipBack size={14} />
           </button>
 
           {/* Play / Pause Toggle Button */}
@@ -687,19 +1139,17 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
               togglePlayPause();
             }}
             style={{
-              width: isCompactMode ? '32px' : '34px',
-              height: isCompactMode ? '32px' : '34px',
+              width: isCompactMode ? '30px' : '32px',
+              height: isCompactMode ? '30px' : '32px',
               borderRadius: '50%',
-              background: isDucked
-                ? '#f59e0b'
-                : 'linear-gradient(135deg, #6366f1, #a855f7)',
+              background: isDucked ? '#f59e0b' : '#1db954',
               border: 'none',
-              color: '#ffffff',
+              color: '#052e16',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
-              boxShadow: '0 3px 12px rgba(99, 102, 241, 0.45)',
+              boxShadow: '0 3px 12px rgba(29, 185, 84, 0.4)',
               flexShrink: 0
             }}
             title={isPlaying ? 'Pause' : 'Play'}
@@ -707,15 +1157,18 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
             {isPlaying && !isDucked ? (
               <Pause size={15} />
             ) : (
-              <Play size={15} style={{ marginLeft: '1.5px' }} />
+              <Play size={15} fill="#052e16" style={{ marginLeft: '1.5px' }} />
             )}
           </button>
 
-          {/* Hide / Minimize Button (Tucks into floating mini vinyl disc) */}
+          {/* Next Track */}
           <button
             type="button"
             data-no-drag="true"
-            onClick={handleToggleMinimize}
+            onClick={(e) => {
+              e.stopPropagation();
+              playNext(false);
+            }}
             className="icon-btn-ghost"
             style={{
               width: '26px',
@@ -724,12 +1177,59 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              color: '#e2e8f0',
+              cursor: 'pointer'
+            }}
+            title="Next Track"
+          >
+            <SkipForward size={14} />
+          </button>
+
+          {/* Quick Size / Hub Button */}
+          {!isCompactMode && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                openMusicPicker('playlists');
+              }}
+              className="icon-btn-ghost"
+              style={{
+                width: '26px',
+                height: '26px',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--text-muted)',
+                cursor: 'pointer'
+              }}
+              title="Open Playlists & Queue"
+            >
+              <ListMusic size={14} />
+            </button>
+          )}
+
+          {/* Hide / Minimize Button (Tucks into floating mini vinyl disc) */}
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={handleToggleMinimize}
+            className="icon-btn-ghost"
+            style={{
+              width: '24px',
+              height: '24px',
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               color: 'var(--text-muted)',
               cursor: 'pointer'
             }}
-            title="Hide / Minimize Player into floating disc"
+            title="Minimize to floating disc"
           >
-            <ChevronDown size={15} />
+            <ChevronDown size={14} />
           </button>
 
           {/* Close / Stop Track Button */}
@@ -742,8 +1242,8 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
             }}
             className="icon-btn-ghost"
             style={{
-              width: '26px',
-              height: '26px',
+              width: '24px',
+              height: '24px',
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
@@ -753,7 +1253,7 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
             }}
             title="Stop Music Track"
           >
-            <X size={14} />
+            <X size={13} />
           </button>
         </div>
       </div>
@@ -785,6 +1285,10 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
         </svg>
       </div>
     </div>
+    <React.Suspense fallback={null}>
+      {isPickerOpen && <SpotifyMusicModal />}
+    </React.Suspense>
+    </>
   );
 });
 

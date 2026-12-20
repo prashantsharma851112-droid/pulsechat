@@ -1,17 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Search, Play, Pause, Music, Sparkles, Check, Flame, Disc, Radio, Volume2, Plus, CheckCircle2, Headphones } from 'lucide-react';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
-
-const PRESET_CATEGORIES = [
-  { label: '🔥 Trending', query: 'Bollywood trending 2026' },
-  { label: '💃 Bollywood Hits', query: 'Arijit Singh Pritam' },
-  { label: '⚡ Punjabi Beats', query: 'Punjabi hits AP Dhillon' },
-  { label: '🎧 Lofi & Chill', query: 'Lofi chill beats' },
-  { label: '💖 Romantic Vibes', query: 'Romantic love songs' },
-  { label: '🌟 Hollywood Pop', query: 'Taylor Swift The Weeknd' }
-];
-
-import { BACKEND_URL } from '../../utils/config';
+import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog } from '../../utils/musicApi';
 
 export default function MusicPickerModal({ isOpen, onClose, onSelectSong, selectedSong }) {
   const [query, setQuery] = useState('');
@@ -75,62 +65,10 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
     setLoading(true);
     setError(null);
     try {
-      const rawToken = localStorage.getItem('pulsechat_token');
-      const authHeader = rawToken ? { Authorization: `Bearer ${rawToken}` } : {};
-
-      // 1. Direct JioSaavn 100% Full Song Streaming API (320kbps / 160kbps complete tracks)
-      // 2. PulseChat Backend Fallback
-      const [saavnRes, backendRes] = await Promise.allSettled([
-        fetch(`https://jiosaavn-api-tan.vercel.app/api/search/songs?query=${encodeURIComponent(searchTerm)}`).then(r => r.json()),
-        fetch(`${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(searchTerm)}`, { headers: authHeader }).then(r => r.json())
-      ]);
-
-      let fullTracks = [];
-
-      if (saavnRes.status === 'fulfilled' && saavnRes.value) {
-        const saavnData = saavnRes.value.data?.results || saavnRes.value.results || [];
-        if (Array.isArray(saavnData)) {
-          fullTracks = saavnData.map(song => {
-            const audioObj = Array.isArray(song.downloadUrl)
-              ? (song.downloadUrl.find(d => d.quality === '320kbps') || song.downloadUrl.find(d => d.quality === '160kbps') || song.downloadUrl[song.downloadUrl.length - 1])
-              : null;
-            const audioUrl = audioObj?.url || (typeof song.downloadUrl === 'string' ? song.downloadUrl : null);
-
-            const imgObj = Array.isArray(song.image)
-              ? (song.image.find(i => i.quality === '500x500') || song.image[song.image.length - 1])
-              : null;
-            const albumArt = imgObj?.url || (typeof song.image === 'string' ? song.image : null);
-
-            const artist = Array.isArray(song.artists?.primary) && song.artists.primary.length > 0
-              ? song.artists.primary.map(a => a.name).join(', ')
-              : (song.primaryArtists || 'PulseChat Music');
-
-            const title = (song.name || song.title || 'Full Song')
-              .replace(/&quot;/g, '"')
-              .replace(/&amp;/g, '&')
-              .replace(/&#039;/g, "'");
-
-            if (!audioUrl) return null;
-
-            return {
-              trackId: `full_${song.id || Math.random().toString(36).substr(2, 6)}`,
-              songTitle: title,
-              artistName: artist,
-              albumArt: albumArt || '',
-              audioUrl: audioUrl,
-              duration: song.duration ? Number(song.duration) : 240,
-              isFullSong: true
-            };
-          }).filter(Boolean);
-        }
-      }
-
-      if (fullTracks.length === 0 && backendRes.status === 'fulfilled' && Array.isArray(backendRes.value)) {
-        fullTracks = backendRes.value;
-      }
-
+      const fullTracks = await searchMusicCatalog(searchTerm);
       setSongs(fullTracks);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.error('Failed to search songs:', err);
       setError('Could not load songs. Check your internet connection.');
     } finally {

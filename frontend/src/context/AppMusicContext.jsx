@@ -3,6 +3,7 @@ import { AuthContext } from './AuthContext';
 import { SocketContext } from './SocketContext';
 import { BACKEND_URL } from '../utils/config';
 import { getOrCacheAudioBlobUrl, getSyncCachedAudioUrl } from '../utils/mediaCache';
+import { normalizeMusicTrack } from '../utils/musicApi';
 import SparksFeaturePromptModal from '../components/common/SparksFeaturePromptModal';
 import { lazyWithRetry, ModalLoadingFallback } from '../utils/lazyRetry';
 const PulseProModal = lazyWithRetry(() => import('../components/chat/PulseProModal'));
@@ -38,13 +39,69 @@ export function AppMusicProvider({ children }) {
   const [showMusicLimitModal, setShowMusicLimitModal] = useState(false);
   const [showPulseProModal, setShowPulseProModal] = useState(false);
 
-  // Active App Music Track
+  // Active App Music Track & Spotify-style Queue / Playlists
   const [currentTrack, setCurrentTrack] = useState(() => {
     try {
       const saved = localStorage.getItem('pulsechat_app_music');
-      return saved ? JSON.parse(saved) : null;
+      return saved ? normalizeMusicTrack(JSON.parse(saved)) : null;
     } catch (e) {
       return null;
+    }
+  });
+
+  const [queue, setQueue] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pulsechat_music_queue');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.map(normalizeMusicTrack).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [currentIndex, setCurrentIndex] = useState(() => {
+    try {
+      const idx = Number(localStorage.getItem('pulsechat_music_queue_index'));
+      return Number.isFinite(idx) && idx >= 0 ? idx : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const [shuffle, setShuffle] = useState(() => {
+    try {
+      return localStorage.getItem('pulsechat_music_shuffle') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [repeatMode, setRepeatMode] = useState(() => {
+    try {
+      const mode = localStorage.getItem('pulsechat_music_repeat');
+      return mode === 'one' || mode === 'off' ? mode : 'all';
+    } catch {
+      return 'all';
+    }
+  });
+
+  const [likedTracks, setLikedTracks] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pulsechat_music_liked');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.map(normalizeMusicTrack).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [playlists, setPlaylists] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pulsechat_music_playlists');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
     }
   });
 
@@ -63,17 +120,54 @@ export function AppMusicProvider({ children }) {
     return v !== null ? parseFloat(v) : 0.85;
   });
 
-  // Modal selector trigger
+  // Modal & Full Now-Playing Card state
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [pickerInitialTab, setPickerInitialTab] = useState('discover');
+  const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
 
   // Live audio element reference
   const audioRef = useRef(null);
+  const shouldAutoPlayRef = useRef(false);
   const wasPlayingBeforeInterruptionRef = useRef(false);
   const userRef = useRef(user);
+  const queueRef = useRef(queue);
+  const currentIndexRef = useRef(currentIndex);
+  const shuffleRef = useRef(shuffle);
+  const repeatModeRef = useRef(repeatMode);
+  const playNextRef = useRef(null);
+  const playPreviousRef = useRef(null);
 
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    queueRef.current = queue;
+    try { localStorage.setItem('pulsechat_music_queue', JSON.stringify(queue.slice(0, 100))); } catch {}
+  }, [queue]);
+
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+    try { localStorage.setItem('pulsechat_music_queue_index', String(currentIndex)); } catch {}
+  }, [currentIndex]);
+
+  useEffect(() => {
+    shuffleRef.current = shuffle;
+    try { localStorage.setItem('pulsechat_music_shuffle', String(shuffle)); } catch {}
+  }, [shuffle]);
+
+  useEffect(() => {
+    repeatModeRef.current = repeatMode;
+    try { localStorage.setItem('pulsechat_music_repeat', repeatMode); } catch {}
+  }, [repeatMode]);
+
+  useEffect(() => {
+    try { localStorage.setItem('pulsechat_music_liked', JSON.stringify(likedTracks)); } catch {}
+  }, [likedTracks]);
+
+  useEffect(() => {
+    try { localStorage.setItem('pulsechat_music_playlists', JSON.stringify(playlists)); } catch {}
+  }, [playlists]);
 
   // Sync user's Instagram-style music note text when profile updates
   useEffect(() => {
@@ -105,7 +199,7 @@ export function AppMusicProvider({ children }) {
     const audio = new Audio(cachedImmediate || currentTrack.audioUrl);
     audio.preload = 'metadata';
     audio.volume = isMuted ? 0 : volume;
-    audio.loop = true; // App-wide background music loops cleanly
+    audio.loop = false;
 
     // Async cache check: if not in sync cache, check CacheStorage or cache in background
     if (!cachedImmediate) {
@@ -163,9 +257,19 @@ export function AppMusicProvider({ children }) {
 
     audio.addEventListener('ended', () => {
       setIsPlaying(false);
+      if (typeof playNextRef.current === 'function') {
+        playNextRef.current(true);
+      }
     });
 
     audioRef.current = audio;
+
+    if (shouldAutoPlayRef.current) {
+      shouldAutoPlayRef.current = false;
+      audio.play().catch(e => {
+        console.warn('App music autoplay prevented:', e);
+      });
+    }
 
     return () => {
       try {
@@ -212,25 +316,299 @@ export function AppMusicProvider({ children }) {
     }
   }, [volume, isMuted]);
 
-  // Play track
-  const playTrack = useCallback((track, noteText = '') => {
-    if (!track) return;
+  // Helper to commit a normalized track to player & start playback
+  const commitActiveTrack = useCallback((normalizedTrack, noteText = '') => {
+    if (!normalizedTrack) return;
     if (!checkDailyLimit()) return;
 
-    setCurrentTrack(track);
-    setMusicNoteText(noteText);
-    localStorage.setItem('pulsechat_app_music', JSON.stringify(track));
-    localStorage.setItem('pulsechat_app_music_note_text', noteText);
+    const isSameUrl = Boolean(currentTrack?.audioUrl && currentTrack.audioUrl === normalizedTrack.audioUrl);
+    shouldAutoPlayRef.current = !isSameUrl;
 
-    // If audio already exists with this url, play immediately
-    setTimeout(() => {
-      if (audioRef.current) {
-        audioRef.current.play().catch(e => {
-          console.warn('App music autoplay prevented:', e);
-        });
+    setCurrentTrack(normalizedTrack);
+    setMusicNoteText(noteText);
+    setProgress(0);
+    try {
+      localStorage.setItem('pulsechat_app_music', JSON.stringify(normalizedTrack));
+      localStorage.setItem('pulsechat_app_music_note_text', noteText);
+    } catch {}
+
+    if (isSameUrl && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().catch(e => console.warn('App music replay failed:', e));
+    }
+  }, [checkDailyLimit, currentTrack?.audioUrl]);
+
+  // Play track (optionally loading an entire list into the queue so Next/Prev work immediately)
+  const playTrack = useCallback((track, noteText = '', queueTracks = null) => {
+    const normalized = normalizeMusicTrack(track);
+    if (!normalized) return;
+    if (!checkDailyLimit()) return;
+
+    if (Array.isArray(queueTracks) && queueTracks.length > 0) {
+      const cleanList = queueTracks.map(normalizeMusicTrack).filter(Boolean);
+      const matchIdx = cleanList.findIndex(
+        t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl
+      );
+      const finalList = matchIdx >= 0 ? cleanList : [normalized, ...cleanList];
+      const targetIdx = matchIdx >= 0 ? matchIdx : 0;
+      setQueue(finalList);
+      setCurrentIndex(targetIdx);
+      queueRef.current = finalList;
+      currentIndexRef.current = targetIdx;
+    } else {
+      const existing = queueRef.current;
+      const foundIdx = existing.findIndex(
+        t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl
+      );
+      if (foundIdx >= 0) {
+        setCurrentIndex(foundIdx);
+        currentIndexRef.current = foundIdx;
+      } else {
+        const nextList = [...existing, normalized];
+        const nextIdx = nextList.length - 1;
+        setQueue(nextList);
+        setCurrentIndex(nextIdx);
+        queueRef.current = nextList;
+        currentIndexRef.current = nextIdx;
       }
-    }, 50);
-  }, [checkDailyLimit]);
+    }
+
+    commitActiveTrack(normalized, noteText);
+  }, [checkDailyLimit, commitActiveTrack]);
+
+  const playNext = useCallback((fromAutoEnd = false) => {
+    if (!checkDailyLimit()) return;
+    const list = queueRef.current;
+    const mode = repeatModeRef.current;
+
+    if (fromAutoEnd && mode === 'one' && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().catch(() => {});
+      return;
+    }
+
+    if (!Array.isArray(list) || list.length === 0) {
+      if (fromAutoEnd && mode === 'all' && audioRef.current) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch(() => {});
+      }
+      return;
+    }
+
+    if (list.length === 1) {
+      if (!fromAutoEnd || mode !== 'off') {
+        if (audioRef.current) {
+          audioRef.current.currentTime = 0;
+          audioRef.current.play().catch(() => {});
+        }
+      }
+      return;
+    }
+
+    let nextIdx;
+    if (shuffleRef.current) {
+      const candidates = list.map((_, i) => i).filter(i => i !== currentIndexRef.current);
+      nextIdx = candidates[Math.floor(Math.random() * candidates.length)] ?? 0;
+    } else {
+      nextIdx = currentIndexRef.current + 1;
+      if (nextIdx >= list.length) {
+        if (fromAutoEnd && mode === 'off') return;
+        nextIdx = 0;
+      }
+    }
+
+    const nextTrack = list[nextIdx];
+    if (!nextTrack) return;
+    setCurrentIndex(nextIdx);
+    currentIndexRef.current = nextIdx;
+    commitActiveTrack(nextTrack, '');
+  }, [checkDailyLimit, commitActiveTrack]);
+
+  const playPrevious = useCallback(() => {
+    if (!checkDailyLimit()) return;
+    if (audioRef.current && audioRef.current.currentTime > 3) {
+      audioRef.current.currentTime = 0;
+      setProgress(0);
+      if (audioRef.current.paused) {
+        audioRef.current.play().catch(() => {});
+      }
+      return;
+    }
+
+    const list = queueRef.current;
+    if (!Array.isArray(list) || list.length === 0) {
+      if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+        setProgress(0);
+      }
+      return;
+    }
+
+    let prevIdx = currentIndexRef.current - 1;
+    if (prevIdx < 0) prevIdx = list.length - 1;
+    const prevTrack = list[prevIdx];
+    if (!prevTrack) return;
+    setCurrentIndex(prevIdx);
+    currentIndexRef.current = prevIdx;
+    commitActiveTrack(prevTrack, '');
+  }, [checkDailyLimit, commitActiveTrack]);
+
+  useEffect(() => {
+    playNextRef.current = playNext;
+    playPreviousRef.current = playPrevious;
+  }, [playNext, playPrevious]);
+
+  const playFromQueueIndex = useCallback((idx) => {
+    const list = queueRef.current;
+    if (!Array.isArray(list) || idx < 0 || idx >= list.length) return;
+    const target = list[idx];
+    setCurrentIndex(idx);
+    currentIndexRef.current = idx;
+    commitActiveTrack(target, '');
+  }, [commitActiveTrack]);
+
+  const addToQueue = useCallback((track) => {
+    const normalized = normalizeMusicTrack(track);
+    if (!normalized) return;
+    setQueue(prev => {
+      const exists = prev.some(t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl);
+      if (exists) return prev;
+      const next = [...prev, normalized];
+      queueRef.current = next;
+      return next;
+    });
+    if (!currentTrack) {
+      commitActiveTrack(normalized, '');
+    }
+  }, [currentTrack, commitActiveTrack]);
+
+  const playNextInQueue = useCallback((track) => {
+    const normalized = normalizeMusicTrack(track);
+    if (!normalized) return;
+    setQueue(prev => {
+      const filtered = prev.filter(t => t.trackId !== normalized.trackId && t.audioUrl !== normalized.audioUrl);
+      const insertAt = Math.min(filtered.length, Math.max(0, currentIndexRef.current + 1));
+      const next = [
+        ...filtered.slice(0, insertAt),
+        normalized,
+        ...filtered.slice(insertAt)
+      ];
+      queueRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const removeFromQueue = useCallback((indexToRemove) => {
+    setQueue(prev => {
+      if (indexToRemove < 0 || indexToRemove >= prev.length) return prev;
+      const next = prev.filter((_, idx) => idx !== indexToRemove);
+      queueRef.current = next;
+      if (indexToRemove < currentIndexRef.current) {
+        const nextIdx = Math.max(0, currentIndexRef.current - 1);
+        setCurrentIndex(nextIdx);
+        currentIndexRef.current = nextIdx;
+      } else if (indexToRemove === currentIndexRef.current && next.length > 0) {
+        const nextIdx = Math.min(indexToRemove, next.length - 1);
+        setCurrentIndex(nextIdx);
+        currentIndexRef.current = nextIdx;
+      }
+      return next;
+    });
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    const keepCurrent = currentTrack ? [currentTrack] : [];
+    setQueue(keepCurrent);
+    queueRef.current = keepCurrent;
+    setCurrentIndex(0);
+    currentIndexRef.current = 0;
+  }, [currentTrack]);
+
+  const toggleShuffle = useCallback(() => {
+    setShuffle(prev => !prev);
+  }, []);
+
+  const cycleRepeatMode = useCallback(() => {
+    setRepeatMode(prev => (prev === 'all' ? 'one' : prev === 'one' ? 'off' : 'all'));
+  }, []);
+
+  const isTrackLiked = useCallback((track) => {
+    if (!track) return false;
+    return likedTracks.some(t => t.trackId === track.trackId || (track.audioUrl && t.audioUrl === track.audioUrl));
+  }, [likedTracks]);
+
+  const toggleLikeTrack = useCallback((track) => {
+    const normalized = normalizeMusicTrack(track);
+    if (!normalized) return false;
+    let nowLiked = false;
+    setLikedTracks(prev => {
+      const exists = prev.some(t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl);
+      if (exists) {
+        nowLiked = false;
+        return prev.filter(t => t.trackId !== normalized.trackId && t.audioUrl !== normalized.audioUrl);
+      }
+      nowLiked = true;
+      return [normalized, ...prev];
+    });
+    return nowLiked;
+  }, []);
+
+  const createPlaylist = useCallback((rawName) => {
+    const cleanName = String(rawName || '').trim();
+    if (!cleanName) return null;
+    const newPl = {
+      id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName.slice(0, 48),
+      tracks: [],
+      createdAt: new Date().toISOString()
+    };
+    setPlaylists(prev => [newPl, ...prev]);
+    return newPl;
+  }, []);
+
+  const renamePlaylist = useCallback((playlistId, rawName) => {
+    const cleanName = String(rawName || '').trim();
+    if (!cleanName || !playlistId) return;
+    setPlaylists(prev => prev.map(pl => pl.id === playlistId ? { ...pl, name: cleanName.slice(0, 48) } : pl));
+  }, []);
+
+  const deletePlaylist = useCallback((playlistId) => {
+    if (!playlistId) return;
+    setPlaylists(prev => prev.filter(pl => pl.id !== playlistId));
+  }, []);
+
+  const addTrackToPlaylist = useCallback((playlistId, track) => {
+    const normalized = normalizeMusicTrack(track);
+    if (!playlistId || !normalized) return false;
+    let added = false;
+    setPlaylists(prev => prev.map(pl => {
+      if (pl.id !== playlistId) return pl;
+      const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+      const exists = tracks.some(t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl);
+      if (exists) return pl;
+      added = true;
+      return { ...pl, tracks: [...tracks, normalized] };
+    }));
+    return added;
+  }, []);
+
+  const removeTrackFromPlaylist = useCallback((playlistId, trackIdOrUrl) => {
+    if (!playlistId || !trackIdOrUrl) return;
+    setPlaylists(prev => prev.map(pl => {
+      if (pl.id !== playlistId) return pl;
+      return {
+        ...pl,
+        tracks: (pl.tracks || []).filter(t => t.trackId !== trackIdOrUrl && t.audioUrl !== trackIdOrUrl)
+      };
+    }));
+  }, []);
+
+  const playPlaylist = useCallback((tracks, startIndex = 0) => {
+    const cleanList = Array.isArray(tracks) ? tracks.map(normalizeMusicTrack).filter(Boolean) : [];
+    if (cleanList.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(startIndex, cleanList.length - 1));
+    playTrack(cleanList[safeIdx], '', cleanList);
+  }, [playTrack]);
 
   const pauseTrack = useCallback(() => {
     wasPlayingBeforeInterruptionRef.current = false;
@@ -297,10 +675,54 @@ export function AppMusicProvider({ children }) {
     setMusicNoteText('');
     setIsPlaying(false);
     setIsDucked(false);
+    setIsFullPlayerOpen(false);
     wasPlayingBeforeInterruptionRef.current = false;
     localStorage.removeItem('pulsechat_app_music');
     localStorage.removeItem('pulsechat_app_music_note_text');
   }, []);
+
+  // Lock-screen & system MediaSession controls when App Music is active
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (!currentTrack) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+        ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'].forEach((act) => {
+          try { navigator.mediaSession.setActionHandler(act, null); } catch (_) {}
+        });
+      } catch (_) {}
+      return;
+    }
+
+    try {
+      if (typeof window !== 'undefined' && 'MediaMetadata' in window) {
+        navigator.mediaSession.metadata = new window.MediaMetadata({
+          title: currentTrack.songTitle || 'PulseChat Music',
+          artist: currentTrack.artistName || 'PulseChat Audio',
+          album: 'PulseChat Spotify Hub',
+          artwork: currentTrack.artworkUrl
+            ? [{ src: currentTrack.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
+            : [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }]
+        });
+      }
+      navigator.mediaSession.playbackState = isPlaying && !isDucked ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => resumeTrack());
+      navigator.mediaSession.setActionHandler('pause', () => pauseTrack());
+      navigator.mediaSession.setActionHandler('previoustrack', () => playPreviousRef.current?.());
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNextRef.current?.(false));
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details?.seekTime === 'number') seek(details.seekTime);
+      });
+    } catch (_) {}
+
+    return () => {
+      try {
+        ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'].forEach((act) => {
+          try { navigator.mediaSession.setActionHandler(act, null); } catch (_) {}
+        });
+      } catch (_) {}
+    };
+  }, [currentTrack, isPlaying, isDucked, resumeTrack, pauseTrack, seek]);
 
   // Save as User's Instagram-style Music Note (Sync to backend profile, NO background autoplay)
   const saveMusicNote = useCallback(async (song, noteText = '', noteTheme = 'default') => {
@@ -446,6 +868,15 @@ export function AppMusicProvider({ children }) {
     };
   }, [socket, user?.id, user?._id, user?.username, updateUserProfile]);
 
+  const openMusicPicker = useCallback((initialTab = 'discover') => {
+    setPickerInitialTab(initialTab || 'discover');
+    setIsPickerOpen(true);
+  }, []);
+
+  const closeMusicPicker = useCallback(() => {
+    setIsPickerOpen(false);
+  }, []);
+
   const stableValue = React.useMemo(() => ({
     currentTrack,
     musicNoteText,
@@ -453,16 +884,43 @@ export function AppMusicProvider({ children }) {
     isDucked,
     isMuted,
     volume,
+    queue,
+    currentIndex,
+    shuffle,
+    repeatMode,
+    likedTracks,
+    playlists,
     bonusListeningSec,
     dailyLimitSec: 1800 + bonusListeningSec,
     isDailyLimitReached: !user?.isPro && dailyListenedSec >= (1800 + bonusListeningSec),
     isPickerOpen,
-    openMusicPicker: () => setIsPickerOpen(true),
-    closeMusicPicker: () => setIsPickerOpen(false),
+    pickerInitialTab,
+    isFullPlayerOpen,
+    openMusicPicker,
+    closeMusicPicker,
+    openFullPlayer: () => setIsFullPlayerOpen(true),
+    closeFullPlayer: () => setIsFullPlayerOpen(false),
     playTrack,
     pauseTrack,
     resumeTrack,
     togglePlayPause,
+    playNext,
+    playPrevious,
+    playFromQueueIndex,
+    addToQueue,
+    playNextInQueue,
+    removeFromQueue,
+    clearQueue,
+    toggleShuffle,
+    cycleRepeatMode,
+    isTrackLiked,
+    toggleLikeTrack,
+    createPlaylist,
+    renamePlaylist,
+    deletePlaylist,
+    addTrackToPlaylist,
+    removeTrackFromPlaylist,
+    playPlaylist,
     seek,
     setVolume,
     toggleMute,
@@ -477,14 +935,41 @@ export function AppMusicProvider({ children }) {
     isDucked,
     isMuted,
     volume,
+    queue,
+    currentIndex,
+    shuffle,
+    repeatMode,
+    likedTracks,
+    playlists,
     bonusListeningSec,
     user?.isPro,
     dailyListenedSec >= (1800 + bonusListeningSec),
     isPickerOpen,
+    pickerInitialTab,
+    isFullPlayerOpen,
+    openMusicPicker,
+    closeMusicPicker,
     playTrack,
     pauseTrack,
     resumeTrack,
     togglePlayPause,
+    playNext,
+    playPrevious,
+    playFromQueueIndex,
+    addToQueue,
+    playNextInQueue,
+    removeFromQueue,
+    clearQueue,
+    toggleShuffle,
+    cycleRepeatMode,
+    isTrackLiked,
+    toggleLikeTrack,
+    createPlaylist,
+    renamePlaylist,
+    deletePlaylist,
+    addTrackToPlaylist,
+    removeTrackFromPlaylist,
+    playPlaylist,
     seek,
     setVolume,
     toggleMute,

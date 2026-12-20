@@ -28,7 +28,7 @@ const AppFeatureTourModal = lazyWithRetry(() => import('../common/AppFeatureTour
 const CreateVibeModal = lazyWithRetry(() => import('../vibes/CreateVibeModal'));
 const VibeViewerModal = lazyWithRetry(() => import('../vibes/VibeViewerModal'));
 const VibeAuraSelectorModal = lazyWithRetry(() => import('./VibeAuraSelectorModal'));
-const MusicPickerModal = lazyWithRetry(() => import('../vibes/MusicPickerModal'));
+const SpotifyMusicModal = lazyWithRetry(() => import('../common/SpotifyMusicModal'));
 const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const WatchPartyModal = lazyWithRetry(() => import('./WatchPartyModal'));
 const ActivityNotificationsModal = lazyWithRetry(() => import('./ActivityNotificationsModal'));
@@ -733,7 +733,13 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const { user, logout, token, savedAccounts, switchAccount, addAccount, removeSavedAccount, blockUser } = useContext(AuthContext);
   const { socket, onlineUsers, typingMap, lastNotification, vibeAuras } = useContext(SocketContext);
   const { theme } = useContext(ThemeContext) || {};
-  const { currentTrack: appMusicTrack, isPlaying: isAppMusicPlaying, togglePlayPause: toggleAppMusic, playTrack: playAppMusicTrack } = useAppMusic();
+  const {
+    currentTrack: appMusicTrack,
+    isPlaying: isAppMusicPlaying,
+    togglePlayPause: toggleAppMusic,
+    isPickerOpen: isAppMusicHubOpen,
+    openMusicPicker
+  } = useAppMusic();
   const currentUid = user?.id || user?._id || getCachedUser()?.id || getCachedUser()?._id;
 
   const myAura = useMemo(() => {
@@ -830,7 +836,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showVibeSelector, setShowVibeSelector] = useState(false);
   const [showTopMenu, setShowTopMenu] = useState(false);
   const [showSwitchAccountMenu, setShowSwitchAccountMenu] = useState(false);
-  const [showMusicPickerModal, setShowMusicPickerModal] = useState(false);
   const [showSnapCameraModal, setShowSnapCameraModal] = useState(false);
   const [pendingSnapToSend, setPendingSnapToSend] = useState(null);
   const [snapTargetSearch, setSnapTargetSearch] = useState('');
@@ -928,7 +933,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       CreateVibeModal,
       VibeViewerModal,
       VibeAuraSelectorModal,
-      MusicPickerModal,
+      SpotifyMusicModal,
       SnapCameraModal,
       WatchPartyModal,
       PinLockModal,
@@ -1570,7 +1575,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   useBackHandler(() => setShowVibeSelector(false), showVibeSelector);
   useBackHandler(() => setShowFeatureTourModal(false), showFeatureTourModal);
   useBackHandler(() => setShowReferEarnModal(false), showReferEarnModal);
-  useBackHandler(() => setShowMusicPickerModal(false), showMusicPickerModal);
   useBackHandler(() => setShowTopMenu(false), showTopMenu);
   useBackHandler(() => setShowSwitchAccountMenu(false), showSwitchAccountMenu);
   useBackHandler(() => setShowNotificationsModal(false), showNotificationsModal);
@@ -2317,7 +2321,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       showVibeSelector ||
       showFeatureTourModal ||
       showReferEarnModal ||
-      showMusicPickerModal ||
+      isAppMusicHubOpen ||
       showSnapCameraModal ||
       showWatchPartyModal ||
       showNotificationsModal ||
@@ -5413,8 +5417,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
         <button
           className="bottom-round-vibe-btn"
-          onClick={() => setShowMusicPickerModal(true)}
-          title={appMusicTrack ? `Background Music: ${appMusicTrack.songTitle} (${isAppMusicPlaying ? 'Playing' : 'Paused'})` : 'Background Music (Spotify-style)'}
+          onClick={() => openMusicPicker('discover')}
+          title={appMusicTrack ? `Pulse Music: ${appMusicTrack.songTitle} (${isAppMusicPlaying ? 'Playing' : 'Paused'})` : 'Pulse Music (Spotify Mode: Search, Playlists & Queue)'}
           style={{
             width: '56px',
             height: '56px',
@@ -5487,7 +5491,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         setShowSparksWallet(false);
         setShowReferEarnModal(false);
         setShowVibeSelector(false);
-        setShowMusicPickerModal(false);
         setShowSnapCameraModal(false);
         setPendingSnapToSend(null);
         setShowLockPinModal(false);
@@ -5690,18 +5693,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         <VibeAuraSelectorModal
           onClose={() => setShowVibeSelector(false)}
           currentAura={myAura}
-        />
-      )}
-
-      {showMusicPickerModal && (
-        <MusicPickerModal
-          isOpen={showMusicPickerModal}
-          onClose={() => setShowMusicPickerModal(false)}
-          selectedSong={appMusicTrack}
-          onSelectSong={(song) => {
-            playAppMusicTrack(song);
-            setShowMusicPickerModal(false);
-          }}
         />
       )}
 
