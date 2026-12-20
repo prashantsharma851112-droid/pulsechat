@@ -7691,83 +7691,37 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           </div>
 
           <div className="chat-header-actions" style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
-            {/* Position 2: Mobile App Folder Button (Animated Cyber-Neon Glassmorphic Folder) */}
+            {/* Position 2: Clean Minimal Apps & Games Hub Button */}
             <button
+              type="button"
               onClick={() => {
                 setAppsFolderView('main');
                 setShowAppsFolderModal(true);
               }}
-              className="chat-apps-folder-btn chat-neon-app-folder"
+              className="chat-apps-folder-btn icon-btn-ghost"
               title="Apps & Games (Games, Drawboard, Music, Theatre)"
+              aria-label="Apps and Games"
               style={{
                 width: '34px',
                 height: '34px',
-                borderRadius: '11px',
-                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(236, 72, 153, 0.16))',
-                border: '1.5px solid rgba(168, 85, 247, 0.6)',
-                backdropFilter: 'blur(12px)',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, 1fr)',
-                gap: '2.5px',
-                padding: '3.5px',
+                borderRadius: '50%',
+                background: showAppsFolderModal ? 'var(--hover-bg)' : 'transparent',
+                color: 'var(--text-main)',
+                border: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
                 cursor: 'pointer',
                 flexShrink: 0,
-                alignItems: 'center',
-                justifyItems: 'center'
+                padding: 0
               }}
             >
-              {/* Mini App 1: Game */}
-              <div style={{
-                width: '11px',
-                height: '11px',
-                borderRadius: '3px',
-                background: 'linear-gradient(135deg, #ec4899, #f43f5e)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 0 5px rgba(236, 72, 153, 0.6)'
-              }}>
-                <Gamepad2 size={7} color="#fff" />
-              </div>
-              {/* Mini App 2: Drawboard */}
-              <div style={{
-                width: '11px',
-                height: '11px',
-                borderRadius: '3px',
-                background: 'linear-gradient(135deg, #10b981, #06b6d4)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 0 5px rgba(16, 185, 129, 0.6)'
-              }}>
-                <Presentation size={7} color="#fff" />
-              </div>
-              {/* Mini App 3: Music */}
-              <div style={{
-                width: '11px',
-                height: '11px',
-                borderRadius: '3px',
-                background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 0 5px rgba(245, 158, 11, 0.6)'
-              }}>
-                <Music size={7} color="#fff" />
-              </div>
-              {/* Mini App 4: Theatre */}
-              <div style={{
-                width: '11px',
-                height: '11px',
-                borderRadius: '3px',
-                background: 'linear-gradient(135deg, #f43f5e, #a855f7)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 0 5px rgba(244, 63, 94, 0.6)'
-              }}>
-                <Tv size={7} color="#fff" />
-              </div>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" />
+                <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" />
+                <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" />
+                <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" />
+              </svg>
             </button>
 
             {/* 3-Dots More Options Menu */}

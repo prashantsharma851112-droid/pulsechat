@@ -2831,35 +2831,23 @@ input, textarea {
 }
 
 .chat-neon-app-folder {
-  box-shadow: 0 0 14px rgba(236, 72, 153, 0.35);
-  transition: transform 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.15s ease, background-color 0.15s ease;
 }
 .chat-neon-app-folder:hover {
-  transform: scale(1.09);
+  transform: scale(1.05);
 }
 
-.bottom-round-vibe-btn {
-  box-shadow: 0 0 20px rgba(139, 92, 246, 0.55), 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: transform 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-.bottom-round-vibe-btn:hover {
-  transform: scale(1.1) translateY(-2px);
-}
-.bottom-round-vibe-btn:active {
-  transform: scale(0.94);
-}
-
-/* 3D Glossy Lag-Free Snap Camera Floating Orb (Matches Music Button Pair) */
+.bottom-round-vibe-btn,
 .bottom-round-cam-btn {
-  transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  will-change: transform;
-  transform: translateZ(0);
+  transition: transform 0.15s ease, background-color 0.15s ease;
 }
+.bottom-round-vibe-btn:hover,
 .bottom-round-cam-btn:hover {
-  transform: scale(1.1) translateY(-2px) translateZ(0);
+  transform: scale(1.06);
 }
+.bottom-round-vibe-btn:active,
 .bottom-round-cam-btn:active {
-  transform: scale(0.94) translateZ(0);
+  transform: scale(0.95);
 }
 
 /* Full-Circle Continuous Slow Liquid Color Fill & Unfill Animation */

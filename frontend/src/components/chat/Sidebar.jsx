@@ -5337,121 +5337,85 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </nav>
       )}
 
-      {/* Attractive Round Floating Camera & Music Orbs (Fixed above Bottom Nav) */}
+      {/* Clean Minimal Floating Camera & Music Buttons (Fixed above Bottom Nav) */}
       <div className="bottom-floating-actions">
         {activeTab === 'groups' && (
           <button
             onClick={() => setShowCreateGroupModal(true)}
             title="Create New Group"
+            className="icon-btn-ghost"
             style={{
-              width: '42px',
-              height: '42px',
+              width: '44px',
+              height: '44px',
               borderRadius: '50%',
-              background: 'var(--accent)',
-              color: '#fff',
-              border: 'none',
+              background: 'var(--bg-card)',
+              color: 'var(--text-main)',
+              border: '1px solid var(--border)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: '0 4px 14px rgba(0,0,0,0.3)',
-              cursor: 'pointer',
-              transition: 'transform 0.2s ease'
+              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
+              cursor: 'pointer'
             }}
-            onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.1)'}
-            onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
           >
-            <Users size={20} />
+            <Users size={19} strokeWidth={2} />
           </button>
         )}
 
-        {/* 3D Attractive Snap Camera Orb right above Music Button */}
+        {/* Clean Minimal Snap Camera Button */}
         <button
           type="button"
-          className="bottom-round-cam-btn"
+          className="bottom-round-cam-btn icon-btn-ghost"
           onClick={() => setShowSnapCameraModal(true)}
-          title="Snap Camera & Multi-Face Filters"
+          title="Snap Camera & Filters"
+          aria-label="Snap Camera"
           style={{
-            width: '54px',
-            height: '54px',
+            width: '44px',
+            height: '44px',
             borderRadius: '50%',
-            overflow: 'hidden',
-            background: 'radial-gradient(circle at 30% 25%, #27220d 0%, #120f04 68%, #090803 100%)',
-            border: '2px solid rgba(250, 204, 21, 0.82)',
-            color: '#ffffff',
+            background: 'var(--bg-card)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            border: '1px solid var(--border)',
+            color: 'var(--text-main)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 18px rgba(250, 204, 21, 0.42), inset 0 2px 4px rgba(255, 255, 255, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.5)',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
             cursor: 'pointer',
             position: 'relative',
             padding: 0
           }}
         >
-          {/* GPU-composited continuous liquid gold shimmer fill */}
-          <div className="pulse-circle-liquid-layer">
-            <div className="pulse-circle-liquid-cam-body" />
-          </div>
-
-          {/* 3D top spherical glass highlight */}
-          <div style={{
-            position: 'absolute',
-            inset: '1px',
-            borderRadius: '50%',
-            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(0, 0, 0, 0.25) 100%)',
-            pointerEvents: 'none',
-            zIndex: 2
-          }} />
-
-          {/* Centered Camera icon with crisp 3D depth */}
-          <div style={{
-            position: 'relative',
-            zIndex: 3,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            filter: 'drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85))'
-          }}>
-            <Camera size={24} color="#ffffff" strokeWidth={2.4} />
-          </div>
+          <Camera size={20} strokeWidth={2} />
         </button>
 
+        {/* Clean Minimal Music Button */}
         <button
-          className="bottom-round-vibe-btn"
+          type="button"
+          className="bottom-round-vibe-btn icon-btn-ghost"
           onClick={() => openMusicPicker('discover')}
-          title={appMusicTrack ? `Pulse Music: ${appMusicTrack.songTitle} (${isAppMusicPlaying ? 'Playing' : 'Paused'})` : 'Pulse Music (Spotify Mode: Search, Playlists & Queue)'}
+          title={appMusicTrack ? `Pulse Music: ${appMusicTrack.songTitle} (${isAppMusicPlaying ? 'Playing' : 'Paused'})` : 'Pulse Music (Search, Playlists & Queue)'}
+          aria-label="Pulse Music"
           style={{
-            width: '56px',
-            height: '56px',
+            width: '44px',
+            height: '44px',
             borderRadius: '50%',
-            overflow: 'hidden',
-            background: '#0d0b14',
-            border: `2px solid ${isAppMusicPlaying ? '#c084fc' : 'rgba(168, 85, 247, 0.75)'}`,
-            color: '#ffffff',
+            background: 'var(--bg-card)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            border: isAppMusicPlaying ? '1px solid #1db954' : '1px solid var(--border)',
+            color: isAppMusicPlaying ? '#1db954' : 'var(--text-main)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
             cursor: 'pointer',
             position: 'relative',
-            padding: 0,
-            boxShadow: isAppMusicPlaying ? '0 0 22px rgba(168, 85, 247, 0.75)' : '0 6px 18px rgba(0,0,0,0.5)'
+            padding: 0
           }}
         >
-          {/* Entire circular button continuous liquid color fill & unfill animation */}
-          <div className="pulse-circle-liquid-layer">
-            <div className="pulse-circle-liquid-body" />
-          </div>
-
-          {/* Centered Headphones icon with crisp contrast and shadow */}
-          <div style={{
-            position: 'relative',
-            zIndex: 3,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            filter: 'drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85))'
-          }}>
-            <Headphones size={26} color="#ffffff" strokeWidth={2.4} />
-          </div>
+          <Headphones size={20} strokeWidth={2} />
 
           {appMusicTrack && (
             <div
@@ -5459,25 +5423,26 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 e.stopPropagation();
                 toggleAppMusic();
               }}
-              title={isAppMusicPlaying ? "Pause music" : "Play music"}
+              title={isAppMusicPlaying ? 'Pause music' : 'Play music'}
               style={{
                 position: 'absolute',
-                bottom: '-1px',
-                right: '-1px',
+                bottom: '-2px',
+                right: '-2px',
                 zIndex: 4,
-                background: '#09090b',
-                border: '1.5px solid rgba(255, 255, 255, 0.5)',
+                background: 'var(--bg-sidebar)',
+                border: '1px solid var(--border)',
                 borderRadius: '50%',
-                width: '20px',
-                height: '20px',
+                width: '18px',
+                height: '18px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.7)',
+                color: isAppMusicPlaying ? '#1db954' : 'var(--text-main)',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.35)',
                 cursor: 'pointer'
               }}
             >
-              {isAppMusicPlaying ? <Pause size={10} fill="#fff" color="#fff" /> : <Play size={10} fill="#fff" color="#fff" />}
+              {isAppMusicPlaying ? <Pause size={9} fill="currentColor" /> : <Play size={9} fill="currentColor" style={{ marginLeft: '1px' }} />}
             </div>
           )}
         </button>
