@@ -4488,8 +4488,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     </div>
     )}
 
-      {/* Pulse Vibes ⚡ 24-Hour Stories Bar */}
-      {!isArchivedView && (
+      {/* Pulse Vibes ⚡ 24-Hour Stories Bar (Hidden inside Games tab) */}
+      {!isArchivedView && activeTab !== 'game' && (
         <PulseVibesBar
           onOpenCreateVibe={() => setShowCreateVibe(true)}
           onOpenVibeViewer={(group, allGroups) => {

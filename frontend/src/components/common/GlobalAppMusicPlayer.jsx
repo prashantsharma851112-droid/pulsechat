@@ -862,7 +862,7 @@ const GlobalAppMusicPlayer = React.memo(function GlobalAppMusicPlayer() {
         }
         openFullPlayer();
       }}
-      title="Tap card to open Full Spotify Now Playing Card · Drag anywhere to move"
+      title="Tap card to open Full Now Playing Card · Drag anywhere to move"
       style={{
         position: 'fixed',
         left: `${posX}px`,

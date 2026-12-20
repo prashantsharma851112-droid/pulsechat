@@ -395,6 +395,8 @@ export default function SpotifyMusicModal() {
     );
   };
 
+  const isDesktopViewport = typeof window !== 'undefined' && window.innerWidth >= 768;
+
   return (
     <div
       className="modal-overlay"
@@ -402,14 +404,14 @@ export default function SpotifyMusicModal() {
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0, 0, 0, 0.84)',
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
+        background: isDesktopViewport ? 'rgba(0, 0, 0, 0.84)' : '#0b0c10',
+        backdropFilter: isDesktopViewport ? 'blur(14px)' : 'none',
+        WebkitBackdropFilter: isDesktopViewport ? 'blur(14px)' : 'none',
         zIndex: 1220,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '10px',
+        padding: isDesktopViewport ? '16px' : '0px',
         animation: 'pulseFadeIn 0.18s ease-out'
       }}
     >
@@ -417,13 +419,15 @@ export default function SpotifyMusicModal() {
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '500px',
-          height: '88vh',
-          maxHeight: '760px',
+          maxWidth: isDesktopViewport ? '540px' : '100%',
+          height: isDesktopViewport ? '90vh' : '100%',
+          maxHeight: isDesktopViewport ? '820px' : '100%',
           background: 'linear-gradient(180deg, #161822 0%, #0b0c10 100%)',
-          border: '1px solid rgba(255, 255, 255, 0.12)',
-          borderRadius: '26px',
-          boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
+          border: isDesktopViewport ? '1px solid rgba(255, 255, 255, 0.12)' : 'none',
+          borderRadius: isDesktopViewport ? '24px' : '0px',
+          boxShadow: isDesktopViewport ? '0 24px 60px rgba(0, 0, 0, 0.85)' : 'none',
+          paddingBottom: isDesktopViewport ? '0px' : 'env(safe-area-inset-bottom, 0px)',
+          boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -432,7 +436,9 @@ export default function SpotifyMusicModal() {
       >
         {/* Header */}
         <div style={{
-          padding: '14px 16px 10px 16px',
+          padding: isDesktopViewport
+            ? '14px 16px 10px 16px'
+            : 'calc(14px + env(safe-area-inset-top, 0px)) 16px 10px 16px',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',
           alignItems: 'center',
@@ -454,22 +460,11 @@ export default function SpotifyMusicModal() {
               <Headphones size={20} color="#052e16" strokeWidth={2.5} />
             </div>
             <div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#ffffff', letterSpacing: '-0.01em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>Pulse Music</span>
-                <span style={{
-                  fontSize: '0.6rem',
-                  fontWeight: 800,
-                  color: '#1db954',
-                  background: 'rgba(29, 185, 84, 0.16)',
-                  border: '1px solid rgba(29, 185, 84, 0.35)',
-                  padding: '2px 6px',
-                  borderRadius: '999px'
-                }}>
-                  SPOTIFY MODE
-                </span>
+              <div style={{ fontSize: '1.08rem', fontWeight: 900, color: '#ffffff', letterSpacing: '-0.01em' }}>
+                Pulse Music
               </div>
               <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.58)' }}>
-                Search, Queue, Playlists & Full-Card Player
+                Search, Queue & Playlists
               </div>
             </div>
           </div>
@@ -1193,7 +1188,7 @@ export default function SpotifyMusicModal() {
               cursor: 'pointer',
               boxShadow: '0 8px 24px rgba(0,0,0,0.55)'
             }}
-            title="Tap to open Spotify Now Playing Card"
+            title="Tap to open Full Now Playing Card"
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
               <img

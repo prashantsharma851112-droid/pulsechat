@@ -699,7 +699,7 @@ export function AppMusicProvider({ children }) {
         navigator.mediaSession.metadata = new window.MediaMetadata({
           title: currentTrack.songTitle || 'PulseChat Music',
           artist: currentTrack.artistName || 'PulseChat Audio',
-          album: 'PulseChat Spotify Hub',
+          album: 'Pulse Music',
           artwork: currentTrack.artworkUrl
             ? [{ src: currentTrack.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
             : [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }]
