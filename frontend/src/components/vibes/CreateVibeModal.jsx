@@ -409,6 +409,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
   const stageRef = useRef(null);
   const videoRef = useRef(null);
   const previewVideoRef = useRef(null);
+  const previewImgRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
@@ -689,6 +690,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
 
     try {
       const objectUrl = URL.createObjectURL(file);
+      mediaDataUrlRef.current = null;
       setMediaUrl(objectUrl);
       setViewMode('media');
 
@@ -699,16 +701,27 @@ export default function CreateVibeModal({ onClose, onCreated }) {
           mediaDataUrlRef.current = reader.result;
         };
         reader.readAsDataURL(file);
-      } else if (!file.type || !file.type.startsWith('image/')) {
-        const probe = document.createElement('video');
-        probe.preload = 'metadata';
-        probe.src = objectUrl;
-        probe.onloadedmetadata = () => {
-          setMediaType('video');
-        };
-        probe.onerror = () => {
-          setMediaType('image');
-        };
+      } else {
+        // Eagerly compress & cache image Data URL so Android WebView URI permissions expiring later never fail submit
+        compressImageOnDevice(file, 1280, 0.84)
+          .then(comp => {
+            if (comp && typeof comp === 'string' && comp.startsWith('data:image/')) {
+              mediaDataUrlRef.current = comp;
+            }
+          })
+          .catch(() => {});
+
+        if (!file.type || !file.type.startsWith('image/')) {
+          const probe = document.createElement('video');
+          probe.preload = 'metadata';
+          probe.src = objectUrl;
+          probe.onloadedmetadata = () => {
+            setMediaType('video');
+          };
+          probe.onerror = () => {
+            setMediaType('image');
+          };
+        }
       }
 
       playSound('pop');
@@ -899,12 +912,47 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       Boolean(mediaUrl && (mediaUrl.includes('/video/') || mediaUrl.match(/\.(mp4|webm|mov|ogg|m4v|3gp|mkv)($|\?)/i) || mediaUrl.startsWith('data:video')));
 
     // Direct Cloudinary Edge Upload (zero load on Render backend!)
-    const payloadToUpload = selectedMediaFile || mediaUrl;
-    if (payloadToUpload) {
+    const captureRenderedImageFallback = () => {
       try {
-        const cdnUrl = await uploadMediaDirect(payloadToUpload, 'pulsechat_vibes', token, isVideo);
+        const imgEl = previewImgRef.current;
+        if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return '';
+        const maxW = 1280;
+        let w = imgEl.naturalWidth;
+        let h = imgEl.naturalHeight;
+        if (w > maxW) {
+          h = Math.round((h * maxW) / w);
+          w = maxW;
+        }
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        c.getContext('2d')?.drawImage(imgEl, 0, 0, w, h);
+        return c.toDataURL('image/jpeg', 0.85);
+      } catch {
+        return '';
+      }
+    };
+
+    const payloadCandidates = [
+      selectedMediaFile,
+      mediaDataUrlRef.current,
+      mediaUrl
+    ].filter(Boolean);
+
+    if (!isVideo && !finalMediaUrl) {
+      const snapFallback = captureRenderedImageFallback();
+      if (snapFallback && !payloadCandidates.includes(snapFallback)) {
+        payloadCandidates.push(snapFallback);
+      }
+    }
+
+    for (const candidate of payloadCandidates) {
+      if (finalMediaUrl) break;
+      try {
+        const cdnUrl = await uploadMediaDirect(candidate, 'pulsechat_vibes', token, isVideo);
         if (cdnUrl && (cdnUrl.startsWith('http://') || cdnUrl.startsWith('https://') || cdnUrl.startsWith('data:'))) {
           finalMediaUrl = cdnUrl;
+          break;
         }
       } catch (err) {
         console.warn('Direct media upload fallback error:', err);
@@ -912,13 +960,18 @@ export default function CreateVibeModal({ onClose, onCreated }) {
     }
 
     // Client-side fallback compression if cloud upload failed or was offline
-    if (!finalMediaUrl && selectedMediaFile) {
-      try {
-        if (!isVideo) {
+    if (!finalMediaUrl && !isVideo) {
+      if (mediaDataUrlRef.current && String(mediaDataUrlRef.current).startsWith('data:image/')) {
+        finalMediaUrl = mediaDataUrlRef.current;
+      } else if (selectedMediaFile) {
+        try {
           finalMediaUrl = await compressImageOnDevice(selectedMediaFile, 1280, 0.82);
+        } catch (compErr) {
+          console.warn('Fallback local compression error:', compErr);
         }
-      } catch (compErr) {
-        console.warn('Fallback local compression error:', compErr);
+      }
+      if (!finalMediaUrl) {
+        finalMediaUrl = captureRenderedImageFallback();
       }
     }
 
@@ -1195,6 +1248,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
               />
             ) : (
               <img
+                ref={previewImgRef}
                 src={mediaUrl}
                 alt=""
                 style={{
@@ -2196,25 +2250,25 @@ export default function CreateVibeModal({ onClose, onCreated }) {
           <div
             style={{
               width: '100%',
-              maxWidth: '520px',
+              maxWidth: '480px',
               margin: '0 auto',
-              background: 'linear-gradient(180deg, rgba(28, 28, 35, 0.98) 0%, rgba(15, 15, 20, 1) 100%)',
-              borderTop: '1px solid rgba(255, 255, 255, 0.15)',
-              borderRadius: '26px 26px 0 0',
-              padding: '16px 20px max(24px, env(safe-area-inset-bottom, 24px)) 20px',
-              boxShadow: '0 -10px 40px rgba(0, 0, 0, 0.8)',
+              background: 'rgba(18, 19, 26, 0.96)',
+              borderTop: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: '24px 24px 0 0',
+              padding: '12px 18px max(22px, env(safe-area-inset-bottom, 22px)) 18px',
+              boxShadow: '0 -12px 36px rgba(0, 0, 0, 0.75)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '16px',
-              animation: 'pulseSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
+              gap: '14px',
+              animation: 'pulseSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1)'
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Top Sheet Handle */}
-            <div style={{ width: '38px', height: '4px', background: 'rgba(255, 255, 255, 0.3)', borderRadius: '2px', alignSelf: 'center' }} />
+            {/* Minimal Sheet Handle */}
+            <div style={{ width: '36px', height: '4px', background: 'rgba(255, 255, 255, 0.24)', borderRadius: '2px', alignSelf: 'center' }} />
 
-            {/* Header: Remove / Title / Done */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            {/* Row 1: Remove | Song Card + Change | Done */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <button
                 type="button"
                 onClick={() => {
@@ -2223,26 +2277,55 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   setShowMusicAdjuster(false);
                   playSound('pop');
                 }}
+                title="Remove Music"
                 style={{
-                  background: 'rgba(239, 68, 68, 0.15)',
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '50%',
+                  background: 'rgba(239, 68, 68, 0.14)',
                   border: '1px solid rgba(239, 68, 68, 0.3)',
-                  color: '#ef4444',
-                  borderRadius: '16px',
-                  padding: '6px 12px',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
+                  color: '#f87171',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '4px',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+
+              <div
+                onClick={() => {
+                  setShowMusicAdjuster(false);
+                  setShowMusicPicker(true);
+                }}
+                title="Tap to change song"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  padding: '6px 10px',
+                  borderRadius: '14px',
                   cursor: 'pointer'
                 }}
               >
-                <Trash2 size={14} /> Remove
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#ffffff', fontWeight: 800, fontSize: '0.95rem' }}>
-                <Music size={16} color="#10b981" />
-                <span>Adjust Music</span>
+                <img
+                  src={selectedSong.albumArt || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(selectedSong.songTitle)}`}
+                  alt=""
+                  style={{ width: '34px', height: '34px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, color: '#fff', fontSize: '0.84rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {selectedSong.songTitle}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'rgba(255, 255, 255, 0.58)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {selectedSong.artistName || 'Artist'} · Tap to change
+                  </div>
+                </div>
               </div>
 
               <button
@@ -2252,122 +2335,25 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   playSound('pop');
                 }}
                 style={{
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
+                  background: '#ffffff',
                   border: 'none',
-                  color: '#ffffff',
-                  borderRadius: '16px',
-                  padding: '6px 16px',
-                  fontSize: '0.85rem',
-                  fontWeight: 800,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
+                  color: '#000000',
+                  borderRadius: '18px',
+                  padding: '8px 16px',
+                  fontSize: '0.82rem',
+                  fontWeight: 900,
                   cursor: 'pointer',
-                  boxShadow: '0 2px 10px rgba(16, 185, 129, 0.4)'
+                  flexShrink: 0
                 }}
               >
-                <Check size={15} /> Done
+                Done
               </button>
             </div>
 
-            {/* Song Meta Card */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                padding: '10px 14px',
-                borderRadius: '16px',
-                border: '1px solid rgba(255, 255, 255, 0.08)'
-              }}
-            >
-              <img
-                src={selectedSong.albumArt || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(selectedSong.songTitle)}`}
-                alt=""
-                style={{ width: '44px', height: '44px', borderRadius: '10px', objectFit: 'cover' }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 800, color: '#fff', fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {selectedSong.songTitle}
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.6)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {selectedSong.artistName || 'Artist'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMusicAdjuster(false);
-                  setShowMusicPicker(true);
-                }}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.1)',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  color: '#ffffff',
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  padding: '5px 10px',
-                  borderRadius: '10px',
-                  cursor: 'pointer'
-                }}
-              >
-                Change
-              </button>
-            </div>
-
-            {/* Sticker Display Style Pills (Instagram Style) */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'rgba(255, 255, 255, 0.7)' }}>
-                  Sticker Style
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-                {[
-                  { id: 'card', label: '🎵 Card' },
-                  { id: 'pill', label: '💊 Pill' },
-                  { id: 'vinyl', label: '💿 Vinyl' },
-                  { id: 'square', label: '🖼️ Cover' },
-                  { id: 'banner', label: '⚡ Banner' }
-                ].map(st => {
-                  const isActiveSt = musicStyle === st.id;
-                  return (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => setMusicStyle(st.id)}
-                      style={{
-                        padding: '6px 11px',
-                        borderRadius: '12px',
-                        background: isActiveSt ? 'rgba(16, 185, 129, 0.24)' : 'rgba(255, 255, 255, 0.07)',
-                        border: isActiveSt ? '1.5px solid #10b981' : '1px solid rgba(255, 255, 255, 0.1)',
-                        color: isActiveSt ? '#34d399' : '#e2e8f0',
-                        fontWeight: 700,
-                        fontSize: '0.74rem',
-                        whiteSpace: 'nowrap',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {st.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Duration Selector (Instagram Clip Length Pills) */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'rgba(255, 255, 255, 0.7)' }}>
-                  Clip Duration
-                </span>
-                <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#10b981' }}>
-                  {storyDuration} seconds
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                {[15, 30, 45, 60].map((dur) => {
+            {/* Row 2: Clean Inline Controls (Duration Pills + Timestamp + 1-Tap Sticker Style) */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {[15, 30, 60].map((dur) => {
                   const isActive = Number(storyDuration) === dur;
                   return (
                     <button
@@ -2381,16 +2367,14 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                         }
                       }}
                       style={{
-                        flex: 1,
-                        padding: '7px 0',
-                        borderRadius: '12px',
-                        background: isActive ? 'linear-gradient(135deg, #10b981, #06b6d4)' : 'rgba(255, 255, 255, 0.08)',
-                        border: isActive ? '1.5px solid #34d399' : '1px solid rgba(255, 255, 255, 0.1)',
-                        color: '#ffffff',
+                        padding: '5px 10px',
+                        borderRadius: '10px',
+                        background: isActive ? '#10b981' : 'rgba(255, 255, 255, 0.08)',
+                        border: 'none',
+                        color: isActive ? '#052e16' : '#e2e8f0',
                         fontWeight: 800,
-                        fontSize: '0.8rem',
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease'
+                        fontSize: '0.75rem',
+                        cursor: 'pointer'
                       }}
                     >
                       {dur}s
@@ -2398,127 +2382,44 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   );
                 })}
               </div>
-            </div>
 
-            {/* Instagram Waveform & Scrubber Slider */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'rgba(255, 255, 255, 0.7)' }}>
-                  Selected Segment
-                </span>
-                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#f59e0b', fontFamily: 'monospace' }}>
-                  {formatTimeStr(songStartTime)} - {formatTimeStr(songStartTime + storyDuration)} <span style={{ color: 'rgba(255, 255, 255, 0.4)' }}>/ {formatTimeStr(songTotalDuration)}</span>
-                </span>
-              </div>
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'rgba(255,255,255,0.72)', fontFamily: 'monospace' }}>
+                {formatTimeStr(songStartTime)}–{formatTimeStr(songStartTime + storyDuration)}
+              </span>
 
-              {/* Interactive Waveform Visualizer (tap or drag anywhere to jump segment) */}
-              <div
-                onClick={handleWaveformScrub}
-                onTouchMove={handleWaveformScrub}
-                style={{
-                  height: '52px',
-                  background: 'rgba(0, 0, 0, 0.45)',
-                  borderRadius: '14px',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  position: 'relative',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: '0 8px',
-                  gap: '3px',
-                  cursor: 'pointer',
-                  touchAction: 'none'
-                }}
-              >
-                {/* Visual Audio Wave Bars */}
-                {Array.from({ length: 48 }).map((_, i) => {
-                  const pct = i / 48;
-                  const startPct = songStartTime / songTotalDuration;
-                  const endPct = (songStartTime + storyDuration) / songTotalDuration;
-                  const isInRange = pct >= startPct && pct <= endPct;
-                  const barHeight = 12 + Math.abs(Math.sin(i * 1.3) * 26 + Math.cos(i * 0.7) * 8);
-
-                  return (
-                    <div
-                      key={i}
-                      style={{
-                        flex: 1,
-                        height: `${barHeight}px`,
-                        borderRadius: '3px',
-                        background: isInRange ? 'linear-gradient(180deg, #10b981, #06b6d4)' : 'rgba(255, 255, 255, 0.18)',
-                        transition: 'background 0.12s ease'
-                      }}
-                    />
-                  );
-                })}
-
-                {/* Range Overlay Box */}
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    left: `${Math.min(100, Math.max(0, (songStartTime / songTotalDuration) * 100))}%`,
-                    width: `${Math.min(100, Math.max(4, (storyDuration / songTotalDuration) * 100))}%`,
-                    border: '2px solid #10b981',
-                    borderRadius: '8px',
-                    background: 'rgba(16, 185, 129, 0.18)',
-                    pointerEvents: 'none',
-                    boxShadow: '0 0 12px rgba(16, 185, 129, 0.4)'
-                  }}
-                />
-              </div>
-
-              {/* Range Input Slider for Seeking */}
-              <div style={{ marginTop: '10px' }}>
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(0, songTotalDuration - storyDuration)}
-                  step="1"
-                  value={songStartTime}
-                  onChange={(e) => handleSeekMusic(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    accentColor: '#10b981',
-                    cursor: 'pointer'
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Playback Controls & Precision Step Buttons */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '18px', paddingTop: '4px' }}>
-              {/* -5s step */}
               <button
                 type="button"
-                onClick={() => handleSeekMusic(Math.max(0, songStartTime - 5))}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  color: '#ffffff',
-                  borderRadius: '50%',
-                  width: '38px',
-                  height: '38px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '0.72rem',
-                  fontWeight: 800
+                onClick={() => {
+                  const styles = ['card', 'pill', 'vinyl', 'square', 'banner'];
+                  const next = styles[(styles.indexOf(musicStyle) + 1) % styles.length];
+                  setMusicStyle(next);
+                  try { playSound('pop'); } catch {}
                 }}
-                title="-5 seconds"
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '10px',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  color: '#ffffff',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  textTransform: 'capitalize'
+                }}
+                title="Switch Sticker Style"
               >
-                -5s
+                {musicStyle === 'square' ? 'Cover' : musicStyle}
               </button>
+            </div>
 
-              {/* Main Play / Pause preview */}
+            {/* Row 3: Play/Pause + Clean Single-Swipe Waveform Scrubber */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <button
                 type="button"
                 onClick={togglePreviewAudio}
                 style={{
-                  width: '54px',
-                  height: '54px',
+                  width: '44px',
+                  height: '44px',
                   borderRadius: '50%',
                   background: 'linear-gradient(135deg, #10b981, #06b6d4)',
                   border: 'none',
@@ -2527,35 +2428,67 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   cursor: 'pointer',
-                  boxShadow: '0 4px 18px rgba(16, 185, 129, 0.5)'
+                  flexShrink: 0,
+                  boxShadow: '0 4px 14px rgba(16, 185, 129, 0.4)'
                 }}
                 title={isPlayingPreview ? "Pause Preview" : "Play Preview"}
               >
-                {isPlayingPreview ? <Pause size={24} /> : <Play size={24} style={{ marginLeft: '3px' }} />}
+                {isPlayingPreview ? <Pause size={20} /> : <Play size={20} style={{ marginLeft: '2px' }} />}
               </button>
 
-              {/* +5s step */}
-              <button
-                type="button"
-                onClick={() => handleSeekMusic(Math.min(Math.max(0, songTotalDuration - storyDuration), songStartTime + 5))}
+              <div
+                onClick={handleWaveformScrub}
+                onTouchMove={handleWaveformScrub}
                 style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  color: '#ffffff',
-                  borderRadius: '50%',
-                  width: '38px',
-                  height: '38px',
+                  flex: 1,
+                  height: '48px',
+                  background: 'rgba(0, 0, 0, 0.42)',
+                  borderRadius: '14px',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  position: 'relative',
+                  overflow: 'hidden',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
+                  padding: '0 8px',
+                  gap: '2.5px',
                   cursor: 'pointer',
-                  fontSize: '0.72rem',
-                  fontWeight: 800
+                  touchAction: 'none'
                 }}
-                title="+5 seconds"
               >
-                +5s
-              </button>
+                {Array.from({ length: 42 }).map((_, i) => {
+                  const pct = i / 42;
+                  const startPct = songStartTime / Math.max(1, songTotalDuration);
+                  const endPct = (songStartTime + storyDuration) / Math.max(1, songTotalDuration);
+                  const isInRange = pct >= startPct && pct <= endPct;
+                  const barHeight = 10 + Math.abs(Math.sin(i * 1.35) * 24 + Math.cos(i * 0.7) * 6);
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        flex: 1,
+                        height: `${barHeight}px`,
+                        borderRadius: '2px',
+                        background: isInRange ? 'linear-gradient(180deg, #10b981, #06b6d4)' : 'rgba(255, 255, 255, 0.18)',
+                        transition: 'background 0.1s ease'
+                      }}
+                    />
+                  );
+                })}
+
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: `${Math.min(100, Math.max(0, (songStartTime / Math.max(1, songTotalDuration)) * 100))}%`,
+                    width: `${Math.min(100, Math.max(6, (storyDuration / Math.max(1, songTotalDuration)) * 100))}%`,
+                    border: '2px solid #10b981',
+                    borderRadius: '10px',
+                    background: 'rgba(16, 185, 129, 0.16)',
+                    pointerEvents: 'none'
+                  }}
+                />
+              </div>
             </div>
           </div>
         </div>

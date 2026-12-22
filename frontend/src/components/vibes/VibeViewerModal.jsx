@@ -579,7 +579,10 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
     }
   }, [currentVibe?.id, token, isMine]);
 
-  // Auto-play Instagram Music Track / Story Background Audio
+  // Auto-upgrade Vibe Story music to full direct MP4 audio stream if missing or preview/youtube
+  const [upgradedYtId, setUpgradedYtId] = useState(null);
+  const [resolvedSongAudioUrl, setResolvedSongAudioUrl] = useState(null);
+
   // Sync Background Music Audio (looping from songStartTime)
   const effectivePlayAudioUrl = resolvedSongAudioUrl || currentVibe?.audioUrl;
   useEffect(() => {
@@ -641,9 +644,6 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
     }
   }, [isAudioMuted]);
 
-  // Auto-upgrade Vibe Story music to full direct MP4 audio stream if missing or preview/youtube
-  const [upgradedYtId, setUpgradedYtId] = useState(null);
-  const [resolvedSongAudioUrl, setResolvedSongAudioUrl] = useState(null);
   useEffect(() => {
     setUpgradedYtId(null);
     setResolvedSongAudioUrl(null);
@@ -1777,38 +1777,56 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       setDownloadProgress(35);
 
-      // 5. Setup Canvas and MediaStream (Smooth 60 FPS, High Bitrate)
+      // 5. Setup Canvas and MediaStream (Attach offscreen & standard 2d ctx so Android captureStream never emits 0 video frames)
       const canvas = document.createElement('canvas');
       canvas.width = 720;
       canvas.height = 1280;
-      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      canvas.style.position = 'fixed';
+      canvas.style.top = '-9999px';
+      canvas.style.left = '-9999px';
+      canvas.style.width = '720px';
+      canvas.style.height = '1280px';
+      canvas.style.opacity = '0.001';
+      canvas.style.pointerEvents = 'none';
+      document.body.appendChild(canvas);
 
-      const canvasStream = canvas.captureStream(60);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 720, 1280);
+
+      const canvasStream = canvas.captureStream(30);
+      const videoTrack = canvasStream.getVideoTracks()[0];
       const combinedTracks = [
         ...canvasStream.getVideoTracks(),
         ...audioDest.stream.getAudioTracks()
       ];
       const combinedStream = new MediaStream(combinedTracks);
 
-      let mimeType = 'video/mp4';
-      if (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2')) {
-        mimeType = 'video/mp4;codecs=avc1,mp4a.40.2';
-      } else if (MediaRecorder.isTypeSupported('video/mp4')) {
-        mimeType = 'video/mp4';
-      } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')) {
-        mimeType = 'video/webm;codecs=vp9,opus';
-      } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264,opus')) {
-        mimeType = 'video/webm;codecs=h264,opus';
-      } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) {
-        mimeType = 'video/webm;codecs=vp8,opus';
-      } else if (MediaRecorder.isTypeSupported('video/webm')) {
-        mimeType = 'video/webm';
-      }
+      // Prefer WebM VP8/VP9/H264 on Chromium/Android (avoids Android WebView MP4 audio-only canvas bug); keep MP4 for Safari/iOS
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isAppleBrowser = /iPhone|iPad|iPod|Safari/i.test(ua) && !/Chrome|Android/i.test(ua);
+      const candidateMimes = isAppleBrowser
+        ? [
+            'video/mp4;codecs=avc1,mp4a.40.2',
+            'video/mp4',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+          ]
+        : [
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm;codecs=h264,opus',
+            'video/webm',
+            'video/mp4;codecs=avc1,mp4a.40.2',
+            'video/mp4'
+          ];
+      let mimeType = candidateMimes.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
 
-      const recorder = new MediaRecorder(combinedStream, {
-        mimeType,
-        videoBitsPerSecond: 6000000 // 6 Mbps for smooth, crisp 60fps video
-      });
+      const recorder = new MediaRecorder(
+        combinedStream,
+        mimeType ? { mimeType, videoBitsPerSecond: 3500000 } : { videoBitsPerSecond: 3500000 }
+      );
+      if (!mimeType) mimeType = recorder.mimeType || 'video/webm';
 
       const chunks = [];
       recorder.ondataavailable = (e) => {
@@ -1831,9 +1849,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
         }
       }
 
-      // CRITICAL: Call start() WITHOUT timeslice parameter to produce a unified,
-      // non-fragmented video file with complete seek index and smooth playback without stutter
-      recorder.start();
+      recorder.start(250);
 
       const startTime = performance.now();
       const totalDurationMs = durationSec * 1000;
@@ -2593,6 +2609,10 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           ctx.fillText(`⚡ PulseChat • ${vibeGroup?.displayName || 'Story'}`, 360, 1240);
           ctx.restore();
 
+          if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+            try { videoTrack.requestFrame(); } catch {}
+          }
+
           requestAnimationFrame(renderLoop);
         };
 
@@ -2611,6 +2631,9 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       if (visualElement && visualElement.parentNode) {
         visualElement.parentNode.removeChild(visualElement);
+      }
+      if (canvas && canvas.parentNode) {
+        canvas.parentNode.removeChild(canvas);
       }
 
       setDownloadProgress(98);

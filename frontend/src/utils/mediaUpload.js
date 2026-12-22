@@ -182,7 +182,10 @@ export async function uploadMediaDirect(fileOrDataUrl, folder = 'pulsechat_media
 
   if (isImage) {
     try {
-      finalPayload = await compressImageOnDevice(finalPayload, 1280, 0.82);
+      const compressed = await compressImageOnDevice(finalPayload, 1280, 0.82);
+      if (compressed && typeof compressed === 'string' && compressed.startsWith('data:image/')) {
+        finalPayload = compressed;
+      }
     } catch {}
   }
 
