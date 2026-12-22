@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useAppMusic } from '../../context/AppMusicContext';
 import { useBackHandler } from '../../utils/backNavigation';
-import { PRESET_MUSIC_CATEGORIES, searchMusicCatalog } from '../../utils/musicApi';
+import { PRESET_MUSIC_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions } from '../../utils/musicApi';
 
 const DEFAULT_ARTWORK = 'https://api.dicebear.com/7.x/shapes/png?seed=pulsemusic';
 
@@ -58,6 +58,8 @@ export default function SpotifyMusicModal() {
   const [activeTab, setActiveTab] = useState(pickerInitialTab || 'discover');
   const [query, setQuery] = useState('');
   const [songs, setSongs] = useState([]);
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -75,6 +77,8 @@ export default function SpotifyMusicModal() {
   const [toastMsg, setToastMsg] = useState('');
 
   const searchAbortRef = useRef(null);
+  const suggestAbortRef = useRef(null);
+  const skipNextQueryEffectRef = useRef(false);
   const toastTimerRef = useRef(null);
 
   useBackHandler(() => {
@@ -136,9 +140,36 @@ export default function SpotifyMusicModal() {
   }, [isPickerOpen]);
 
   useEffect(() => {
-    if (!isPickerOpen || !query.trim()) return;
-    const t = setTimeout(() => runSearch(query), 380);
-    return () => clearTimeout(t);
+    if (!isPickerOpen || !query.trim()) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    if (skipNextQueryEffectRef.current) {
+      skipNextQueryEffectRef.current = false;
+      return;
+    }
+    const cleanQ = query.trim();
+    const suggestTimer = cleanQ.length >= 2 ? setTimeout(async () => {
+      if (suggestAbortRef.current) {
+        try { suggestAbortRef.current.abort(); } catch {}
+      }
+      const ctrl = new AbortController();
+      suggestAbortRef.current = ctrl;
+      try {
+        const list = await fetchMusicSuggestions(cleanQ, { signal: ctrl.signal });
+        if (!ctrl.signal.aborted) {
+          setSuggestions(list);
+          setShowSuggestions(list.length > 0);
+        }
+      } catch {}
+    }, 180) : null;
+
+    const searchTimer = setTimeout(() => runSearch(cleanQ), 360);
+    return () => {
+      if (suggestTimer) clearTimeout(suggestTimer);
+      clearTimeout(searchTimer);
+    };
   }, [query, isPickerOpen]);
 
   useEffect(() => {
@@ -566,6 +597,11 @@ export default function SpotifyMusicModal() {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onFocus={() => {
+                    if (suggestions.length > 0 && query.trim().length >= 2) {
+                      setShowSuggestions(true);
+                    }
+                  }}
                   placeholder="What do you want to listen to?"
                   style={{
                     width: '100%',
@@ -582,7 +618,12 @@ export default function SpotifyMusicModal() {
                 {query && (
                   <button
                     type="button"
-                    onClick={() => setQuery('')}
+                    onClick={() => {
+                      setQuery('');
+                      setSuggestions([]);
+                      setShowSuggestions(false);
+                      runSearch('Bollywood trending 2026');
+                    }}
                     style={{
                       position: 'absolute',
                       right: '10px',
@@ -603,6 +644,79 @@ export default function SpotifyMusicModal() {
                     <X size={12} />
                   </button>
                 )}
+
+                {showSuggestions && suggestions.length > 0 && (
+                  <div style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    left: 0,
+                    right: 0,
+                    zIndex: 25,
+                    background: '#181a24',
+                    border: '1px solid rgba(29, 185, 84, 0.35)',
+                    borderRadius: '14px',
+                    padding: '6px',
+                    maxHeight: '220px',
+                    overflowY: 'auto',
+                    boxShadow: '0 14px 32px rgba(0,0,0,0.65)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 6px 4px 6px' }}>
+                      <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1db954', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                        Suggested Songs
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSuggestions(false)}
+                        style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.55)', cursor: 'pointer', padding: '2px', display: 'flex' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                    {suggestions.map((sug, sIdx) => (
+                      <button
+                        key={`${sug.title}_${sIdx}`}
+                        type="button"
+                        onClick={() => {
+                          skipNextQueryEffectRef.current = true;
+                          setShowSuggestions(false);
+                          setQuery(sug.query);
+                          runSearch(sug.query);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '9px',
+                          width: '100%',
+                          padding: '6px 8px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: 'rgba(255,255,255,0.03)',
+                          color: '#fff',
+                          textAlign: 'left',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <img
+                          src={sug.image || DEFAULT_ARTWORK}
+                          alt=""
+                          style={{ width: '32px', height: '32px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {sug.title}
+                          </div>
+                          <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.58)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {sug.subtitle}
+                          </div>
+                        </div>
+                        <Search size={13} color="#1db954" style={{ flexShrink: 0 }} />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Genre Chips */}
@@ -614,6 +728,8 @@ export default function SpotifyMusicModal() {
                       key={cat.label}
                       type="button"
                       onClick={() => {
+                        skipNextQueryEffectRef.current = true;
+                        setShowSuggestions(false);
                         setQuery(cat.query);
                         runSearch(cat.query);
                       }}
@@ -642,6 +758,34 @@ export default function SpotifyMusicModal() {
                 </div>
               ) : error ? (
                 <div style={{ textAlign: 'center', padding: '2rem', color: '#f87171', fontSize: '0.84rem' }}>{error}</div>
+              ) : songs.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '2.8rem 1rem', color: 'rgba(255,255,255,0.6)' }}>
+                  <Music size={34} style={{ opacity: 0.35, marginBottom: '8px' }} />
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>
+                    {query.trim() ? `No songs found for "${query.trim()}"` : 'Search any song or artist'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setShowSuggestions(false);
+                      runSearch('Bollywood trending 2026');
+                    }}
+                    style={{
+                      marginTop: '12px',
+                      padding: '7px 16px',
+                      borderRadius: '999px',
+                      border: 'none',
+                      background: '#1db954',
+                      color: '#052e16',
+                      fontSize: '0.78rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Load Trending Songs
+                  </button>
+                </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                   {songs.map((song, idx) => renderTrackRow(song, songs, { keySuffix: `disc_${idx}` }))}

@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../database/db');
 const authMiddleware = require('../middleware/authMiddleware');
 const { uploadToCloudinary } = require('../utils/cloudinary');
+const { searchJioSaavnSongs, suggestJioSaavnSongs, searchItunesSongs } = require('../utils/saavn');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
@@ -1280,6 +1281,30 @@ router.post('/auto-cleanup', authMiddleware, async (req, res) => {
   }
 });
 
+// Live Music Autocomplete Suggestions Endpoint
+router.get('/music-suggest', authMiddleware, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json([]);
+
+    let suggestions = await suggestJioSaavnSongs(q).catch(() => []);
+    if (!Array.isArray(suggestions) || suggestions.length === 0) {
+      const itunes = await searchItunesSongs(q, 6).catch(() => []);
+      suggestions = itunes.map(t => ({
+        title: t.songTitle,
+        subtitle: t.artistName,
+        image: t.albumArt,
+        type: 'song',
+        query: t.songTitle
+      }));
+    }
+    res.json(suggestions);
+  } catch (err) {
+    console.warn('Music suggest error:', err.message);
+    res.json([]);
+  }
+});
+
 // YouTube / Full Song Audio Search Endpoint (Extracts full length direct audio tracks)
 router.get('/youtube-search', authMiddleware, async (req, res) => {
   try {
@@ -1287,64 +1312,24 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
     if (!q.trim()) return res.json([]);
     const isVideoMode = req.query.mode === 'video';
 
-    const endpoints = [
-      'https://jiosaavn-api-tan.vercel.app/api/search/songs?query=',
-      'https://saavn.dev/api/search/songs?query=',
-      'https://jiosaavn-api-private-us.vercel.app/api/search/songs?query='
-    ];
-
-    let fullSongItems = [];
-
-    for (const ep of (isVideoMode ? [] : endpoints)) {
+    if (!isVideoMode) {
       try {
-        const fetchRes = await fetch(ep + encodeURIComponent(q.trim()));
-        if (fetchRes.ok) {
-          const data = await fetchRes.json();
-          const results = data.data?.results || data.results;
-          if (Array.isArray(results) && results.length > 0) {
-            fullSongItems = results.map(song => {
-              const audioObj = Array.isArray(song.downloadUrl)
-                ? (song.downloadUrl.find(d => d.quality === '320kbps') || song.downloadUrl.find(d => d.quality === '160kbps') || song.downloadUrl[song.downloadUrl.length - 1])
-                : null;
-              const audioUrl = audioObj?.url || (typeof song.downloadUrl === 'string' ? song.downloadUrl : null);
-
-              const imgObj = Array.isArray(song.image)
-                ? (song.image.find(i => i.quality === '500x500') || song.image[song.image.length - 1])
-                : null;
-              const albumArt = imgObj?.url || (typeof song.image === 'string' ? song.image : null);
-
-              const artist = Array.isArray(song.artists?.primary) && song.artists.primary.length > 0
-                ? song.artists.primary.map(a => a.name).join(', ')
-                : (song.primaryArtists || 'PulseChat Music');
-
-              const title = (song.name || song.title || 'Full Song')
-                .replace(/&quot;/g, '"')
-                .replace(/&amp;/g, '&')
-                .replace(/&#039;/g, "'");
-
-              if (!audioUrl) return null;
-
-              return {
-                trackId: `full_${song.id || Math.random().toString(36).substr(2, 6)}`,
-                songTitle: title,
-                artistName: artist,
-                albumArt: albumArt || '',
-                audioUrl: audioUrl,
-                duration: song.duration ? Number(song.duration) : 240,
-                isFullSong: true
-              };
-            }).filter(Boolean);
-
-            if (fullSongItems.length > 0) break;
-          }
+        const saavnTracks = await searchJioSaavnSongs(q.trim(), 15);
+        if (Array.isArray(saavnTracks) && saavnTracks.length > 0) {
+          return res.json(saavnTracks);
         }
       } catch (e) {
-        console.warn('Saavn search endpoint error:', e.message);
+        console.warn('Direct JioSaavn search error:', e.message);
       }
-    }
 
-    if (fullSongItems.length > 0) {
-      return res.json(fullSongItems);
+      try {
+        const itunesTracks = await searchItunesSongs(q.trim(), 12);
+        if (Array.isArray(itunesTracks) && itunesTracks.length > 0) {
+          return res.json(itunesTracks);
+        }
+      } catch (e) {
+        console.warn('iTunes fallback search error:', e.message);
+      }
     }
 
     // YouTube Fallback Scraper if Saavn API yields zero items

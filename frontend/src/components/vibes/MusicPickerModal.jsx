@@ -1,16 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Search, Play, Pause, Music, Sparkles, Check, Flame, Disc, Radio, Volume2, Plus, CheckCircle2, Headphones } from 'lucide-react';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
-import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog } from '../../utils/musicApi';
+import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions } from '../../utils/musicApi';
 
 export default function MusicPickerModal({ isOpen, onClose, onSelectSong, selectedSong }) {
   const [query, setQuery] = useState('');
   const [songs, setSongs] = useState([]);
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [playingTrackId, setPlayingTrackId] = useState(null);
   const [previewYtId, setPreviewYtId] = useState(null);
   const audioRef = useRef(null);
+  const skipNextQueryEffectRef = useRef(false);
 
   // Stop audio on unmount or close
   useEffect(() => {
@@ -83,13 +86,33 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
     }
   }, [isOpen]);
 
-  // Debounced search on query change
+  // Debounced search & live song suggestions on query change
   useEffect(() => {
-    if (!query.trim()) return;
+    const cleanQ = query.trim();
+    if (!cleanQ) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    if (skipNextQueryEffectRef.current) {
+      skipNextQueryEffectRef.current = false;
+      return;
+    }
+    const suggestTimer = cleanQ.length >= 2 ? setTimeout(async () => {
+      try {
+        const list = await fetchMusicSuggestions(cleanQ);
+        setSuggestions(list);
+        setShowSuggestions(list.length > 0);
+      } catch {}
+    }, 180) : null;
+
     const timer = setTimeout(() => {
-      searchSongs(query);
+      searchSongs(cleanQ);
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      if (suggestTimer) clearTimeout(suggestTimer);
+      clearTimeout(timer);
+    };
   }, [query]);
 
   const togglePreview = (e, song) => {
@@ -317,6 +340,9 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => {
+                if (suggestions.length > 0 && query.trim().length >= 2) setShowSuggestions(true);
+              }}
               placeholder="Search artist, song name, album..."
               className="form-input input-with-icon"
               style={{
@@ -335,7 +361,12 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
             {query && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setSuggestions([]);
+                  setShowSuggestions(false);
+                  searchSongs('Bollywood trending');
+                }}
                 style={{
                   position: 'absolute',
                   right: '10px',
@@ -355,6 +386,79 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
               >
                 <X size={12} />
               </button>
+            )}
+
+            {showSuggestions && suggestions.length > 0 && (
+              <div style={{
+                position: 'absolute',
+                top: 'calc(100% + 6px)',
+                left: 0,
+                right: 0,
+                zIndex: 30,
+                background: '#181428',
+                border: '1px solid rgba(168, 85, 247, 0.45)',
+                borderRadius: '14px',
+                padding: '6px',
+                maxHeight: '210px',
+                overflowY: 'auto',
+                boxShadow: '0 14px 32px rgba(0,0,0,0.7)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 6px 4px 6px' }}>
+                  <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#c084fc', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Suggested Songs
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSuggestions(false)}
+                    style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.55)', cursor: 'pointer', padding: '2px', display: 'flex' }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                {suggestions.map((sug, sIdx) => (
+                  <button
+                    key={`${sug.title}_${sIdx}`}
+                    type="button"
+                    onClick={() => {
+                      skipNextQueryEffectRef.current = true;
+                      setShowSuggestions(false);
+                      setQuery(sug.query);
+                      searchSongs(sug.query);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '9px',
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: 'rgba(255,255,255,0.04)',
+                      color: '#fff',
+                      textAlign: 'left',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <img
+                      src={sug.image || 'https://api.dicebear.com/7.x/shapes/png?seed=pulsemusic'}
+                      alt=""
+                      style={{ width: '32px', height: '32px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sug.title}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.6)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sug.subtitle}
+                      </div>
+                    </div>
+                    <Search size={13} color="#c084fc" style={{ flexShrink: 0 }} />
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 

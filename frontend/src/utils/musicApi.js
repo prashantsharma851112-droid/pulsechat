@@ -28,64 +28,106 @@ export function normalizeMusicTrack(song) {
   };
 }
 
+function getAuthHeaders() {
+  try {
+    const rawToken = typeof localStorage !== 'undefined' ? localStorage.getItem('pulsechat_token') : '';
+    return rawToken ? { Authorization: `Bearer ${rawToken}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function searchItunesFallback(q, limit = 12, signal) {
+  try {
+    const r = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=${limit}`,
+      { signal }
+    );
+    if (!r.ok) return [];
+    const data = await r.json();
+    const list = Array.isArray(data?.results) ? data.results : [];
+    return list
+      .filter(item => item?.previewUrl)
+      .map(item =>
+        normalizeMusicTrack({
+          trackId: `itunes_${item.trackId || Math.random().toString(36).slice(2, 8)}`,
+          songTitle: item.trackName || 'Song',
+          artistName: item.artistName || 'Music',
+          albumArt: String(item.artworkUrl100 || '').replace('100x100', '500x500'),
+          artworkUrl: String(item.artworkUrl100 || '').replace('100x100', '500x500'),
+          audioUrl: item.previewUrl,
+          duration: item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 30,
+          isFullSong: false
+        })
+      )
+      .filter(Boolean);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    return [];
+  }
+}
+
 export async function searchMusicCatalog(searchTerm, { signal } = {}) {
   const q = String(searchTerm || '').trim();
   if (!q) return [];
 
-  const rawToken = typeof localStorage !== 'undefined' ? localStorage.getItem('pulsechat_token') : '';
-  const authHeader = rawToken ? { Authorization: `Bearer ${rawToken}` } : {};
+  const authHeader = getAuthHeaders();
 
-  const [saavnRes, backendRes] = await Promise.allSettled([
-    fetch(`https://jiosaavn-api-tan.vercel.app/api/search/songs?query=${encodeURIComponent(q)}`, { signal }).then(r => r.json()),
-    fetch(`${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}`, { headers: authHeader, signal }).then(r => r.json())
-  ]);
-
-  let fullTracks = [];
-
-  if (saavnRes.status === 'fulfilled' && saavnRes.value) {
-    const saavnData = saavnRes.value.data?.results || saavnRes.value.results || [];
-    if (Array.isArray(saavnData)) {
-      fullTracks = saavnData
-        .map(song => {
-          const audioObj = Array.isArray(song.downloadUrl)
-            ? (song.downloadUrl.find(d => d.quality === '320kbps') || song.downloadUrl.find(d => d.quality === '160kbps') || song.downloadUrl[song.downloadUrl.length - 1])
-            : null;
-          const audioUrl = audioObj?.url || (typeof song.downloadUrl === 'string' ? song.downloadUrl : null);
-
-          const imgObj = Array.isArray(song.image)
-            ? (song.image.find(i => i.quality === '500x500') || song.image[song.image.length - 1])
-            : null;
-          const albumArt = imgObj?.url || (typeof song.image === 'string' ? song.image : '');
-
-          const artist = Array.isArray(song.artists?.primary) && song.artists.primary.length > 0
-            ? song.artists.primary.map(a => a.name).join(', ')
-            : (song.primaryArtists || 'PulseChat Music');
-
-          const title = (song.name || song.title || 'Full Song')
-            .replace(/&quot;/g, '"')
-            .replace(/&amp;/g, '&')
-            .replace(/&#039;/g, "'");
-
-          if (!audioUrl) return null;
-
-          return normalizeMusicTrack({
-            trackId: `full_${song.id || Math.random().toString(36).slice(2, 8)}`,
-            songTitle: title,
-            artistName: artist,
-            albumArt: albumArt || '',
-            artworkUrl: albumArt || '',
-            audioUrl,
-            duration: song.duration ? Number(song.duration) : 240,
-            isFullSong: true
-          });
-        })
-        .filter(Boolean);
+  try {
+    const res = await fetch(
+      `${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}`,
+      { headers: authHeader, signal }
+    );
+    if (res.ok) {
+      const items = await res.json();
+      if (Array.isArray(items) && items.length > 0) {
+        const normalized = items.map(normalizeMusicTrack).filter(Boolean);
+        if (normalized.length > 0) return normalized;
+      }
     }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
   }
 
-  if (fullTracks.length === 0 && backendRes.status === 'fulfilled' && Array.isArray(backendRes.value)) {
-    fullTracks = backendRes.value.map(normalizeMusicTrack).filter(Boolean);
+  // Browser CORS-safe fallback when backend is unreachable or returns empty
+  return searchItunesFallback(q, 12, signal);
+}
+
+export async function fetchMusicSuggestions(searchTerm, { signal } = {}) {
+  const q = String(searchTerm || '').trim();
+  if (q.length < 2) return [];
+
+  const authHeader = getAuthHeaders();
+
+  try {
+    const res = await fetch(
+      `${BACKEND_URL}/api/messages/music-suggest?q=${encodeURIComponent(q)}`,
+      { headers: authHeader, signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        return data;
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
   }
 
-  return fullTracks;
+  const itunes = await searchItunesFallback(q, 6, signal);
+  const seen = new Set();
+  return itunes
+    .map(t => ({
+      title: t.songTitle,
+      subtitle: t.artistName,
+      image: t.artworkUrl,
+      type: 'song',
+      query: t.songTitle
+    }))
+    .filter(item => {
+      const k = item.title.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
 }

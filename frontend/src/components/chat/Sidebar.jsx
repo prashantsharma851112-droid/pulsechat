@@ -5345,8 +5345,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             title="Create New Group"
             className="icon-btn-ghost"
             style={{
-              width: '44px',
-              height: '44px',
+              width: '48px',
+              height: '48px',
               borderRadius: '50%',
               background: 'var(--bg-card)',
               color: 'var(--text-main)',
@@ -5358,7 +5358,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               cursor: 'pointer'
             }}
           >
-            <Users size={19} strokeWidth={2} />
+            <Users size={21} strokeWidth={2} />
           </button>
         )}
 
@@ -5370,8 +5370,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           title="Snap Camera & Filters"
           aria-label="Snap Camera"
           style={{
-            width: '44px',
-            height: '44px',
+            width: '48px',
+            height: '48px',
             borderRadius: '50%',
             background: 'var(--bg-card)',
             backdropFilter: 'blur(12px)',
@@ -5387,7 +5387,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             padding: 0
           }}
         >
-          <Camera size={20} strokeWidth={2} />
+          <Camera size={22} strokeWidth={2} />
         </button>
 
         {/* Clean Minimal Music Button */}
@@ -5398,8 +5398,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           title={appMusicTrack ? `Pulse Music: ${appMusicTrack.songTitle} (${isAppMusicPlaying ? 'Playing' : 'Paused'})` : 'Pulse Music (Search, Playlists & Queue)'}
           aria-label="Pulse Music"
           style={{
-            width: '44px',
-            height: '44px',
+            width: '48px',
+            height: '48px',
             borderRadius: '50%',
             background: 'var(--bg-card)',
             backdropFilter: 'blur(12px)',
@@ -5415,7 +5415,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             padding: 0
           }}
         >
-          <Headphones size={20} strokeWidth={2} />
+          <Headphones size={22} strokeWidth={2} />
 
           {appMusicTrack && (
             <div
