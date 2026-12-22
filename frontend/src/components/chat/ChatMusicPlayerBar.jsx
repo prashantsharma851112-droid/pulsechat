@@ -3,6 +3,7 @@ import { Play, Pause, SkipForward, Volume2, VolumeX, X, Loader2 } from 'lucide-r
 import { BACKEND_URL } from '../../utils/config';
 import { getOrCacheAudioBlobUrl, getSyncCachedAudioUrl } from '../../utils/mediaCache';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
+import { searchMusicCatalog } from '../../utils/musicApi';
 
 function formatSongTime(secs) {
   if (!secs || isNaN(secs) || !isFinite(secs)) return '0:00';
@@ -46,48 +47,12 @@ const ChatMusicPlayerBar = React.memo(function ChatMusicPlayerBar({
     if (!currentSong) return;
     try {
       const q = currentSong.artistName || currentSong.songTitle || 'Bollywood trending';
-      const res = await fetch(`https://jiosaavn-api-tan.vercel.app/api/search/songs?query=${encodeURIComponent(q)}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      const saavnData = data.data?.results || data.results || [];
-      if (Array.isArray(saavnData)) {
-        const fullTracks = saavnData.map(song => {
-          const audioObj = Array.isArray(song.downloadUrl)
-            ? (song.downloadUrl.find(d => d.quality === '320kbps') || song.downloadUrl.find(d => d.quality === '160kbps') || song.downloadUrl[song.downloadUrl.length - 1])
-            : null;
-          const audioUrl = audioObj?.url || (typeof song.downloadUrl === 'string' ? song.downloadUrl : null);
-          const imgObj = Array.isArray(song.image)
-            ? (song.image.find(i => i.quality === '500x500') || song.image[song.image.length - 1])
-            : null;
-          const albumArt = imgObj?.url || (typeof song.image === 'string' ? song.image : null);
-          const artist = Array.isArray(song.artists?.primary) && song.artists.primary.length > 0
-            ? song.artists.primary.map(a => a.name).join(', ')
-            : (song.primaryArtists || 'PulseChat Music');
-          const title = (song.name || song.title || 'Full Song')
-            .replace(/&quot;/g, '"')
-            .replace(/&amp;/g, '&')
-            .replace(/&#039;/g, "'");
-
-          if (!audioUrl) return null;
-          return {
-            trackId: `full_${song.id || Math.random().toString(36).substr(2, 6)}`,
-            songTitle: title,
-            artistName: artist,
-            albumArt: albumArt || '',
-            audioUrl: audioUrl,
-            duration: song.duration ? Number(song.duration) : 240,
-            isFullSong: true
-          };
-        }).filter(Boolean);
-
-        const currentTitleLower = (currentSong.songTitle || '').toLowerCase();
-        const filtered = fullTracks.filter(t =>
-          (t.songTitle || '').toLowerCase() !== currentTitleLower &&
-          t.audioUrl !== currentSong.audioUrl
-        );
-
-        similarSongsQueueRef.current = filtered;
-      }
+      const fullTracks = await searchMusicCatalog(q);
+      const currentTitleLower = (currentSong.songTitle || '').toLowerCase();
+      similarSongsQueueRef.current = fullTracks.filter(t =>
+        (t.songTitle || '').toLowerCase() !== currentTitleLower &&
+        t.audioUrl !== currentSong.audioUrl
+      );
     } catch (err) {
       console.warn('Failed to fetch similar songs queue:', err);
     }
@@ -102,48 +67,15 @@ const ChatMusicPlayerBar = React.memo(function ChatMusicPlayerBar({
     } else if (chatMusicSong) {
       try {
         const q = chatMusicSong.artistName || chatMusicSong.songTitle || 'Bollywood trending';
-        const res = await fetch(`https://jiosaavn-api-tan.vercel.app/api/search/songs?query=${encodeURIComponent(q)}`);
-        const data = await res.json();
-        const saavnData = data.data?.results || data.results || [];
-        if (Array.isArray(saavnData)) {
-          const list = saavnData.map(song => {
-            const audioObj = Array.isArray(song.downloadUrl)
-              ? (song.downloadUrl.find(d => d.quality === '320kbps') || song.downloadUrl.find(d => d.quality === '160kbps') || song.downloadUrl[song.downloadUrl.length - 1])
-              : null;
-            const audioUrl = audioObj?.url || (typeof song.downloadUrl === 'string' ? song.downloadUrl : null);
-            const imgObj = Array.isArray(song.image)
-              ? (song.image.find(i => i.quality === '500x500') || song.image[song.image.length - 1])
-              : null;
-            const albumArt = imgObj?.url || (typeof song.image === 'string' ? song.image : null);
-            const artist = Array.isArray(song.artists?.primary) && song.artists.primary.length > 0
-              ? song.artists.primary.map(a => a.name).join(', ')
-              : (song.primaryArtists || 'PulseChat Music');
-            const title = (song.name || song.title || 'Full Song')
-              .replace(/&quot;/g, '"')
-              .replace(/&amp;/g, '&')
-              .replace(/&#039;/g, "'");
-
-            if (!audioUrl) return null;
-            return {
-              trackId: `full_${song.id || Math.random().toString(36).substr(2, 6)}`,
-              songTitle: title,
-              artistName: artist,
-              albumArt: albumArt || '',
-              audioUrl: audioUrl,
-              duration: song.duration ? Number(song.duration) : 240,
-              isFullSong: true
-            };
-          }).filter(Boolean);
-
-          const currentTitleLower = (chatMusicSong?.songTitle || '').toLowerCase();
-          const filtered = list.filter(t =>
-            (t.songTitle || '').toLowerCase() !== currentTitleLower &&
-            t.audioUrl !== chatMusicSong?.audioUrl
-          );
-          if (filtered.length > 0) {
-            nextTrack = filtered[0];
-            similarSongsQueueRef.current = filtered.slice(1);
-          }
+        const list = await searchMusicCatalog(q);
+        const currentTitleLower = (chatMusicSong?.songTitle || '').toLowerCase();
+        const filtered = list.filter(t =>
+          (t.songTitle || '').toLowerCase() !== currentTitleLower &&
+          t.audioUrl !== chatMusicSong?.audioUrl
+        );
+        if (filtered.length > 0) {
+          nextTrack = filtered[0];
+          similarSongsQueueRef.current = filtered.slice(1);
         }
       } catch (e) {}
     }
