@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { BACKEND_URL } from '../../utils/config';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio, playSound } from '../../utils/audio';
+import { isPlayableAudioUrl } from '../../utils/musicApi';
+import { STORY_IMAGE_FILTERS as IMAGE_FILTERS, STORY_FONTS, getStoryFontConfig } from '../../utils/storyStyles';
 import { uploadMediaDirect, compressImageOnDevice } from '../../utils/mediaUpload';
 import ChatLiveWallpaper from '../chat/ChatLiveWallpaper';
 import { lazyWithRetry, ModalLoadingFallback } from '../../utils/lazyRetry';
@@ -42,15 +44,6 @@ const TEXT_STYLES_3D = [
   { id: 'text-3d-flame', label: '🔥 Flame' },
   { id: 'text-3d-cosmic', label: '🔮 Cosmic' },
   { id: 'text-3d-candy', label: '🍭 Candy' }
-];
-
-const IMAGE_FILTERS = [
-  { id: 'none', label: 'Normal', css: 'none' },
-  { id: 'cyber', label: '⚡ Cyber', css: 'contrast(1.2) saturate(1.4) hue-rotate(15deg)' },
-  { id: 'diamond', label: '💎 Bright', css: 'contrast(1.1) brightness(1.15) saturate(1.2)' },
-  { id: 'warm', label: '🔥 Warm', css: 'sepia(0.35) contrast(1.1) brightness(1.05)' },
-  { id: 'bw', label: '🖤 B&W', css: 'grayscale(1) contrast(1.3)' },
-  { id: 'vivid', label: '🌈 Vivid', css: 'saturate(1.9) contrast(1.15)' }
 ];
 
 const LIVE_WALLPAPERS = [
@@ -366,6 +359,8 @@ export default function CreateVibeModal({ onClose, onCreated }) {
   const [textColor, setTextColor] = useState('#ffffff');
   const [textSize, setTextSize] = useState(1.4);
   const [textAlign, setTextAlign] = useState('center');
+  const [textFont, setTextFont] = useState('modern');
+  const currentFontCfg = getStoryFontConfig(textFont);
 
   // Media
   const [mediaUrl, setMediaUrl] = useState('');
@@ -392,6 +387,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
   const [musicStyle, setMusicStyle] = useState('card');
   const [musicStyleToast, setMusicStyleToast] = useState(null);
   const [isStickerTapPopped, setIsStickerTapPopped] = useState(false);
+  const [isStoryMusicMuted, setIsStoryMusicMuted] = useState(false);
 
   // Interactive Hand Gestures & Draggable Elements
   const [stickersList, setStickersList] = useState([]); // [{ id, emoji, x, y, scale }]
@@ -438,9 +434,9 @@ export default function CreateVibeModal({ onClose, onCreated }) {
     setShowUnmuteHint(false);
   }, []);
 
-  // Music Adjuster Preview Audio Engine
+  // Instagram-Style Story Music Preview Engine (loops trimmed segment in Adjuster AND while editing Story)
   useEffect(() => {
-    if (!showMusicAdjuster || !selectedSong) {
+    if (!selectedSong || isStoryMusicMuted) {
       if (previewAudioRef.current) {
         try {
           previewAudioRef.current.pause();
@@ -457,17 +453,20 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       setSongTotalDuration(Number(selectedSong.duration));
     }
 
-    if (selectedSong.audioUrl && !selectedSong.audioUrl.includes('youtube')) {
+    if (isPlayableAudioUrl(selectedSong.audioUrl)) {
       const audio = new Audio(selectedSong.audioUrl);
       previewAudioRef.current = audio;
       registerGlobalMusicAudio(audio);
 
       audio.onloadedmetadata = () => {
-        if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
-          setSongTotalDuration(Math.floor(audio.duration));
+        const realDur = audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)
+          ? Math.floor(audio.duration)
+          : (Number(selectedSong.duration) || 180);
+        if (realDur > 0) {
+          setSongTotalDuration(realDur);
         }
         try {
-          const maxAllowed = Math.max(0, (audio.duration || 180) - storyDuration);
+          const maxAllowed = Math.max(0, realDur - storyDuration);
           const seekTo = Math.min(songStartTime, maxAllowed);
           audio.currentTime = seekTo;
           audio.play().then(() => setIsPlayingPreview(true)).catch(() => setIsPlayingPreview(false));
@@ -505,7 +504,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
     } else {
       setIsPlayingPreview(true);
     }
-  }, [showMusicAdjuster, selectedSong, songStartTime, storyDuration]);
+  }, [selectedSong?.audioUrl, selectedSong?.songTitle, isStoryMusicMuted, songStartTime, storyDuration]);
 
   // Clean up audio on unmount
   useEffect(() => {
@@ -535,6 +534,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
   };
 
   const togglePreviewAudio = () => {
+    setIsStoryMusicMuted(false);
     if (previewAudioRef.current) {
       if (previewAudioRef.current.paused) {
         try {
@@ -548,6 +548,16 @@ export default function CreateVibeModal({ onClose, onCreated }) {
     } else {
       setIsPlayingPreview(prev => !prev);
     }
+  };
+
+  const handleWaveformScrub = (e) => {
+    const rect = e.currentTarget?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const clientX = e.touches?.[0]?.clientX ?? e.clientX;
+    if (typeof clientX !== 'number') return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const maxStart = Math.max(0, songTotalDuration - storyDuration);
+    handleSeekMusic(Math.round(ratio * maxStart));
   };
 
   // Hardware Back Handler
@@ -944,9 +954,10 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       audioUrl: selectedSong ? selectedSong.audioUrl : '',
       youtubeId: selectedSong ? selectedSong.youtubeId : '',
       songStartTime: selectedSong ? (songStartTime || 0) : 0,
-      storyDuration: isVideo ? 15 : Number(storyDuration) || 15,
+      storyDuration: Number(storyDuration) || 15,
       bgGradient: selectedGradient,
       textStyle3D,
+      textFont,
       animatedBg,
       textPos,
       musicPos,
@@ -1277,6 +1288,22 @@ export default function CreateVibeModal({ onClose, onCreated }) {
             Aa
           </VibeTopCircleButton>
 
+          {/* Story Music Mute / Unmute Toggle when song is attached */}
+          {selectedSong && (
+            <VibeTopCircleButton
+              onClick={() => setIsStoryMusicMuted(prev => !prev)}
+              size={38}
+              isActive={!isStoryMusicMuted}
+              activeBg="rgba(16, 185, 129, 0.38)"
+              activeBorder="1.5px solid #34d399"
+              defaultBg="rgba(239, 68, 68, 0.4)"
+              defaultBorder="1.5px solid #f87171"
+              title={isStoryMusicMuted ? 'Unmute Story Music' : 'Mute Story Music'}
+            >
+              {isStoryMusicMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            </VibeTopCircleButton>
+          )}
+
           {/* 🎵 (Music) */}
           <VibeTopCircleButton
             onClick={() => {
@@ -1389,7 +1416,11 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   className="text-3d-content"
                   style={{
                     fontSize: `${textSize}rem`,
+                    fontFamily: currentFontCfg.css,
+                    fontWeight: currentFontCfg.weight,
+                    fontStyle: currentFontCfg.style,
                     textAlign,
+                    whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word',
                     display: 'inline-block'
                   }}
@@ -1403,9 +1434,12 @@ export default function CreateVibeModal({ onClose, onCreated }) {
             <div
               style={{
                 fontSize: `${textSize}rem`,
-                fontWeight: 800,
+                fontFamily: currentFontCfg.css,
+                fontWeight: currentFontCfg.weight,
+                fontStyle: currentFontCfg.style,
                 color: textColor,
                 lineHeight: 1.35,
+                whiteSpace: 'pre-wrap',
                 background: textBgStyle === 'box' ? 'rgba(0, 0, 0, 0.65)' : 'transparent',
                 backdropFilter: textBgStyle === 'box' ? 'blur(10px)' : 'none',
                 padding: textBgStyle === 'box' ? '10px 18px' : '4px 8px',
@@ -1571,27 +1605,50 @@ export default function CreateVibeModal({ onClose, onCreated }) {
               width: '100%',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between'
+              justifyContent: 'space-between',
+              gap: '8px'
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Box highlight toggle */}
-            <button
-              type="button"
-              onClick={() => setTextBgStyle(textBgStyle === 'box' ? 'none' : 'box')}
-              style={{
-                padding: '6px 14px',
-                borderRadius: '16px',
-                background: textBgStyle === 'box' ? '#ffffff' : 'rgba(255, 255, 255, 0.15)',
-                color: textBgStyle === 'box' ? '#000000' : '#ffffff',
-                border: 'none',
-                fontWeight: 800,
-                fontSize: '0.82rem',
-                cursor: 'pointer'
-              }}
-            >
-              Highlight
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {/* Box highlight toggle */}
+              <button
+                type="button"
+                onClick={() => setTextBgStyle(textBgStyle === 'box' ? 'none' : 'box')}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '16px',
+                  background: textBgStyle === 'box' ? '#ffffff' : 'rgba(255, 255, 255, 0.15)',
+                  color: textBgStyle === 'box' ? '#000000' : '#ffffff',
+                  border: 'none',
+                  fontWeight: 800,
+                  fontSize: '0.82rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Highlight
+              </button>
+
+              {/* Alignment cycle button */}
+              <button
+                type="button"
+                onClick={() => setTextAlign(prev => prev === 'center' ? 'left' : prev === 'left' ? 'right' : 'center')}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '16px',
+                  background: 'rgba(255, 255, 255, 0.15)',
+                  color: '#ffffff',
+                  border: 'none',
+                  fontWeight: 800,
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                  textTransform: 'capitalize'
+                }}
+                title="Cycle Text Alignment"
+              >
+                {textAlign}
+              </button>
+            </div>
 
             {/* Done button */}
             <button
@@ -1628,7 +1685,9 @@ export default function CreateVibeModal({ onClose, onCreated }) {
               outline: 'none',
               color: textColor,
               fontSize: '1.6rem',
-              fontWeight: 800,
+              fontFamily: currentFontCfg.css,
+              fontWeight: currentFontCfg.weight,
+              fontStyle: currentFontCfg.style,
               textAlign,
               lineHeight: 1.35,
               resize: 'none',
@@ -1661,7 +1720,11 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                   className="text-3d-content"
                   style={{
                     fontSize: '1.6rem',
+                    fontFamily: currentFontCfg.css,
+                    fontWeight: currentFontCfg.weight,
+                    fontStyle: currentFontCfg.style,
                     textAlign,
+                    whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word',
                     display: 'inline-block'
                   }}
@@ -1673,17 +1736,45 @@ export default function CreateVibeModal({ onClose, onCreated }) {
             </div>
           )}
 
-          {/* Bottom 3D Typography & Colors Selector */}
+          {/* Bottom 3D Typography, Fonts & Colors Selector */}
           <div
             style={{
               width: '100%',
               maxWidth: '400px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '12px'
+              gap: '10px'
             }}
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Instagram-style Font Selector Pills */}
+            <div style={{ display: 'flex', gap: '7px', overflowX: 'auto', scrollbarWidth: 'none', padding: '2px' }}>
+              {STORY_FONTS.map((f) => {
+                const activeFont = textFont === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTextFont(f.id)}
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: '14px',
+                      background: activeFont ? '#ffffff' : 'rgba(255, 255, 255, 0.12)',
+                      border: activeFont ? '1.5px solid #ffffff' : '1px solid rgba(255, 255, 255, 0.16)',
+                      color: activeFont ? '#000000' : '#ffffff',
+                      fontSize: '0.78rem',
+                      fontFamily: f.css,
+                      fontWeight: f.weight,
+                      fontStyle: f.style,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
             {/* 3D Typography styles */}
             <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', scrollbarWidth: 'none', padding: '6px 2px' }}>
               {TEXT_STYLES_3D.map((t) => (
@@ -2066,6 +2157,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
         onSelectSong={(song) => {
           setSelectedSong(song);
           setShowMusicPicker(false);
+          setIsStoryMusicMuted(false);
           setSongStartTime(0);
           setShowMusicAdjuster(true);
           playSound('pop');
@@ -2224,6 +2316,46 @@ export default function CreateVibeModal({ onClose, onCreated }) {
               </button>
             </div>
 
+            {/* Sticker Display Style Pills (Instagram Style) */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'rgba(255, 255, 255, 0.7)' }}>
+                  Sticker Style
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+                {[
+                  { id: 'card', label: '🎵 Card' },
+                  { id: 'pill', label: '💊 Pill' },
+                  { id: 'vinyl', label: '💿 Vinyl' },
+                  { id: 'square', label: '🖼️ Cover' },
+                  { id: 'banner', label: '⚡ Banner' }
+                ].map(st => {
+                  const isActiveSt = musicStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setMusicStyle(st.id)}
+                      style={{
+                        padding: '6px 11px',
+                        borderRadius: '12px',
+                        background: isActiveSt ? 'rgba(16, 185, 129, 0.24)' : 'rgba(255, 255, 255, 0.07)',
+                        border: isActiveSt ? '1.5px solid #10b981' : '1px solid rgba(255, 255, 255, 0.1)',
+                        color: isActiveSt ? '#34d399' : '#e2e8f0',
+                        fontWeight: 700,
+                        fontSize: '0.74rem',
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Duration Selector (Instagram Clip Length Pills) */}
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
@@ -2279,19 +2411,23 @@ export default function CreateVibeModal({ onClose, onCreated }) {
                 </span>
               </div>
 
-              {/* Waveform Visualizer simulation */}
+              {/* Interactive Waveform Visualizer (tap or drag anywhere to jump segment) */}
               <div
+                onClick={handleWaveformScrub}
+                onTouchMove={handleWaveformScrub}
                 style={{
-                  height: '48px',
-                  background: 'rgba(0, 0, 0, 0.4)',
+                  height: '52px',
+                  background: 'rgba(0, 0, 0, 0.45)',
                   borderRadius: '14px',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
                   position: 'relative',
                   overflow: 'hidden',
                   display: 'flex',
                   alignItems: 'center',
                   padding: '0 8px',
-                  gap: '3px'
+                  gap: '3px',
+                  cursor: 'pointer',
+                  touchAction: 'none'
                 }}
               >
                 {/* Visual Audio Wave Bars */}

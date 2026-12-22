@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Search, Play, Pause, Music, Sparkles, Check, Flame, Disc, Radio, Volume2, Plus, CheckCircle2, Headphones } from 'lucide-react';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
-import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions } from '../../utils/musicApi';
+import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions, isPlayableAudioUrl } from '../../utils/musicApi';
 
 export default function MusicPickerModal({ isOpen, onClose, onSelectSong, selectedSong }) {
   const [query, setQuery] = useState('');
@@ -139,7 +139,7 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
           audioRef.current = null;
         } catch (e) {}
       }
-      if (song.audioUrl && !song.audioUrl.includes('youtube')) {
+      if (isPlayableAudioUrl(song.audioUrl)) {
         setPreviewYtId(null);
         const newAudio = new Audio(song.audioUrl);
         newAudio.volume = 0.85;
@@ -655,18 +655,20 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
                           marginTop: '2px'
                         }}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{song.artistName}</span>
-                          {song.duration && (
+                          {song.duration > 0 && (
                             <span style={{
-                              color: '#10b981',
+                              color: song.isFullSong === false ? '#f59e0b' : '#10b981',
                               fontWeight: 800,
                               fontSize: '0.66rem',
-                              background: 'rgba(16, 185, 129, 0.15)',
-                              border: '1px solid rgba(16, 185, 129, 0.3)',
+                              background: song.isFullSong === false ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                              border: song.isFullSong === false ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(16, 185, 129, 0.3)',
                               padding: '1px 6px',
                               borderRadius: '6px',
                               flexShrink: 0
                             }}>
-                              ⚡ {Math.floor(song.duration / 60)}:{(song.duration % 60) < 10 ? '0' : ''}{song.duration % 60}
+                              {song.isFullSong === false
+                                ? '30s Preview'
+                                : `⚡ ${Math.floor(song.duration / 60)}:${(song.duration % 60) < 10 ? '0' : ''}${song.duration % 60}`}
                             </span>
                           )}
                           {isPreviewing && (

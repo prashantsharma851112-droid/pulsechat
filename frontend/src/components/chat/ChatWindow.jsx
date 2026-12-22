@@ -21,6 +21,7 @@ import { uploadMediaDirect, uploadEncryptedMediaDirect, compressImageOnDevice } 
 import { cacheMediaBlobLocally } from '../../utils/mediaCache';
 import { playSound, playPulseAuraSound, stopPulseAuraSound, setPulseAuraVolume, registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
 import { BACKEND_URL } from '../../utils/config';
+import { upgradeTrackToFullAudio, isPlayableAudioUrl } from '../../utils/musicApi';
 import { executeTranslation } from '../../utils/translator';
 import { isEmotionalTriggerMessage, calculateConversationMoodTimeline } from '../../utils/sentiment';
 import { useBackHandler, primeBackHistory } from '../../utils/backNavigation';
@@ -822,17 +823,25 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     }
   }, [chatId, socket, user?.id]);
 
-  // Auto-upgrade chat background music to full YouTube audio ONLY if no direct audioUrl exists
+  // Auto-upgrade chat background music to full direct MP4 audio stream if missing or preview/youtube
   useEffect(() => {
-    if (chatMusicSong && !chatMusicSong.audioUrl && !chatMusicSong.youtubeId && chatMusicSong.songTitle) {
-      const q = `${chatMusicSong.songTitle} ${chatMusicSong.artistName || ''}`;
-      const rawToken = localStorage.getItem('pulsechat_token');
-      const authHeader = rawToken ? { Authorization: `Bearer ${rawToken}` } : {};
-      fetch(`${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}`, { headers: authHeader })
-        .then(r => r.json())
-        .then(ytData => {
-          if (Array.isArray(ytData) && ytData.length > 0 && ytData[0].youtubeId) {
-            const updated = { ...chatMusicSong, youtubeId: ytData[0].youtubeId, isFullSong: true };
+    if (
+      chatMusicSong &&
+      chatMusicSong.songTitle &&
+      (!isPlayableAudioUrl(chatMusicSong.audioUrl) || chatMusicSong.isFullSong === false)
+    ) {
+      let cancelled = false;
+      upgradeTrackToFullAudio(chatMusicSong)
+        .then(upgraded => {
+          if (!cancelled && upgraded && isPlayableAudioUrl(upgraded.audioUrl) && upgraded.audioUrl !== chatMusicSong.audioUrl) {
+            const updated = {
+              ...chatMusicSong,
+              audioUrl: upgraded.audioUrl,
+              albumArt: upgraded.albumArt || chatMusicSong.albumArt,
+              duration: upgraded.duration || chatMusicSong.duration,
+              youtubeId: upgraded.youtubeId || chatMusicSong.youtubeId,
+              isFullSong: true
+            };
             setChatMusicSong(updated);
             try {
               localStorage.setItem(`pulsechat_music_${chatId}`, JSON.stringify(updated));
@@ -840,6 +849,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           }
         })
         .catch(() => {});
+      return () => { cancelled = true; };
     }
   }, [chatMusicSong, chatId]);
 

@@ -4,6 +4,8 @@ import { SocketContext } from '../../context/SocketContext';
 import { X, Music, Trash2, Zap, Eye, Send, Users, Volume2, VolumeX, Disc, Lock, MessageSquare, Smile, Heart, Search, Clock, BarChart3, ChevronUp, MessageCircle, Sparkles, MoreVertical, Download, Share2, Check, Copy, Film, Loader2 } from 'lucide-react';
 import { BACKEND_URL } from '../../utils/config';
 import { playSound, registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
+import { upgradeTrackToFullAudio, isPlayableAudioUrl } from '../../utils/musicApi';
+import { getStoryFilterCss, getStoryFontConfig } from '../../utils/storyStyles';
 import { updateRecentChatSnippet, getCachedAllUsers, getCachedRecentChats, getCachedFriends, appendCachedMessage } from '../../utils/offlineStorage';
 import { useBackHandler } from '../../utils/backNavigation';
 
@@ -522,8 +524,9 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
   // Mark current story as viewed in LocalStorage and send view ping to Backend
   useEffect(() => {
-    if (currentVibe && currentVibe.id) {
-      const vId = currentVibe.id;
+    const rawId = currentVibe && (currentVibe.id || currentVibe._id);
+    if (rawId) {
+      const vId = String(rawId);
 
       // Always fetch fresh live views, likes and replies specifically for THIS vibe ID
       if (token) {
@@ -549,7 +552,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       try {
         const rawViewed = localStorage.getItem('pulsechat_viewed_vibes');
-        const viewedSet = new Set(rawViewed ? JSON.parse(rawViewed) : []);
+        const viewedSet = new Set(rawViewed ? JSON.parse(rawViewed).map(String) : []);
         if (!viewedSet.has(vId)) {
           viewedSet.add(vId);
           localStorage.setItem('pulsechat_viewed_vibes', JSON.stringify(Array.from(viewedSet)));
@@ -577,6 +580,8 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
   }, [currentVibe?.id, token, isMine]);
 
   // Auto-play Instagram Music Track / Story Background Audio
+  // Sync Background Music Audio (looping from songStartTime)
+  const effectivePlayAudioUrl = resolvedSongAudioUrl || currentVibe?.audioUrl;
   useEffect(() => {
     stopGlobalMusicAudio();
     if (audioRef.current) {
@@ -588,8 +593,8 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
       } catch (e) {}
     }
 
-    if (currentVibe?.audioUrl && !currentVibe.audioUrl.includes('youtube')) {
-      const audio = new Audio(currentVibe.audioUrl);
+    if (effectivePlayAudioUrl && isPlayableAudioUrl(effectivePlayAudioUrl)) {
+      const audio = new Audio(effectivePlayAudioUrl);
       audio.loop = true;
       const validTime = Number(currentVibe?.songStartTime || 0);
       if (!isNaN(validTime) && isFinite(validTime) && validTime > 0) {
@@ -628,7 +633,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
       }
       stopGlobalMusicAudio();
     };
-  }, [currentVibe?.audioUrl, currentVibe?.id, currentIndex]);
+  }, [effectivePlayAudioUrl, currentVibe?.id, currentIndex]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -636,25 +641,40 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
     }
   }, [isAudioMuted]);
 
-  // Auto-upgrade Vibe Story music to full YouTube audio stream ONLY if no direct audioUrl exists
+  // Auto-upgrade Vibe Story music to full direct MP4 audio stream if missing or preview/youtube
   const [upgradedYtId, setUpgradedYtId] = useState(null);
+  const [resolvedSongAudioUrl, setResolvedSongAudioUrl] = useState(null);
   useEffect(() => {
     setUpgradedYtId(null);
-    if (currentVibe && !currentVibe.audioUrl && !currentVibe.youtubeId && currentVibe.songTitle) {
-      const q = `${currentVibe.songTitle} ${currentVibe.artistName || ''}`;
-      const rawToken = localStorage.getItem('pulsechat_token');
-      const authHeader = rawToken ? { Authorization: `Bearer ${rawToken}` } : {};
-      fetch(`${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}`, { headers: authHeader })
-        .then(r => r.json())
-        .then(ytData => {
-          if (Array.isArray(ytData) && ytData.length > 0 && ytData[0].youtubeId) {
-            currentVibe.youtubeId = ytData[0].youtubeId;
-            currentVibe.isFullSong = true;
-            setUpgradedYtId(ytData[0].youtubeId);
-          }
-        })
-        .catch(() => {});
-    }
+    setResolvedSongAudioUrl(null);
+    if (!currentVibe?.songTitle) return;
+    const needsUpgrade = !isPlayableAudioUrl(currentVibe.audioUrl) || currentVibe.isFullSong === false;
+    if (!needsUpgrade) return;
+
+    let cancelled = false;
+    upgradeTrackToFullAudio({
+      songTitle: currentVibe.songTitle,
+      artistName: currentVibe.artistName,
+      audioUrl: currentVibe.audioUrl,
+      youtubeId: currentVibe.youtubeId,
+      isFullSong: currentVibe.isFullSong
+    })
+      .then(upgraded => {
+        if (cancelled || !upgraded) return;
+        if (isPlayableAudioUrl(upgraded.audioUrl)) {
+          currentVibe.audioUrl = upgraded.audioUrl;
+          currentVibe.isFullSong = true;
+          if (upgraded.duration) currentVibe.songDuration = upgraded.duration;
+          setResolvedSongAudioUrl(upgraded.audioUrl);
+        } else if (upgraded.youtubeId) {
+          currentVibe.youtubeId = upgraded.youtubeId;
+          currentVibe.isFullSong = true;
+          setUpgradedYtId(upgraded.youtubeId);
+        }
+      })
+      .catch(() => {});
+
+    return () => { cancelled = true; };
   }, [currentVibe?.id, currentVibe?.songTitle, currentVibe?.audioUrl]);
 
   // Fetch live views, likes and replies for owner when modal opens or viewers button tapped
@@ -1494,6 +1514,39 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
     setDownloadProgress(8);
 
     try {
+      // Pause live viewer audio/video during export so there is zero audio echo/overlap
+      if (audioRef.current) {
+        try { audioRef.current.pause(); } catch {}
+      }
+      if (videoPlayerRef.current) {
+        try { videoPlayerRef.current.pause(); } catch {}
+      }
+
+      const fetchBlobUrlWithProxy = async (targetUrl) => {
+        if (!targetUrl) return null;
+        if (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) {
+          const r = await fetch(targetUrl);
+          if (!r.ok) throw new Error('Local blob fetch failed');
+          return URL.createObjectURL(await r.blob());
+        }
+        try {
+          const r = await fetch(targetUrl, { mode: 'cors' });
+          if (r.ok) {
+            const b = await r.blob();
+            if (b && b.size > 0) return URL.createObjectURL(b);
+          }
+        } catch {}
+        if (token && targetUrl.startsWith('https://')) {
+          const proxyUrl = `${BACKEND_URL}/api/messages/media-proxy?url=${encodeURIComponent(targetUrl)}`;
+          const pr = await fetch(proxyUrl, { headers: { Authorization: `Bearer ${token}` } });
+          if (pr.ok) {
+            const pb = await pr.blob();
+            if (pb && pb.size > 0) return URL.createObjectURL(pb);
+          }
+        }
+        return null;
+      };
+
       // Check if story has any overlays, custom styling, or audio additions
       const hasStoryOverlays = Boolean(
         currentVibe.caption ||
@@ -1503,6 +1556,8 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
         currentVibe.audioUrl ||
         (currentVibe.animatedBg && currentVibe.animatedBg !== 'none') ||
         (currentVibe.textStyle3D && currentVibe.textStyle3D !== 'none') ||
+        (currentVibe.textBgStyle && currentVibe.textBgStyle !== 'none') ||
+        (currentVibe.textFont && currentVibe.textFont !== 'modern') ||
         (currentVibe.imageFilter && currentVibe.imageFilter !== 'none') ||
         (currentVibe.imageZoom && Number(currentVibe.imageZoom) !== 1.0) ||
         (currentVibe.imagePos && (currentVibe.imagePos.x !== 50 || currentVibe.imagePos.y !== 50))
@@ -1534,7 +1589,8 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
       }
 
       // High-Definition Canvas (720x1280 9:16) + Web Audio API + MediaRecorder Compositor
-      let durationSec = Math.max(5, Math.min(Number(currentVibe?.storyDuration || currentVibe?.duration || 10), 15));
+      // Respect full story duration up to 60s (15s / 30s / 45s / 60s)
+      let durationSec = Math.max(5, Math.min(Number(currentVibe?.storyDuration || currentVibe?.duration || 15), 60));
 
       // 1. Setup AudioContext immediately while user gesture is active
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -1553,18 +1609,17 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
       silentGain.connect(audioDest);
       try { silentOsc.start(); } catch {}
 
-      // 2. Preload visual asset (Image or Video)
+      // 2. Preload visual asset (Image or Video) via CORS-safe blob or proxy
       let visualElement = null;
       let visualBlobUrl = null;
       if (currentVibe.mediaUrl) {
         if (isCurrentStoryVideo) {
           let videoSrc = currentVibe.mediaUrl;
           try {
-            const resp = await fetch(currentVibe.mediaUrl, { mode: 'cors' });
-            if (resp.ok) {
-              const b = await resp.blob();
-              visualBlobUrl = URL.createObjectURL(b);
-              videoSrc = visualBlobUrl;
+            const proxiedVidUrl = await fetchBlobUrlWithProxy(currentVibe.mediaUrl);
+            if (proxiedVidUrl) {
+              visualBlobUrl = proxiedVidUrl;
+              videoSrc = proxiedVidUrl;
             }
           } catch (e) {
             console.warn('Video blob fetch skipped, using direct URL:', e);
@@ -1575,7 +1630,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           vid.playsInline = true;
           vid.webkitPlaysInline = true;
           vid.preload = 'auto';
-          vid.muted = Boolean(currentVibe.audioUrl);
+          vid.muted = Boolean(currentVibe.audioUrl || currentVibe.songTitle);
           vid.src = videoSrc;
           // CRITICAL: Attach to DOM offscreen with proper dimensions so browser decodes all frames via GPU hardware
           vid.style.position = 'fixed';
@@ -1595,21 +1650,28 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
             setTimeout(r, 6000);
           });
           if (vid.duration && !isNaN(vid.duration) && vid.duration > 0) {
-            durationSec = Math.max(3, Math.min(vid.duration, 60));
+            const chosenDur = Number(currentVibe?.storyDuration || 0);
+            durationSec = chosenDur > 0
+              ? Math.max(3, Math.min(Math.max(vid.duration, chosenDur), 60))
+              : Math.max(3, Math.min(vid.duration, 60));
           }
           visualElement = vid;
         } else {
           const img = new Image();
+          img.crossOrigin = 'anonymous';
           try {
-            const r = await fetch(currentVibe.mediaUrl);
-            const b = await r.blob();
-            visualBlobUrl = URL.createObjectURL(b);
-            img.src = visualBlobUrl;
+            const proxiedImgUrl = await fetchBlobUrlWithProxy(currentVibe.mediaUrl);
+            if (proxiedImgUrl) {
+              visualBlobUrl = proxiedImgUrl;
+              img.src = proxiedImgUrl;
+            } else {
+              img.src = currentVibe.mediaUrl;
+            }
           } catch {
-            img.crossOrigin = 'anonymous';
             img.src = currentVibe.mediaUrl;
           }
           await new Promise(r => {
+            if (img.complete && img.naturalWidth > 0) return r();
             img.onload = r;
             img.onerror = r;
             setTimeout(r, 4000);
@@ -1620,22 +1682,28 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       // 3. Preload album art if music sticker is active
       let albumArtImg = null;
+      let albumArtBlobUrl = null;
       if (currentVibe.songTitle) {
         const artUrl = currentVibe.albumArt || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(currentVibe.songTitle || 'track')}`;
         try {
           const art = new Image();
+          art.crossOrigin = 'anonymous';
           try {
-            const aResp = await fetch(artUrl);
-            const aBlob = await aResp.blob();
-            art.src = URL.createObjectURL(aBlob);
+            const proxiedArtUrl = await fetchBlobUrlWithProxy(artUrl);
+            if (proxiedArtUrl) {
+              albumArtBlobUrl = proxiedArtUrl;
+              art.src = proxiedArtUrl;
+            } else {
+              art.src = artUrl;
+            }
           } catch {
-            art.crossOrigin = 'anonymous';
             art.src = artUrl;
           }
           await new Promise(r => {
+            if (art.complete && art.naturalWidth > 0) return r();
             art.onload = r;
             art.onerror = r;
-            setTimeout(r, 2000);
+            setTimeout(r, 2500);
           });
           albumArtImg = art;
         } catch (artErr) {
@@ -1645,23 +1713,53 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       setDownloadProgress(25);
 
-      // 4. Setup Audio Track (Plays the full story song or original video audio)
+      // 4. Setup Audio Track (Full story song synced to songStartTime, or original video audio)
       let audioEl = null;
       let audioBlobUrl = null;
+      const songStartOffset = Math.max(0, Number(currentVibe.songStartTime || 0) || 0);
+      let exportAudioUrl = currentVibe.audioUrl || resolvedSongAudioUrl || '';
 
-      if (currentVibe.audioUrl) {
+      if (currentVibe.songTitle && (!isPlayableAudioUrl(exportAudioUrl) || currentVibe.isFullSong === false)) {
         try {
-          let audioSrc = currentVibe.audioUrl;
+          const upgraded = await upgradeTrackToFullAudio({
+            songTitle: currentVibe.songTitle,
+            artistName: currentVibe.artistName,
+            audioUrl: exportAudioUrl,
+            youtubeId: currentVibe.youtubeId,
+            isFullSong: currentVibe.isFullSong
+          });
+          if (upgraded && isPlayableAudioUrl(upgraded.audioUrl)) {
+            exportAudioUrl = upgraded.audioUrl;
+          }
+        } catch {}
+      }
+
+      if (exportAudioUrl && isPlayableAudioUrl(exportAudioUrl)) {
+        try {
+          let audioSrc = exportAudioUrl;
           try {
-            const aResp = await fetch(currentVibe.audioUrl);
-            const aBlob = await aResp.blob();
-            audioBlobUrl = URL.createObjectURL(aBlob);
-            audioSrc = audioBlobUrl;
+            const proxiedAudioUrl = await fetchBlobUrlWithProxy(exportAudioUrl);
+            if (proxiedAudioUrl) {
+              audioBlobUrl = proxiedAudioUrl;
+              audioSrc = proxiedAudioUrl;
+            }
           } catch {}
           audioEl = new Audio(audioSrc);
           audioEl.crossOrigin = 'anonymous';
-          audioEl.currentTime = Number(currentVibe.songStartTime || 0) || 0;
+          audioEl.preload = 'auto';
           audioEl.volume = 1.0;
+
+          // Wait for audio metadata so seeking to trimmed songStartTime works reliably
+          await new Promise(r => {
+            if (audioEl.readyState >= 1) return r();
+            audioEl.onloadedmetadata = r;
+            audioEl.oncanplay = r;
+            audioEl.onerror = r;
+            setTimeout(r, 4000);
+          });
+          if (songStartOffset > 0 && (!audioEl.duration || songStartOffset < audioEl.duration)) {
+            try { audioEl.currentTime = songStartOffset; } catch {}
+          }
           const srcNode = audioCtx.createMediaElementSource(audioEl);
           srcNode.connect(audioDest);
         } catch (aErr) {
@@ -1812,20 +1910,9 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
 
       // Precompute Media (Image or Video) drawing dimensions
       let precomputedMediaRect = null;
-      let imageFilterStr = 'none';
+      const imageFilterStr = getStoryFilterCss(currentVibe.imageFilter);
       const imageOpacityVal = Number(currentVibe.imageOpacity ?? 1.0);
       if (visualElement) {
-        const filterMap = {
-          warm: 'sepia(0.35) contrast(1.1) brightness(1.05)',
-          cyber: 'contrast(1.2) saturate(1.4) hue-rotate(15deg)',
-          vintage: 'sepia(0.4) contrast(1.1)',
-          bw: 'grayscale(1) contrast(1.3)',
-          diamond: 'contrast(1.1) brightness(1.15) saturate(1.2)',
-          vivid: 'saturate(1.9) contrast(1.15)'
-        };
-        if (currentVibe.imageFilter && filterMap[currentVibe.imageFilter]) {
-          imageFilterStr = filterMap[currentVibe.imageFilter];
-        }
 
         const posX = ((currentVibe.imagePos?.x ?? 50) / 100) * 720;
         const posY = ((currentVibe.imagePos?.y ?? 50) / 100) * 1280;
@@ -1856,44 +1943,53 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
         };
       }
 
-      // Precompute Caption & 3D Typography layout
+      // Precompute Caption & 3D Typography layout (preserves explicit newlines & custom font)
       let precomputedCaption = null;
+      const storyFontCfg = getStoryFontConfig(currentVibe.textFont);
       if (currentVibe.caption) {
         const textX = 720 * ((currentVibe.textPos?.x ?? 50) / 100);
         const textY = 1280 * ((currentVibe.textPos?.y ?? 50) / 100);
         const userTextSize = (currentVibe.textSize || 1.3) * 1.15;
         const fontSize = Math.round(26 * userTextSize);
-        ctx.font = `800 ${fontSize}px sans-serif`;
+        const fontDecl = `${storyFontCfg.style} ${storyFontCfg.weight} ${fontSize}px ${storyFontCfg.css}`;
+        ctx.font = fontDecl;
 
         const maxTextW = 600;
-        const words = String(currentVibe.caption).split(/\s+/);
         const lines = [];
-        let curLine = '';
-        for (let i = 0; i < words.length; i++) {
-          const w = words[i];
-          const test = curLine ? `${curLine} ${w}` : w;
-          const met = ctx.measureText(test);
-          if (met.width > maxTextW && curLine) {
-            lines.push(curLine);
-            curLine = w;
-          } else {
-            curLine = test;
+        const paragraphs = String(currentVibe.caption).split(/\r?\n/);
+        paragraphs.forEach(para => {
+          const words = para.split(/\s+/).filter(Boolean);
+          if (words.length === 0) {
+            lines.push(' ');
+            return;
           }
-        }
-        if (curLine) lines.push(curLine);
+          let curLine = '';
+          for (let i = 0; i < words.length; i++) {
+            const w = words[i];
+            const test = curLine ? `${curLine} ${w}` : w;
+            if (ctx.measureText(test).width > maxTextW && curLine) {
+              lines.push(curLine);
+              curLine = w;
+            } else {
+              curLine = test;
+            }
+          }
+          if (curLine) lines.push(curLine);
+        });
 
         const lineHeight = fontSize * 1.38;
         const totalTextH = lines.length * lineHeight;
         const startY = textY - totalTextH / 2 + lineHeight / 2;
 
+        let longestW = 0;
+        lines.forEach(l => {
+          const w = ctx.measureText(l).width;
+          if (w > longestW) longestW = w;
+        });
+
         let boxData = null;
         const bgStyle = currentVibe.textBgStyle;
         if (bgStyle && bgStyle !== 'none') {
-          let longestW = 0;
-          lines.forEach(l => {
-            const w = ctx.measureText(l).width;
-            if (w > longestW) longestW = w;
-          });
           const boxW = Math.min(660, longestW + 48);
           const boxH = totalTextH + 28;
           const boxX = textX - boxW / 2;
@@ -1913,15 +2009,24 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           boxData = { boxX, boxY, boxW, boxH, bgStyle, boxFill };
         }
 
+        const resolvedAlign = currentVibe.textAlign || 'center';
+        const contentHalfW = boxData ? (boxData.boxW / 2 - 24) : Math.min(300, longestW / 2);
+        const textDrawX = resolvedAlign === 'left'
+          ? (textX - contentHalfW)
+          : resolvedAlign === 'right'
+          ? (textX + contentHalfW)
+          : textX;
+
         precomputedCaption = {
-          textX,
+          textX: textDrawX,
           textY,
           fontSize,
+          fontDecl,
           lines,
           lineHeight,
           startY,
           boxData,
-          textAlign: currentVibe.textAlign || 'center',
+          textAlign: resolvedAlign,
           style3D: currentVibe.textStyle3D,
           textColor: currentVibe.textColor || '#ffffff'
         };
@@ -1957,6 +2062,12 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           if (isCurrentStoryVideo && visualElement && (visualElement.ended || visualElement.paused)) {
             visualElement.currentTime = 0;
             visualElement.play().catch(() => {});
+          }
+          if (audioEl && (audioEl.ended || (songStartOffset + durationSec > 0 && audioEl.currentTime < songStartOffset))) {
+            try {
+              audioEl.currentTime = songStartOffset;
+              if (audioEl.paused) audioEl.play().catch(() => {});
+            } catch {}
           }
 
           if (elapsed >= totalDurationMs) {
@@ -2021,7 +2132,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           // C. DRAW 3D TYPOGRAPHY / CAPTION
           if (precomputedCaption) {
             ctx.save();
-            ctx.font = `800 ${precomputedCaption.fontSize}px sans-serif`;
+            ctx.font = precomputedCaption.fontDecl || `800 ${precomputedCaption.fontSize}px sans-serif`;
             ctx.textAlign = precomputedCaption.textAlign;
             ctx.textBaseline = 'middle';
 
@@ -2548,6 +2659,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
       }
 
       if (visualBlobUrl) URL.revokeObjectURL(visualBlobUrl);
+      if (albumArtBlobUrl) URL.revokeObjectURL(albumArtBlobUrl);
       if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
 
       setDownloadProgress(100);
@@ -3072,10 +3184,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
                     width: '100%',
                     height: '100%',
                     objectFit: currentVibe.imageFit === 'padded' ? 'contain' : (currentVibe.imageFit || 'cover'),
-                    filter: currentVibe.imageFilter === 'warm' ? 'saturate(1.4) contrast(1.15)' :
-                            currentVibe.imageFilter === 'cyber' ? 'hue-rotate(180deg) saturate(1.5)' :
-                            currentVibe.imageFilter === 'vintage' ? 'sepia(0.4) contrast(1.1)' :
-                            currentVibe.imageFilter === 'bw' ? 'grayscale(0.85) contrast(1.2)' : 'none',
+                    filter: getStoryFilterCss(currentVibe.imageFilter),
                     opacity: currentVibe.imageOpacity || 1.0,
                     pointerEvents: 'none'
                   }}
@@ -3088,10 +3197,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
                     width: '100%',
                     height: '100%',
                     objectFit: currentVibe.imageFit === 'padded' ? 'contain' : (currentVibe.imageFit || 'cover'),
-                    filter: currentVibe.imageFilter === 'warm' ? 'saturate(1.4) contrast(1.15)' :
-                            currentVibe.imageFilter === 'cyber' ? 'hue-rotate(180deg) saturate(1.5)' :
-                            currentVibe.imageFilter === 'vintage' ? 'sepia(0.4) contrast(1.1)' :
-                            currentVibe.imageFilter === 'bw' ? 'grayscale(0.85) contrast(1.2)' : 'none',
+                    filter: getStoryFilterCss(currentVibe.imageFilter),
                     opacity: currentVibe.imageOpacity || 1.0,
                     pointerEvents: 'none'
                   }}
@@ -3101,6 +3207,9 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
           ) : null}
 
           {/* 3D Text Card or Text Overlay positioned at user's textPos */}
+          {(() => {
+            const viewerFontCfg = getStoryFontConfig(currentVibe.textFont);
+            return (
           <div style={{
             position: 'absolute',
             left: `${currentVibe.textPos?.x ?? 50}%`,
@@ -3114,7 +3223,7 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
             {currentVibe.textStyle3D && currentVibe.textStyle3D !== 'none' ? (
               <div className={`animated-3d-stage ${currentVibe.textStyle3D}`} style={{ position: 'relative', zIndex: 4, maxWidth: '100%', width: '100%' }}>
                 <div className="animated-3d-card" style={{ padding: '12px 20px', background: 'transparent', boxShadow: 'none', border: 'none', width: '100%' }}>
-                  <div className="text-3d-content" style={{ fontSize: `${(currentVibe.textSize || 1.3) * 1.1}rem`, textAlign: currentVibe.textAlign || 'center' }}>
+                  <div className="text-3d-content" style={{ fontSize: `${(currentVibe.textSize || 1.3) * 1.1}rem`, fontFamily: viewerFontCfg.css, fontWeight: viewerFontCfg.weight, fontStyle: viewerFontCfg.style, textAlign: currentVibe.textAlign || 'center', whiteSpace: 'pre-wrap' }}>
                     {currentVibe.caption}
                   </div>
                   <div className="text-3d-shadow" />
@@ -3124,8 +3233,11 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
               <div style={{
                 color: currentVibe.textColor || '#ffffff',
                 fontSize: `${(currentVibe.textSize || 1.3) * 1.15}rem`,
-                fontWeight: 800,
+                fontFamily: viewerFontCfg.css,
+                fontWeight: viewerFontCfg.weight,
+                fontStyle: viewerFontCfg.style,
                 textAlign: currentVibe.textAlign || 'center',
+                whiteSpace: 'pre-wrap',
                 lineHeight: 1.4,
                 background: currentVibe.textBgStyle === 'box'
                   ? 'rgba(0, 0, 0, 0.75)'
@@ -3151,6 +3263,8 @@ export default function VibeViewerModal({ vibeGroup, allGroups, onSwitchVibeGrou
               </div>
             ) : null}
           </div>
+            );
+          })()}
 
           {/* Interactive Floating Stickers positioned at exact coordinates */}
           {Array.isArray(currentVibe.stickersData) && currentVibe.stickersData.length > 0 ? (

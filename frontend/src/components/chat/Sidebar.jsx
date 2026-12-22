@@ -300,6 +300,7 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
   isOnline,
   isContactOnline,
   isContactTyping,
+  hasUnviewedStory,
   onClick,
   onTouchStart,
   onTouchMove,
@@ -390,31 +391,51 @@ export const ConversationItemRow = React.memo(function ConversationItemRow({
           ) : chat.hasStreakCrown ? (
             <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
           ) : null}
-          <img
-            src={chat.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`}
-            alt="Avatar"
-            loading="lazy"
-            decoding="async"
+          <div
             onClick={(e) => onAvatarClick?.(chat, e)}
-            onError={(e) => {
-              e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`;
-            }}
-            style={{
-              width: '48px',
-              height: '48px',
+            title={hasUnviewedStory ? "Tap to view Story" : "Click to view full screen DP"}
+            style={hasUnviewedStory ? {
+              padding: '2.5px',
               borderRadius: '50%',
-              cursor: 'pointer',
-              objectFit: 'cover',
-              border: chat.hasKingCrown
-                ? '2.5px solid #fbbf24'
-                : chat.hasSilverCrown
-                ? '2.5px solid #cbd5e1'
-                : chat.hasStreakCrown
-                ? '2.5px solid #f97316'
-                : 'none'
-            }}
-            title="Click to view full screen DP"
-          />
+              background: 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)',
+              boxShadow: '0 0 12px rgba(220, 39, 67, 0.45)',
+              display: 'inline-flex',
+              cursor: 'pointer'
+            } : { display: 'inline-flex' }}
+          >
+            <div style={hasUnviewedStory ? {
+              padding: '1.5px',
+              borderRadius: '50%',
+              background: 'var(--bg-sidebar, #0b1120)',
+              display: 'inline-flex'
+            } : { display: 'inline-flex' }}>
+              <img
+                src={chat.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`}
+                alt="Avatar"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chat.username || chat.displayName || 'User')}`;
+                }}
+                style={{
+                  width: hasUnviewedStory ? '44px' : '48px',
+                  height: hasUnviewedStory ? '44px' : '48px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  objectFit: 'cover',
+                  border: hasUnviewedStory
+                    ? 'none'
+                    : chat.hasKingCrown
+                    ? '2.5px solid #fbbf24'
+                    : chat.hasSilverCrown
+                    ? '2.5px solid #cbd5e1'
+                    : chat.hasStreakCrown
+                    ? '2.5px solid #f97316'
+                    : 'none'
+                }}
+              />
+            </div>
+          </div>
           {!silentMode && isOnline && <div className="online-indicator-dot" style={{ width: '12px', height: '12px' }} />}
           {isSelected && (
             <div
@@ -637,6 +658,7 @@ const DiscoverPulseRow = React.memo(function DiscoverPulseRow({
   isOnline,
   isFriend,
   isPending,
+  hasUnviewedStory,
   onSelect,
   onAvatarClick,
   onSendSync,
@@ -660,31 +682,51 @@ const DiscoverPulseRow = React.memo(function DiscoverPulseRow({
           ) : contact.hasStreakCrown ? (
             <div style={{ position: 'absolute', top: '-11px', left: '50%', transform: 'translateX(-50%)', fontSize: '1.1rem', zIndex: 10, pointerEvents: 'none' }} title="👑 7-Day Gaming Streak Crown">👑</div>
           ) : null}
-          <img
-            src={contact.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`}
-            alt="Avatar"
-            loading="lazy"
-            decoding="async"
+          <div
             onClick={(e) => onAvatarClick?.(e, contact)}
-            onError={(e) => {
-              e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`;
-            }}
-            style={{
-              width: '48px',
-              height: '48px',
+            title={hasUnviewedStory ? "Tap to view Story" : "Click to view full screen DP"}
+            style={hasUnviewedStory ? {
+              padding: '2.5px',
               borderRadius: '50%',
-              cursor: 'pointer',
-              objectFit: 'cover',
-              border: contact.hasKingCrown
-                ? '2.5px solid #fbbf24'
-                : contact.hasSilverCrown
-                ? '2.5px solid #cbd5e1'
-                : contact.hasStreakCrown
-                ? '2.5px solid #f97316'
-                : 'none'
-            }}
-            title="Click to view full screen DP"
-          />
+              background: 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)',
+              boxShadow: '0 0 12px rgba(220, 39, 67, 0.45)',
+              display: 'inline-flex',
+              cursor: 'pointer'
+            } : { display: 'inline-flex' }}
+          >
+            <div style={hasUnviewedStory ? {
+              padding: '1.5px',
+              borderRadius: '50%',
+              background: 'var(--bg-sidebar, #0b1120)',
+              display: 'inline-flex'
+            } : { display: 'inline-flex' }}>
+              <img
+                src={contact.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`}
+                alt="Avatar"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(contact.username || contact.displayName || 'User')}`;
+                }}
+                style={{
+                  width: hasUnviewedStory ? '44px' : '48px',
+                  height: hasUnviewedStory ? '44px' : '48px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  objectFit: 'cover',
+                  border: hasUnviewedStory
+                    ? 'none'
+                    : contact.hasKingCrown
+                    ? '2.5px solid #fbbf24'
+                    : contact.hasSilverCrown
+                    ? '2.5px solid #cbd5e1'
+                    : contact.hasStreakCrown
+                    ? '2.5px solid #f97316'
+                    : 'none'
+                }}
+              />
+            </div>
+          </div>
           {isOnline && <div className="online-indicator-dot" style={{ width: '12px', height: '12px' }} />}
         </div>
       </VibeAuraRing>
@@ -829,6 +871,24 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showCreateVibe, setShowCreateVibe] = useState(false);
   const [selectedVibeGroup, setSelectedVibeGroup] = useState(null);
   const [allVibeGroups, setAllVibeGroups] = useState([]);
+  const [storyStatusMap, setStoryStatusMap] = useState({});
+
+  const handleVibesStatusChange = useCallback((statusMap, groupsList) => {
+    setStoryStatusMap(statusMap || {});
+    if (Array.isArray(groupsList)) {
+      setAllVibeGroups(groupsList);
+    }
+  }, []);
+
+  const hasUserUnviewedStory = (targetUser) => {
+    if (!targetUser || targetUser.isGroup) return false;
+    const keys = [
+      targetUser.id ? String(targetUser.id) : null,
+      targetUser._id ? String(targetUser._id) : null,
+      targetUser.username ? String(targetUser.username).toLowerCase() : null
+    ].filter(Boolean);
+    return keys.some(k => Boolean(storyStatusMap[k]?.hasUnviewedStory));
+  };
   const [showPulseZone, setShowPulseZone] = useState(false);
   const [showWatchPartyModal, setShowWatchPartyModal] = useState(false);
   const [watchPartyInitialUrl, setWatchPartyInitialUrl] = useState('');
@@ -4496,6 +4556,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             setSelectedVibeGroup(group);
             if (allGroups) setAllVibeGroups(allGroups);
           }}
+          onVibesStatusChange={handleVibesStatusChange}
           onOpenVibeSelector={() => setShowVibeSelector(true)}
           myAura={myAura}
           recentChats={recentChats}
@@ -5131,6 +5192,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       isOnline={isOnline}
                       isContactOnline={isContactOnline}
                       isContactTyping={isContactTyping}
+                      hasUnviewedStory={hasUserUnviewedStory(u)}
                       onClick={stableRowClick}
                       onTouchStart={stableRowTouchStart}
                       onTouchMove={stableRowTouchMove}
@@ -5170,6 +5232,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                       isOnline={isContactOnline}
                       isFriend={friendIdsSet.has(u.id)}
                       isPending={outgoingPendingIds.has(u.id)}
+                      hasUnviewedStory={hasUserUnviewedStory(u)}
                       onSelect={stableDiscoverClick}
                       onAvatarClick={stableDiscoverAvatarClick}
                       onSendSync={stableDiscoverSendSync}

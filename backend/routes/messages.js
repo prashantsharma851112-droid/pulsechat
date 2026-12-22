@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../database/db');
 const authMiddleware = require('../middleware/authMiddleware');
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { searchJioSaavnSongs, suggestJioSaavnSongs, searchItunesSongs } = require('../utils/saavn');
+const { searchFullSongsWithFallback, suggestMusicWithFallback, searchItunesSongs } = require('../utils/saavn');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
@@ -1287,7 +1287,7 @@ router.get('/music-suggest', authMiddleware, async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json([]);
 
-    let suggestions = await suggestJioSaavnSongs(q).catch(() => []);
+    let suggestions = await suggestMusicWithFallback(q).catch(() => []);
     if (!Array.isArray(suggestions) || suggestions.length === 0) {
       const itunes = await searchItunesSongs(q, 6).catch(() => []);
       suggestions = itunes.map(t => ({
@@ -1314,12 +1314,12 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
 
     if (!isVideoMode) {
       try {
-        const saavnTracks = await searchJioSaavnSongs(q.trim(), 15);
-        if (Array.isArray(saavnTracks) && saavnTracks.length > 0) {
-          return res.json(saavnTracks);
+        const fullTracks = await searchFullSongsWithFallback(q.trim(), 15);
+        if (Array.isArray(fullTracks) && fullTracks.length > 0) {
+          return res.json(fullTracks);
         }
       } catch (e) {
-        console.warn('Direct JioSaavn search error:', e.message);
+        console.warn('Full-song search error:', e.message);
       }
 
       try {
@@ -1367,6 +1367,56 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('Full song search error:', err);
     res.status(500).json({ error: 'Failed to search full song audio' });
+  }
+});
+
+// Allowlisted CORS-safe media proxy for Story Video export (prevents tainted canvas/audio)
+const ALLOWED_PROXY_HOST_SUFFIXES = [
+  '.saavncdn.com',
+  'saavncdn.com',
+  'res.cloudinary.com',
+  'i.ytimg.com',
+  '.mzstatic.com',
+  'audio-ssl.itunes.apple.com',
+  'api.dicebear.com'
+];
+
+router.get('/media-proxy', authMiddleware, async (req, res) => {
+  try {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl) return res.status(400).json({ error: 'Missing url' });
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid url' });
+    }
+    if (parsed.protocol !== 'https:') {
+      return res.status(403).json({ error: 'Only HTTPS media allowed' });
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isAllowed = ALLOWED_PROXY_HOST_SUFFIXES.some(sfx =>
+      sfx.startsWith('.') ? host.endsWith(sfx) : host === sfx
+    );
+    if (!isAllowed) {
+      return res.status(403).json({ error: 'Host not allowlisted' });
+    }
+
+    const upstream = await fetch(parsed.toString(), {
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).end();
+    }
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    const arrayBuf = await upstream.arrayBuffer();
+    res.send(Buffer.from(arrayBuf));
+  } catch (err) {
+    console.warn('Media proxy error:', err.message);
+    res.status(502).json({ error: 'Media fetch failed' });
   }
 });
 

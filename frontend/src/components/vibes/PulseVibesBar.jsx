@@ -12,9 +12,12 @@ import CreateMusicNoteModal from './CreateMusicNoteModal';
 // ATOMIC ISOLATED VIBES SCROLL BUBBLE COMPONENTS (React.memo + 0ms GPU Feedback)
 // =========================================================================
 
+const getVibeId = (v) => String(v?.id || v?._id || '');
+
 export const MyVibeStoryBubble = React.memo(function MyVibeStoryBubble({
   user,
   hasVibes,
+  hasUnviewed,
   myHasKing,
   myHasSilver,
   myHasStreak,
@@ -23,6 +26,7 @@ export const MyVibeStoryBubble = React.memo(function MyVibeStoryBubble({
   onOpenMusicNoteModal,
   onTogglePop
 }) {
+  const showHighlightRing = Boolean(hasVibes && hasUnviewed);
   return (
     <div
       onClick={onOpenViewerOrCreate}
@@ -44,12 +48,13 @@ export const MyVibeStoryBubble = React.memo(function MyVibeStoryBubble({
         height: '56px',
         borderRadius: '50%',
         padding: '2.5px',
-        background: hasVibes
+        background: showHighlightRing
           ? 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)'
-          : 'rgba(255,255,255,0.18)',
-        boxShadow: hasVibes
+          : 'transparent',
+        boxShadow: showHighlightRing
           ? '0 0 14px rgba(220, 39, 67, 0.45)'
-          : 'none'
+          : 'none',
+        transition: 'background 0.25s ease, box-shadow 0.25s ease'
       }}>
         {/* Instagram-style Floating Music Note Bubble */}
         <InstaMusicNoteBubble
@@ -116,6 +121,7 @@ export const FriendVibeStoryBubble = React.memo(function FriendVibeStoryBubble({
   onOpenViewer,
   onTogglePop
 }) {
+  const showHighlight = Boolean(hasVibes && !viewed);
   return (
     <div
       onClick={onOpenViewer}
@@ -128,7 +134,7 @@ export const FriendVibeStoryBubble = React.memo(function FriendVibeStoryBubble({
         cursor: 'pointer',
         flexShrink: 0,
         minWidth: '76px',
-        opacity: viewed ? 0.65 : 1,
+        opacity: hasVibes && viewed ? 0.88 : 1,
         zIndex: isPopped ? 60 : 1
       }}
     >
@@ -138,13 +144,14 @@ export const FriendVibeStoryBubble = React.memo(function FriendVibeStoryBubble({
         height: '56px',
         borderRadius: '50%',
         padding: '2.5px',
-        background: viewed
-          ? 'rgba(255, 255, 255, 0.22)'
-          : 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)',
-        boxShadow: viewed
-          ? 'none'
-          : '0 0 14px rgba(220, 39, 67, 0.45)',
-        animation: viewed ? 'none' : 'pulseGlow 2.5s infinite alternate'
+        background: showHighlight
+          ? 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)'
+          : 'transparent',
+        boxShadow: showHighlight
+          ? '0 0 14px rgba(220, 39, 67, 0.45)'
+          : 'none',
+        animation: showHighlight ? 'pulseGlow 2.5s infinite alternate' : 'none',
+        transition: 'background 0.25s ease, box-shadow 0.25s ease'
       }}>
         {/* Friend's Instagram-style Floating Music Note Bubble */}
         {group.musicNote && (
@@ -187,7 +194,7 @@ export const FriendVibeStoryBubble = React.memo(function FriendVibeStoryBubble({
   );
 });
 
-export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOpenVibeSelector, myAura, recentChats = [] }) {
+export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOpenVibeSelector, myAura, recentChats = [], onVibesStatusChange }) {
   const { user, token } = useContext(AuthContext);
   const { socket } = useContext(SocketContext);
   const [groupedVibes, setGroupedVibes] = useState([]);
@@ -234,7 +241,10 @@ export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOp
     try {
       const raw = localStorage.getItem('pulsechat_viewed_vibes');
       if (raw) {
-        setViewedSet(new Set(JSON.parse(raw)));
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setViewedSet(new Set(parsed.map(String)));
+        }
       }
     } catch (e) {}
   };
@@ -249,7 +259,7 @@ export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOp
 
   const isGroupViewed = (group) => {
     if (!group || !group.vibes || group.vibes.length === 0) return true;
-    return group.vibes.every(v => viewedSet.has(v.id));
+    return group.vibes.every(v => viewedSet.has(getVibeId(v)));
   };
 
   const fetchActiveVibes = async () => {
@@ -421,6 +431,20 @@ export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOp
   const myVibesGroup = groupedVibes.find(g => isMyId(g.userId));
   const otherVibesGroups = groupedVibes.filter(g => !isMyId(g.userId));
 
+  // Notify Sidebar chat rows about which users have active / unviewed stories
+  useEffect(() => {
+    if (typeof onVibesStatusChange !== 'function') return;
+    const statusMap = {};
+    groupedVibes.forEach(g => {
+      if (!g || !Array.isArray(g.vibes) || g.vibes.length === 0) return;
+      const unviewed = !g.vibes.every(v => viewedSet.has(getVibeId(v)));
+      const entry = { hasActiveStory: true, hasUnviewedStory: unviewed, group: g };
+      if (g.userId) statusMap[String(g.userId)] = entry;
+      if (g.username) statusMap[String(g.username).toLowerCase()] = entry;
+    });
+    onVibesStatusChange(statusMap, groupedVibes);
+  }, [groupedVibes, viewedSet, onVibesStatusChange]);
+
   const cachedUsersMap = useMemo(() => {
     const currentUserId = user?.id || user?._id;
     if (!currentUserId) return {};
@@ -495,6 +519,7 @@ export default function PulseVibesBar({ onOpenCreateVibe, onOpenVibeViewer, onOp
         <MyVibeStoryBubble
           user={user}
           hasVibes={Boolean(myVibesGroup && Array.isArray(myVibesGroup.vibes) && myVibesGroup.vibes.length > 0)}
+          hasUnviewed={Boolean(myVibesGroup && Array.isArray(myVibesGroup.vibes) && myVibesGroup.vibes.length > 0 && !isGroupViewed(myVibesGroup))}
           myHasKing={myHasKing}
           myHasSilver={myHasSilver}
           myHasStreak={myHasStreak}

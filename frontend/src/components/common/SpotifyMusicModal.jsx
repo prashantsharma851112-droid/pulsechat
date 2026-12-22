@@ -325,7 +325,9 @@ export default function SpotifyMusicModal() {
                 {song.artistName}
               </span>
               {song.duration > 0 && (
-                <span style={{ opacity: 0.75, flexShrink: 0 }}>· {formatDuration(song.duration)}</span>
+                <span style={{ opacity: 0.75, flexShrink: 0 }}>
+                  · {song.isFullSong === false ? '30s Preview' : formatDuration(song.duration)}
+                </span>
               )}
             </div>
           </div>

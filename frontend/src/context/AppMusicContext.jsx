@@ -3,7 +3,7 @@ import { AuthContext } from './AuthContext';
 import { SocketContext } from './SocketContext';
 import { BACKEND_URL } from '../utils/config';
 import { getOrCacheAudioBlobUrl, getSyncCachedAudioUrl } from '../utils/mediaCache';
-import { normalizeMusicTrack } from '../utils/musicApi';
+import { normalizeMusicTrack, isPlayableAudioUrl, upgradeTrackToFullAudio } from '../utils/musicApi';
 import SparksFeaturePromptModal from '../components/common/SparksFeaturePromptModal';
 import { lazyWithRetry, ModalLoadingFallback } from '../utils/lazyRetry';
 const PulseProModal = lazyWithRetry(() => import('../components/chat/PulseProModal'));
@@ -192,6 +192,26 @@ export function AppMusicProvider({ children }) {
       setProgress(0);
       setDuration(0);
       return;
+    }
+
+    // Auto-upgrade legacy YouTube embed / 30s preview URLs to full direct MP4 audio stream
+    if (!isPlayableAudioUrl(currentTrack.audioUrl) || currentTrack.isFullSong === false) {
+      let cancelled = false;
+      upgradeTrackToFullAudio(currentTrack).then(upgraded => {
+        if (!cancelled && upgraded && isPlayableAudioUrl(upgraded.audioUrl) && upgraded.audioUrl !== currentTrack.audioUrl) {
+          const merged = { ...currentTrack, ...upgraded, isFullSong: true };
+          setCurrentTrack(merged);
+          try { localStorage.setItem('pulsechat_app_music', JSON.stringify(merged)); } catch {}
+        }
+      }).catch(() => {});
+      if (!isPlayableAudioUrl(currentTrack.audioUrl)) {
+        setIsPlaying(false);
+        return;
+      }
+    }
+
+    if (currentTrack.duration && Number(currentTrack.duration) > 0) {
+      setDuration(Number(currentTrack.duration));
     }
 
     // Spotify-style Audio Disk Cache: Check if already cached in memory or device storage (0ms, 0 byte network)

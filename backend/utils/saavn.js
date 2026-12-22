@@ -227,84 +227,224 @@ const SAAVN_HEADERS = {
   Referer: 'https://www.jiosaavn.com/'
 };
 
+function fetchWithTimeout(url, opts = {}, ms = 4500) {
+  return fetch(url, {
+    ...opts,
+    signal: opts.signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined)
+  });
+}
+
 async function searchJioSaavnSongs(query, limit = 15) {
   const q = String(query || '').trim();
   if (!q) return [];
-  const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}&p=1&q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, { headers: SAAVN_HEADERS });
-  if (!res.ok) return [];
-  const data = await res.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
-  return list.map((song) => {
-    const info = song.more_info || {};
-    const audioUrl = decryptSaavnMediaUrl(info.encrypted_media_url, info['320kbps'] !== 'false')
-      || (typeof info.vlink === 'string' ? info.vlink : '');
-    if (!audioUrl) return null;
+  try {
+    const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}&p=1&q=${encodeURIComponent(q)}`;
+    const res = await fetchWithTimeout(url, { headers: SAAVN_HEADERS }, 5500);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.results) ? data.results : [];
+    return list.map((song) => {
+      const info = song.more_info || {};
+      const audioUrl = decryptSaavnMediaUrl(info.encrypted_media_url, info['320kbps'] !== 'false')
+        || (typeof info.vlink === 'string' ? info.vlink : '');
+      if (!audioUrl) return null;
 
-    const primaryArtists = Array.isArray(info.artistMap?.primary_artists) && info.artistMap.primary_artists.length > 0
-      ? info.artistMap.primary_artists.map(a => decodeHtmlEntities(a.name)).filter(Boolean).join(', ')
-      : decodeHtmlEntities(info.singers || info.music || song.subtitle || 'PulseChat Music');
+      const primaryArtists = Array.isArray(info.artistMap?.primary_artists) && info.artistMap.primary_artists.length > 0
+        ? info.artistMap.primary_artists.map(a => decodeHtmlEntities(a.name)).filter(Boolean).join(', ')
+        : decodeHtmlEntities(info.singers || info.music || song.subtitle || 'PulseChat Music');
 
-    return {
-      trackId: `saavn_${song.id || Math.random().toString(36).slice(2, 8)}`,
-      songTitle: decodeHtmlEntities(song.title || song.song || 'Unknown Track'),
-      artistName: primaryArtists || 'PulseChat Music',
-      albumArt: upgradeArtworkUrl(song.image || ''),
-      audioUrl,
-      duration: Number(info.duration) || 240,
-      isFullSong: true
-    };
-  }).filter(Boolean);
+      return {
+        trackId: `saavn_${song.id || Math.random().toString(36).slice(2, 8)}`,
+        songTitle: decodeHtmlEntities(song.title || song.song || 'Unknown Track'),
+        artistName: primaryArtists || 'PulseChat Music',
+        albumArt: upgradeArtworkUrl(song.image || ''),
+        audioUrl,
+        duration: Number(info.duration) || 240,
+        isFullSong: true
+      };
+    }).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function pickBestSumitImage(images) {
+  if (typeof images === 'string') return upgradeArtworkUrl(images);
+  if (!Array.isArray(images) || images.length === 0) return '';
+  const best = images.find(i => i.quality === '500x500') || images[images.length - 1];
+  return upgradeArtworkUrl(best?.url || best?.link || '');
+}
+
+function pickBestSumitAudio(downloadUrls) {
+  if (typeof downloadUrls === 'string') return downloadUrls.replace(/^http:\/\//i, 'https://');
+  if (!Array.isArray(downloadUrls) || downloadUrls.length === 0) return '';
+  const preferred =
+    downloadUrls.find(d => d.quality === '320kbps') ||
+    downloadUrls.find(d => d.quality === '160kbps') ||
+    downloadUrls.find(d => d.quality === '96kbps') ||
+    downloadUrls[downloadUrls.length - 1];
+  return String(preferred?.url || preferred?.link || '').replace(/^http:\/\//i, 'https://');
+}
+
+async function searchSaavnSumitSongs(query, limit = 15) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  try {
+    const url = `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(q)}&limit=${limit}`;
+    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } }, 8000);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = Array.isArray(json?.data?.results) ? json.data.results : [];
+    return list.map((song) => {
+      const audioUrl = pickBestSumitAudio(song.downloadUrl);
+      if (!audioUrl) return null;
+      const primaryArtists = Array.isArray(song?.artists?.primary) && song.artists.primary.length > 0
+        ? song.artists.primary.map(a => decodeHtmlEntities(a.name)).filter(Boolean).join(', ')
+        : 'PulseChat Music';
+
+      return {
+        trackId: `saavn_${song.id || Math.random().toString(36).slice(2, 8)}`,
+        songTitle: decodeHtmlEntities(song.name || song.title || 'Unknown Track'),
+        artistName: primaryArtists,
+        albumArt: pickBestSumitImage(song.image),
+        audioUrl,
+        duration: Number(song.duration) || 240,
+        isFullSong: true
+      };
+    }).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function searchFullSongsWithFallback(query, limit = 15) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const [directRes, mirrorRes] = await Promise.allSettled([
+    searchJioSaavnSongs(q, limit),
+    searchSaavnSumitSongs(q, limit)
+  ]);
+  const direct = directRes.status === 'fulfilled' && Array.isArray(directRes.value) ? directRes.value : [];
+  if (direct.length > 0) return direct;
+  const mirror = mirrorRes.status === 'fulfilled' && Array.isArray(mirrorRes.value) ? mirrorRes.value : [];
+  if (mirror.length > 0) return mirror;
+  return [];
 }
 
 async function suggestJioSaavnSongs(query) {
   const q = String(query || '').trim();
   if (!q) return [];
-  const url = `https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query=${encodeURIComponent(q)}`;
-  const res = await fetch(url, { headers: SAAVN_HEADERS });
-  if (!res.ok) return [];
-  const data = await res.json();
+  try {
+    const url = `https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query=${encodeURIComponent(q)}`;
+    const res = await fetchWithTimeout(url, { headers: SAAVN_HEADERS }, 4500);
+    if (!res.ok) return [];
+    const data = await res.json();
 
-  const suggestions = [];
-  const seen = new Set();
-  const pushItem = (rawTitle, rawSubtitle, image, type = 'song') => {
-    const title = decodeHtmlEntities(rawTitle);
-    const subtitle = decodeHtmlEntities(rawSubtitle);
-    if (!title) return;
-    const key = title.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    suggestions.push({
-      title,
-      subtitle: subtitle || (type === 'artist' ? 'Artist' : 'Song'),
-      image: upgradeArtworkUrl(image || ''),
-      type,
-      query: title
-    });
-  };
+    const suggestions = [];
+    const seen = new Set();
+    const pushItem = (rawTitle, rawSubtitle, image, type = 'song') => {
+      const title = decodeHtmlEntities(rawTitle);
+      const subtitle = decodeHtmlEntities(rawSubtitle);
+      if (!title) return;
+      const key = title.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      suggestions.push({
+        title,
+        subtitle: subtitle || (type === 'artist' ? 'Artist' : 'Song'),
+        image: upgradeArtworkUrl(image || ''),
+        type,
+        query: title
+      });
+    };
 
-  if (Array.isArray(data?.songs?.data)) {
-    data.songs.data.forEach(s => {
-      pushItem(s.title, s.more_info?.primary_artists || s.description, s.image, 'song');
-    });
-  }
-  if (Array.isArray(data?.topquery?.data)) {
-    data.topquery.data.forEach(t => {
-      pushItem(t.title, t.more_info?.primary_artists || t.description, t.image, t.type || 'song');
-    });
-  }
-  if (Array.isArray(data?.albums?.data)) {
-    data.albums.data.forEach(a => {
-      pushItem(a.title, a.more_info?.music || a.description, a.image, 'album');
-    });
-  }
-  if (Array.isArray(data?.artists?.data)) {
-    data.artists.data.forEach(a => {
-      pushItem(a.title, 'Artist', a.image, 'artist');
-    });
-  }
+    if (Array.isArray(data?.songs?.data)) {
+      data.songs.data.forEach(s => {
+        pushItem(s.title, s.more_info?.primary_artists || s.description, s.image, 'song');
+      });
+    }
+    if (Array.isArray(data?.topquery?.data)) {
+      data.topquery.data.forEach(t => {
+        pushItem(t.title, t.more_info?.primary_artists || t.description, t.image, t.type || 'song');
+      });
+    }
+    if (Array.isArray(data?.albums?.data)) {
+      data.albums.data.forEach(a => {
+        pushItem(a.title, a.more_info?.music || a.description, a.image, 'album');
+      });
+    }
+    if (Array.isArray(data?.artists?.data)) {
+      data.artists.data.forEach(a => {
+        pushItem(a.title, 'Artist', a.image, 'artist');
+      });
+    }
 
-  return suggestions.slice(0, 8);
+    return suggestions.slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+async function suggestSaavnSumitSongs(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  try {
+    const url = `https://saavn.sumit.co/api/search?query=${encodeURIComponent(q)}`;
+    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } }, 6000);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const data = json?.data || {};
+    const suggestions = [];
+    const seen = new Set();
+    const pushItem = (rawTitle, rawSubtitle, images, type = 'song') => {
+      const title = decodeHtmlEntities(rawTitle);
+      const subtitle = decodeHtmlEntities(rawSubtitle);
+      if (!title) return;
+      const key = title.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      suggestions.push({
+        title,
+        subtitle: subtitle || (type === 'artist' ? 'Artist' : 'Song'),
+        image: pickBestSumitImage(images),
+        type,
+        query: title
+      });
+    };
+
+    if (Array.isArray(data?.songs?.results)) {
+      data.songs.results.forEach(s => {
+        pushItem(s.title || s.name, s.primaryArtists || s.singers || s.description, s.image, 'song');
+      });
+    }
+    if (Array.isArray(data?.topQuery?.results)) {
+      data.topQuery.results.forEach(t => {
+        pushItem(t.title || t.name, t.primaryArtists || t.description, t.image, t.type || 'song');
+      });
+    }
+    if (Array.isArray(data?.artists?.results)) {
+      data.artists.results.forEach(a => {
+        pushItem(a.title || a.name, 'Artist', a.image, 'artist');
+      });
+    }
+    return suggestions.slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+async function suggestMusicWithFallback(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const [directRes, mirrorRes] = await Promise.allSettled([
+    suggestJioSaavnSongs(q),
+    suggestSaavnSumitSongs(q)
+  ]);
+  const direct = directRes.status === 'fulfilled' && Array.isArray(directRes.value) ? directRes.value : [];
+  if (direct.length > 0) return direct;
+  const mirror = mirrorRes.status === 'fulfilled' && Array.isArray(mirrorRes.value) ? mirrorRes.value : [];
+  if (mirror.length > 0) return mirror;
+  return [];
 }
 
 async function searchItunesSongs(query, limit = 12) {
@@ -312,7 +452,7 @@ async function searchItunesSongs(query, limit = 12) {
   if (!q) return [];
   try {
     const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=${limit}`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, {}, 4500);
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.results) ? data.results : [];
@@ -324,7 +464,8 @@ async function searchItunesSongs(query, limit = 12) {
         artistName: String(r.artistName || 'Music'),
         albumArt: String(r.artworkUrl100 || '').replace('100x100', '500x500'),
         audioUrl: r.previewUrl,
-        duration: r.trackTimeMillis ? Math.round(r.trackTimeMillis / 1000) : 30,
+        duration: 30,
+        fullDuration: r.trackTimeMillis ? Math.round(r.trackTimeMillis / 1000) : 30,
         isFullSong: false
       }));
   } catch {
@@ -335,6 +476,10 @@ async function searchItunesSongs(query, limit = 12) {
 module.exports = {
   decryptSaavnMediaUrl,
   searchJioSaavnSongs,
+  searchSaavnSumitSongs,
+  searchFullSongsWithFallback,
   suggestJioSaavnSongs,
+  suggestSaavnSumitSongs,
+  suggestMusicWithFallback,
   searchItunesSongs
 };

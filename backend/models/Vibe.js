@@ -40,6 +40,8 @@ const VibeSchema = new mongoose.Schema({
   imageOpacity: { type: Number, default: 0.92 },
   textSize: { type: Number, default: 1.2 },
   textAlign: { type: String, default: 'center' },
+  textBgStyle: { type: String, default: 'box' },
+  textFont: { type: String, default: 'modern' },
   selectedStickers: [{ type: String }],
   stickersData: [{
     id: { type: String },

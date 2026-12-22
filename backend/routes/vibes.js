@@ -13,7 +13,7 @@ router.post(['/create', '/'], authMiddleware, async (req, res) => {
       id,
       mediaUrl, mediaType, caption, soundtrack, songTitle, artistName, albumArt, audioUrl, youtubeId, songStartTime,
       storyDuration, bgGradient, textStyle3D, animatedBg, textPos, musicPos, imagePos, imageFit, imageZoom,
-      imageFilter, imageOpacity, textSize, textAlign, selectedStickers,
+      imageFilter, imageOpacity, textSize, textAlign, textBgStyle, textFont, selectedStickers,
       musicScale, musicStyle, stickersData
     } = req.body;
     const targetUserId = req.userId || req.user?.id || req.user?.userId;
@@ -87,6 +87,8 @@ router.post(['/create', '/'], authMiddleware, async (req, res) => {
       imageOpacity: imageOpacity !== undefined ? imageOpacity : 0.92,
       textSize: textSize || 1.2,
       textAlign: textAlign || 'center',
+      textBgStyle: textBgStyle || 'box',
+      textFont: textFont || 'modern',
       selectedStickers: Array.isArray(selectedStickers) ? selectedStickers : [],
       stickersData: Array.isArray(stickersData) ? stickersData : [],
       expiresAt
