@@ -1,5 +1,16 @@
 {
   "rewrites": [
+    {
+      "source": "/:path((?!api/).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|TelegramBot|Slackbot|Discordbot|LinkedInBot|vkShare|Pinterest).*"
+        }
+      ],
+      "destination": "/api/share?path=/:path"
+    },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

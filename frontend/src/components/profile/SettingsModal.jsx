@@ -3285,13 +3285,24 @@ export default function SettingsModal({
                   ⚡
                 </div>
                 <h4 style={{ margin: '4px 0 0 0', fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                  PulseChat
+                  PulseChat — Couples &amp; Besties Space
                 </h4>
                 <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                  Version 2.4.0 (Build 2026.10)
+                  Version 2.5.0 (Build 2026.12) • Package: <code style={{ fontSize: '0.72rem' }}>com.pulsechat.app</code>
                 </div>
-                <div style={{ fontSize: '0.74rem', color: '#10b981', fontWeight: 600, marginTop: '2px' }}>
-                  ● System Online & Connected
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  Watch Movies Together • Vibe to Music • Play Games • Private Chat
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px', marginTop: '4px' }}>
+                  <span style={{ fontSize: '0.7rem', color: '#10b981', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '2px 8px', borderRadius: '999px', fontWeight: 700 }}>
+                    ● Connected &amp; E2EE Ready
+                  </span>
+                  <span style={{ fontSize: '0.7rem', color: '#818cf8', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.3)', padding: '2px 8px', borderRadius: '999px', fontWeight: 700 }}>
+                    🛡️ Developer: Prashant Kumar
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  Support: prashantsharma851112@gmail.com
                 </div>
               </div>
 
@@ -3607,6 +3618,46 @@ export default function SettingsModal({
                     }}
                   >
                     <HelpCircle size={14} color="#818cf8" /> Support Channel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegalViewTab('pricing')}
+                    style={{
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text-main)',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <Sparkles size={14} color="#818cf8" /> Plans &amp; Sparks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegalViewTab('delete')}
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.08)',
+                      border: '1px solid rgba(239, 68, 68, 0.28)',
+                      color: '#fca5a5',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <Trash2 size={14} color="#ef4444" /> Account Deletion
                   </button>
                 </div>
               </div>

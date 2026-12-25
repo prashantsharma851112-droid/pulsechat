@@ -266,6 +266,15 @@ export const AuthLegalFooter = React.memo(function AuthLegalFooter() {
       </a>
       <span style={{ opacity: 0.4 }}>•</span>
       <a
+        href="/delete-account"
+        onClick={(e) => { e.preventDefault(); openTab('delete'); }}
+        className="interactive-tap auth-legal-link"
+        style={{ color: 'rgba(255, 255, 255, 0.75)', textDecoration: 'none', padding: '2px 4px', cursor: 'pointer', transform: 'translateZ(0)', willChange: 'transform' }}
+      >
+        Delete Account
+      </a>
+      <span style={{ opacity: 0.4 }}>•</span>
+      <a
         href="/contact"
         onClick={(e) => { e.preventDefault(); openTab('contact'); }}
         className="interactive-tap auth-legal-link"

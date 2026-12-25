@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Shield, FileText, RefreshCw, Mail, DollarSign, ArrowLeft, CheckCircle, ExternalLink } from 'lucide-react';
+import { Shield, FileText, RefreshCw, Mail, DollarSign, ArrowLeft, CheckCircle, Trash2 } from 'lucide-react';
+import { BACKEND_URL } from '../../utils/config';
 
 export const LEGAL_TABS = [
   { id: 'privacy', label: 'Privacy Policy', icon: Shield },
   { id: 'terms', label: 'Terms of Service', icon: FileText },
+  { id: 'delete', label: 'Delete Account', icon: Trash2 },
   { id: 'refund', label: 'Refund & Cancellation', icon: RefreshCw },
   { id: 'pricing', label: 'Pricing & Plans', icon: DollarSign },
   { id: 'contact', label: 'Contact Us', icon: Mail }
@@ -150,7 +152,7 @@ export default function LegalView({ initialTab = 'privacy', onClose, isStandalon
                 onClick={() => {
                   setActiveTab(tab.id);
                   if (isStandalone) {
-                    window.history.pushState(null, '', `/${tab.id}`);
+                    window.history.pushState(null, '', tab.id === 'delete' ? '/delete-account' : `/${tab.id}`);
                   }
                 }}
                 style={{
@@ -189,6 +191,7 @@ export default function LegalView({ initialTab = 'privacy', onClose, isStandalon
         }}>
           {activeTab === 'privacy' && <PrivacyContent />}
           {activeTab === 'terms' && <TermsContent />}
+          {activeTab === 'delete' && <DeleteAccountContent />}
           {activeTab === 'refund' && <RefundContent />}
           {activeTab === 'pricing' && <PricingContent />}
           {activeTab === 'contact' && <ContactContent />}
@@ -205,12 +208,14 @@ export default function LegalView({ initialTab = 'privacy', onClose, isStandalon
         backgroundColor: '#07090e'
       }}>
         <div style={{ marginBottom: '8px' }}>
-          © {new Date().getFullYear()} PulseChat. All rights reserved. Owned and operated by Prashant Kumar.
+          © {new Date().getFullYear()} PulseChat (<code>com.pulsechat.app</code>). Owned and operated by Prashant Kumar.
         </div>
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '16px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', flexWrap: 'wrap' }}>
           <button onClick={() => setActiveTab('privacy')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.78rem' }}>Privacy Policy</button>
           <span>•</span>
           <button onClick={() => setActiveTab('terms')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.78rem' }}>Terms of Service</button>
+          <span>•</span>
+          <button onClick={() => setActiveTab('delete')} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', fontSize: '0.78rem' }}>Delete Account</button>
           <span>•</span>
           <button onClick={() => setActiveTab('refund')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.78rem' }}>Refund & Cancellation</button>
           <span>•</span>
@@ -247,52 +252,46 @@ function PrivacyContent() {
         Privacy Policy
       </h1>
       <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '24px' }}>
-        Effective Date: October 1, 2026 • Platform: PulseChat (Web & Mobile Application)
+        Effective Date: December 26, 2026 • App ID: <code>com.pulsechat.app</code> • Web & Android
       </p>
 
       <p>
-        Welcome to <strong>PulseChat</strong> ("we", "our", or "us"), owned and operated by <strong>Prashant Kumar</strong>. We value your privacy and are committed to protecting your personal information. This Privacy Policy outlines how we collect, use, disclose, and safeguard your data when you visit our website at <code>https://pulsechat-ten-theta.vercel.app/</code> or use the PulseChat mobile application.
+        Welcome to <strong>PulseChat</strong> ("we", "our", or "us"), owned and operated by <strong>Prashant Kumar</strong>. PulseChat is a private communication and shared entertainment space for couples and close friends — featuring private End-to-End Encrypted (E2EE) chats, Watch Party theater, synced music, 24-hour Vibes stories, and original mini-games.
       </p>
 
       <SectionTitle>1. Information We Collect</SectionTitle>
       <ul style={{ paddingLeft: '20px' }}>
-        <li><strong>Account Information:</strong> When you register, we collect your display name, username, email address, password (stored via secure cryptographic one-way hashing), and optional profile avatar.</li>
-        <li><strong>Communications:</strong> Messages, voice messages, images, and attachments sent through private 1-to-1 chats or group chats are transmitted over encrypted protocols (WSS/TLS).</li>
-        <li><strong>Transaction Information:</strong> When purchasing VIP subscriptions or Pulse Sparks, payments are securely processed by authorized payment providers (e.g., Razorpay, Cashfree, Google Play Billing). PulseChat does not store or process your complete credit/debit card numbers or bank account credentials.</li>
-        <li><strong>Device & Usage Data:</strong> Device model, operating system version, browser type, and anonymous crash telemetry to enhance platform stability.</li>
+        <li><strong>Account Information:</strong> Display name, unique <code>@username</code>, email address, bcrypt-hashed password, and optional profile avatar or Vibe Aura status.</li>
+        <li><strong>Guest Pass Mode:</strong> Friends joining a Watch Party or Couple Game invite link via Guest Pass provide only a temporary display nickname. Guest sessions expire within 24 hours.</li>
+        <li><strong>Encrypted Communications:</strong> Private messages and media use client-side End-to-End Encryption (Olm/Megolm & AES-GCM) alongside TLS/WSS transport security. Queued undelivered ciphertexts expire automatically within 24h to 7 days. Stealth Dust messages purge after viewing.</li>
+        <li><strong>Camera, Mic & Local Files:</strong> Used strictly when you capture Snap Camera photos/AR filters, start calls, select local Watch Party videos (streamed peer-to-peer without central server upload), or attach local Phone MP3 audio to a 24h Story.</li>
+        <li><strong>Game & Rewards Data:</strong> Scores, streaks, and Pulse Sparks balances across original in-app games (Arrow Puzzle, Pulse Runner 3D, Gem Rush Pop, and Couple Hub games).</li>
+        <li><strong>Transaction Information:</strong> Payments for VIP Pro or Sparks are processed via Google Play Billing, Razorpay, or Cashfree. PulseChat never stores complete card or bank credentials.</li>
       </ul>
 
       <SectionTitle>2. How We Use Your Information</SectionTitle>
       <ul style={{ paddingLeft: '20px' }}>
-        <li>To provide, operate, and maintain real-time chat, voice/video calls, and social interactions.</li>
-        <li>To authenticate your identity and prevent fraudulent activities or unauthorized account access.</li>
-        <li>To deliver VIP perks, custom badges, theme preferences, and in-game Pulse Sparks balances.</li>
-        <li>To communicate critical service updates, OTP security codes, and customer support responses.</li>
-        <li><strong>Support & Grievance Redressal:</strong> To review user-submitted support inquiries and transmit official resolutions to your registered email address.</li>
-        <li><strong>Platform Safety & Moderation:</strong> To enforce acceptable use standards, investigate reported abuse, and prevent spam or unauthorized automated activity.</li>
+        <li>Deliver real-time messaging, voice/video calls, Watch Party room sync, and 24-hour Vibes stories.</li>
+        <li>Authenticate accounts (Email OTP / Google Sign-In), verify E2EE device keys, and prevent spam or abuse.</li>
+        <li>Send opt-in push notifications for messages and incoming calls (with direct Notification Shade reply & mark-read actions).</li>
+        <li>Deliver optional rewarded perks and respond to support tickets sent from Settings &rarr; App Info & Legal.</li>
       </ul>
 
-      <SectionTitle>3. Third-Party Integrations & Advertising</SectionTitle>
-      <p>
-        PulseChat partners with trusted third-party providers:
-      </p>
+      <SectionTitle>3. Third-Party Services & Music Providers</SectionTitle>
       <ul style={{ paddingLeft: '20px' }}>
-        <li><strong>Google AdMob & AdSense:</strong> Serves non-intrusive rewarded and interstitial ads to non-VIP users. Google's advertising policies and cookie usage apply.</li>
-        <li><strong>Google OAuth:</strong> Allows one-click authentication through Google Sign-In.</li>
-        <li><strong>Payment Processors:</strong> Process payments under strict PCI-DSS and RBI compliance standards.</li>
+        <li><strong>Infrastructure & Storage:</strong> MongoDB Atlas (database), Render/Vercel (app hosting), and Cloudflare R2 / Cloudinary (user-uploaded media).</li>
+        <li><strong>Legal Music & Video Integrations:</strong> Audius Open Artist API, Official YouTube Embeds (<code>youtube-nocookie.com</code>), Apple iTunes 30-second Previews, and user-selected local audio files.</li>
+        <li><strong>Google Services:</strong> Google Sign-In, Google Play In-App Billing, and optional Google AdMob ads for non-VIP users.</li>
       </ul>
 
-      <SectionTitle>4. Data Security & Administrative Access</SectionTitle>
+      <SectionTitle>4. Security & Privacy Controls</SectionTitle>
       <p>
-        We employ industry-standard administrative, technical, and physical security measures including SSL/TLS 256-bit encryption in transit, strict database access controls, and rate-limiting to prevent brute-force attacks.
-      </p>
-      <p style={{ marginTop: '8px' }}>
-        <strong>Administrative Oversight & Helpdesk:</strong> Access to backend administrative and moderation controls is strictly protected by multi-tier encryption and authorized credentials. Administrative tools are utilized solely for server uptime monitoring, fulfilling user-requested support queries, and preventing fraudulent or abusive behavior in full compliance with the Digital Personal Data Protection (DPDP) Act and Google Play Developer Policies. Private 1-to-1 conversations remain confidential and are transmitted securely.
+        We enforce TLS/HTTPS transport encryption, strict JWT authentication, rate-limiting, App Lock PIN protection, Unseen Mode (hide read receipts), and Stealth Mode (hide online status). Private 1-to-1 conversations remain confidential.
       </p>
 
-      <SectionTitle>5. User Rights & Account Deletion</SectionTitle>
+      <SectionTitle>5. Account Deletion & Data Retention</SectionTitle>
       <p>
-        You retain full rights to inspect, update, or permanently delete your account data. You can initiate instant chat cleanup or permanent account closure directly from the <strong>Settings</strong> menu in the application, or by emailing our Data Protection Officer at <code>prashantsharma851112@gmail.com</code>.
+        You may permanently delete your account and personal data at any time from <strong>Settings &rarr; Account &rarr; Delete Account</strong> inside PulseChat, or via our public web deletion portal at <code>/delete-account</code> (or the <strong>Delete Account</strong> tab above), or by emailing <code>prashantsharma851112@gmail.com</code>.
       </p>
     </div>
   );
@@ -305,16 +304,16 @@ function TermsContent() {
         Terms and Conditions
       </h1>
       <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '24px' }}>
-        Effective Date: October 1, 2026 • Platform: PulseChat
+        Effective Date: December 26, 2026 • Platform: PulseChat (<code>com.pulsechat.app</code>)
       </p>
 
       <p>
-        By accessing or using the PulseChat application, website, or associated services, you agree to be bound by these Terms and Conditions. If you disagree with any part of these terms, you must discontinue using our services immediately.
+        By accessing or using the PulseChat application, website, or Guest Pass rooms, you agree to these Terms and Conditions. If you disagree with any part, please discontinue use.
       </p>
 
       <SectionTitle>1. Eligibility & Account Responsibilities</SectionTitle>
       <p>
-        You must be at least 13 years of age (or the minimum legal age in your jurisdiction) to create an account on PulseChat. You are responsible for maintaining the confidentiality of your login credentials and for all activities that occur under your account.
+        You must be at least 13 years of age (or the minimum legal age in your jurisdiction) to register or join PulseChat rooms. You are responsible for safeguarding your password, App Lock PIN, and E2EE backup passphrase.
       </p>
 
       <SectionTitle>2. Acceptable Use Policy</SectionTitle>
@@ -323,27 +322,181 @@ function TermsContent() {
         <li>Distributing illegal, harassing, defamatory, abusive, threatening, or sexually explicit content.</li>
         <li>Sending unsolicited bulk advertising, phishing links, or spam.</li>
         <li>Attempting to bypass security mechanisms, reverse engineer source code, or exploit API endpoints.</li>
-        <li>Impersonating another person, brand, or entity.</li>
+        <li>Sharing copyrighted media publicly without permission or impersonating another person or brand.</li>
       </ul>
-      <p>
-        Violations may result in immediate suspension or permanent termination of your account without notice.
-      </p>
 
       <SectionTitle>3. Digital Goods, VIP & Sparks</SectionTitle>
       <ul style={{ paddingLeft: '20px' }}>
-        <li><strong>VIP Subscriptions:</strong> Provide access to premium cosmetics, custom badges, chat music player, and an ad-free experience for a specified duration (Monthly or Annual).</li>
-        <li><strong>Pulse Sparks:</strong> Virtual in-app points used for game revives and interactive animations. Sparks have no cash value outside the application and cannot be exchanged for fiat currency.</li>
-        <li>All virtual goods are delivered digitally and immediately upon payment confirmation.</li>
+        <li><strong>VIP Subscriptions:</strong> Provide premium customization, themes, full live wallpapers, and an ad-free experience.</li>
+        <li><strong>Pulse Sparks:</strong> Virtual in-app points used for in-game revives and interactive perks. Sparks have no cash value and cannot be exchanged for fiat currency.</li>
       </ul>
 
       <SectionTitle>4. Intellectual Property</SectionTitle>
       <p>
-        All rights, title, and interest in PulseChat, including graphics, code, branding, audio assets, and UI design, remain the exclusive property of Prashant Kumar and respective licensors.
+        All rights in PulseChat software, branding, original games (Arrow Puzzle, Pulse Runner 3D, Gem Rush Pop), and UI design belong to Prashant Kumar and respective open/licensed API providers.
       </p>
 
       <SectionTitle>5. Limitation of Liability & Governing Law</SectionTitle>
       <p>
-        PulseChat is provided on an "AS IS" and "AS AVAILABLE" basis. To the maximum extent permitted by applicable law, we disclaim all warranties. These Terms shall be governed by and construed in accordance with the laws of India, subject to the exclusive jurisdiction of the competent courts in India.
+        PulseChat is provided on an "AS IS" and "AS AVAILABLE" basis. These Terms are governed by the laws of India. Contact <code>prashantsharma851112@gmail.com</code> for legal or DMCA notices.
+      </p>
+    </div>
+  );
+}
+
+function DeleteAccountContent() {
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('Not using the app anymore');
+  const [confirmation, setConfirmation] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [resultMsg, setResultMsg] = useState(null);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setResultMsg(null);
+    if (!identifier.trim() || !password) {
+      setResultMsg({ type: 'error', text: 'Please enter your registered email/username and password.' });
+      return;
+    }
+    if (confirmation.trim().toUpperCase() !== 'DELETE') {
+      setResultMsg({ type: 'error', text: 'Please type DELETE in capitals to confirm.' });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/users/delete-account-web`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          reason,
+          confirmation: confirmation.trim()
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setResultMsg({ type: 'success', text: data.message || 'Your PulseChat account has been permanently deleted.' });
+        setIdentifier('');
+        setPassword('');
+        setConfirmation('');
+      } else {
+        setResultMsg({ type: 'error', text: data.error || 'Could not verify credentials or delete account.' });
+      }
+    } catch {
+      setResultMsg({ type: 'error', text: 'Network error. Please try again or email prashantsharma851112@gmail.com.' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div>
+      <h1 style={{ fontSize: '1.9rem', fontWeight: 800, color: '#fff', marginBottom: '8px' }}>
+        Delete Account & Personal Data
+      </h1>
+      <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '20px' }}>
+        Google Play Data Deletion Portal • Package: <code>com.pulsechat.app</code>
+      </p>
+
+      <p>
+        You can delete your account directly inside the PulseChat app (<strong>Settings &rarr; Account &rarr; Delete Account</strong>) or submit a verified permanent deletion request below even after uninstalling the app.
+      </p>
+
+      <SectionTitle>Data Deleted Immediately</SectionTitle>
+      <ul style={{ paddingLeft: '20px' }}>
+        <li>Profile identity (<code>@username</code>, email, display name, avatar, bio, Vibe Aura, Music Note)</li>
+        <li>All server-stored sent messages, friend requests, group memberships, and 24-hour Vibes stories</li>
+        <li>In-app Game Scores and End-to-End Encryption device keys / prekeys</li>
+      </ul>
+
+      <SectionTitle>Permanent Web Deletion Request</SectionTitle>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '460px' }}>
+        <div>
+          <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '4px', color: '#e2e8f0' }}>
+            Registered Email or @Username
+          </label>
+          <input
+            type="text"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="you@example.com or @username"
+            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.14)', background: '#090d16', color: '#fff', boxSizing: 'border-box' }}
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '4px', color: '#e2e8f0' }}>
+            Account Password
+          </label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Enter password"
+            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.14)', background: '#090d16', color: '#fff', boxSizing: 'border-box' }}
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '4px', color: '#e2e8f0' }}>
+            Reason for Deletion
+          </label>
+          <select
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.14)', background: '#090d16', color: '#fff', boxSizing: 'border-box' }}
+          >
+            <option value="Not using the app anymore">Not using the app anymore</option>
+            <option value="Privacy & security concerns">Privacy & security concerns</option>
+            <option value="Switching to another account">Switching to another account</option>
+            <option value="Other reason">Other reason</option>
+          </select>
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '4px', color: '#e2e8f0' }}>
+            Type <strong style={{ color: '#ef4444' }}>DELETE</strong> to Confirm
+          </label>
+          <input
+            type="text"
+            value={confirmation}
+            onChange={(e) => setConfirmation(e.target.value)}
+            placeholder="DELETE"
+            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(239,68,68,0.45)', background: '#090d16', color: '#fca5a5', fontWeight: 700, boxSizing: 'border-box' }}
+          />
+        </div>
+        {resultMsg && (
+          <div style={{
+            padding: '10px 12px',
+            borderRadius: '10px',
+            fontSize: '0.86rem',
+            fontWeight: 600,
+            background: resultMsg.type === 'success' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+            border: resultMsg.type === 'success' ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(239,68,68,0.4)',
+            color: resultMsg.type === 'success' ? '#6ee7b7' : '#fca5a5'
+          }}>
+            {resultMsg.text}
+          </div>
+        )}
+        <button
+          type="submit"
+          disabled={submitting}
+          style={{
+            padding: '11px 16px',
+            borderRadius: '10px',
+            border: 'none',
+            background: '#ef4444',
+            color: '#fff',
+            fontWeight: 800,
+            cursor: submitting ? 'not-allowed' : 'pointer',
+            opacity: submitting ? 0.65 : 1
+          }}
+        >
+          {submitting ? 'Deleting Account...' : 'Permanently Delete My Account'}
+        </button>
+      </form>
+
+      <p style={{ marginTop: '18px', fontSize: '0.86rem', color: '#94a3b8' }}>
+        Note: If you registered exclusively with Google Sign-In without setting a password, sign in inside PulseChat (<strong>Settings &rarr; Account &rarr; Delete Account</strong>) or email <code>prashantsharma851112@gmail.com</code> from your registered email address (processed within 24–48 hours).
       </p>
     </div>
   );

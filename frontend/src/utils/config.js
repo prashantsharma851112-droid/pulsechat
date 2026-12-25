@@ -29,6 +29,23 @@ const getBackendUrl = () => {
 };
 
 export const BACKEND_URL = getBackendUrl();
+export const PUBLIC_APP_URL = import.meta.env.VITE_PUBLIC_APP_URL || 'https://pulsechat-ten-theta.vercel.app';
+
+/**
+ * Returns a shareable HTTPS origin for invite links even inside Capacitor Android/iOS containers.
+ */
+export function getPublicAppOrigin() {
+  if (typeof window === 'undefined') return PUBLIC_APP_URL;
+  const { protocol, hostname, origin } = window.location;
+  const isCapacitorOrLocal =
+    window.Capacitor?.isNativePlatform?.() ||
+    protocol === 'capacitor:' ||
+    protocol === 'file:' ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1';
+  return isCapacitorOrLocal ? PUBLIC_APP_URL : origin;
+}
+
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '506857691919-p8rgd8v01840pmnrrc4n033faem9bgdi.apps.googleusercontent.com';
 
 // Official Google AdMob Configuration

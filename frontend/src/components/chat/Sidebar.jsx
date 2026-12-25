@@ -37,7 +37,7 @@ const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
 import { isChatLocked, isChatMuted, getLockedChats, getMutedChats, isChatHidden, getHiddenLockedChats, isChatArchived, setChatArchived, getArchivedChats, setChatMuted, setChatLocked, getSecurityPin } from '../../utils/securityLock';
 import { clearChatFromLocalDb, parseChatParticipants } from '../../utils/localDatabase';
-import { BACKEND_URL } from '../../utils/config';
+import { BACKEND_URL, getPublicAppOrigin } from '../../utils/config';
 import { getOrInitDeviceIdentity, decryptMessageIfNeeded } from '../../utils/e2eeCrypto';
 import { runWorkerTask } from '../../workers/pulseWorkerBridge';
 import { preloadMediaUrls } from '../../utils/mediaCache';
@@ -5066,7 +5066,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}/u/${encodeURIComponent(user?.username || 'pulse')}`;
+                    const shareUrl = `${getPublicAppOrigin()}/u/${encodeURIComponent(user?.username || 'pulse')}`;
                     const text = `Join my private space on PulseChat — Watch movies together, vibe to music & chat privately! @${user?.username || 'pulse'}: ${shareUrl}`;
                     if (navigator.share) {
                       navigator.share({ title: 'Join me on PulseChat', text, url: shareUrl }).catch(() => {});

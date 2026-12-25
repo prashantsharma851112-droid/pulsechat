@@ -5,6 +5,7 @@ import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
 import { playSound } from '../../utils/audio';
 import { useBackHandler } from '../../utils/backNavigation';
+import { getPublicAppOrigin } from '../../utils/config';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
@@ -579,7 +580,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
                   type="button"
                   onClick={() => {
                     if (!lobbyCode) return;
-                    const shareUrl = `${window.location.origin}/?coupleRoom=${encodeURIComponent(lobbyCode)}`;
+                    const shareUrl = `${getPublicAppOrigin()}/?coupleRoom=${encodeURIComponent(lobbyCode)}`;
                     const text = `🎮 Come play & hang out with me on PulseChat (join in 1 tap as Guest!): ${shareUrl}`;
                     if (typeof navigator !== 'undefined' && navigator.share) {
                       navigator.share({ title: 'Join my PulseChat Room', text, url: shareUrl }).catch(() => {

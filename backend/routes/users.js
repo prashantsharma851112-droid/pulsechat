@@ -406,7 +406,76 @@ router.delete('/push-subscription', authMiddleware, async (req, res) => {
   }
 });
 
-// Permanent Account Deletion (GDPR, Google Play Store Policy & Privacy Policy compliant)
+const bcrypt = require('bcryptjs');
+
+const webDeleteLimiter = new Map();
+function checkWebDeleteRateLimit(ip) {
+  const key = String(ip || 'unknown');
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (webDeleteLimiter.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 6) {
+    webDeleteLimiter.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  webDeleteLimiter.set(key, recent);
+  if (webDeleteLimiter.size > 500) {
+    for (const [k, stamps] of webDeleteLimiter.entries()) {
+      if (!stamps.some((ts) => now - ts < windowMs)) webDeleteLimiter.delete(k);
+    }
+  }
+  return true;
+}
+
+async function performPermanentAccountDeletion(userId, reason, reasonDetail) {
+  const Message = require('../models/Message');
+  const FriendRequest = require('../models/FriendRequest');
+  const Group = require('../models/Group');
+  const Vibe = require('../models/Vibe');
+  const GameScore = require('../models/GameScore');
+  const DeviceIdentity = require('../models/DeviceIdentity');
+  const DeviceKey = require('../models/DeviceKey');
+  const OneTimePrekey = require('../models/OneTimePrekey');
+  const ToDeviceTxn = require('../models/ToDeviceTxn');
+
+  // 1. Delete user messages, friend requests, stories, scores, and E2EE keys
+  await Message.deleteMany({ senderId: userId });
+  await FriendRequest.deleteMany({
+    $or: [{ senderId: userId }, { receiverId: userId }]
+  });
+  await Group.updateMany(
+    { members: userId },
+    { $pull: { members: userId, admins: userId } }
+  );
+  await Vibe.deleteMany({ userId });
+
+  await Promise.allSettled([
+    GameScore.deleteMany({ userId }),
+    DeviceIdentity.deleteMany({ userId }),
+    DeviceKey.deleteMany({ userId }),
+    OneTimePrekey.deleteMany({ userId }),
+    ToDeviceTxn.deleteMany({ senderUserId: userId }),
+    User.updateMany(
+      { $or: [{ friends: userId }, { blockedUsers: userId }] },
+      { $pull: { friends: userId, blockedUsers: userId } }
+    )
+  ]);
+
+  // 2. Invalidate caches
+  try {
+    const redis = require('../utils/redis');
+    if (redis && redis.invalidateRecent) {
+      await redis.invalidateRecent(userId).catch(() => {});
+    }
+  } catch (e) {}
+
+  // 3. Delete primary user record
+  await User.deleteOne({ id: userId });
+  console.log(`[Account Deletion] User ${userId} permanently closed account. Reason: "${reason}" (${reasonDetail || 'N/A'})`);
+}
+
+// Permanent Account Deletion (GDPR, DPDP & Google Play Store Policy compliant)
 router.post('/delete-account', authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -420,45 +489,54 @@ router.post('/delete-account', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Please type "DELETE" to confirm account deletion.' });
     }
 
-    const Message = require('../models/Message');
-    const FriendRequest = require('../models/FriendRequest');
-    const Group = require('../models/Group');
-    const Vibe = require('../models/Vibe');
-
-    // 1. Permanently delete all messages sent by this user
-    await Message.deleteMany({ senderId: userId });
-
-    // 2. Permanently delete friend requests
-    await FriendRequest.deleteMany({
-      $or: [{ senderId: userId }, { receiverId: userId }]
-    });
-
-    // 3. Remove user from all groups
-    await Group.updateMany(
-      { members: userId },
-      { $pull: { members: userId, admins: userId } }
-    );
-
-    // 4. Remove user's vibes / stories
-    await Vibe.deleteMany({ userId });
-
-    // 5. Invalidate caches
-    try {
-      const redis = require('../utils/redis');
-      if (redis && redis.invalidateRecent) {
-        await redis.invalidateRecent(userId).catch(() => {});
-      }
-    } catch (e) {}
-
-    // 6. Delete user account record
-    await User.deleteOne({ id: userId });
-
-    console.log(`[Account Deletion] User ${userId} permanently closed account. Reason: "${reason}" (${reasonDetail || 'N/A'})`);
+    await performPermanentAccountDeletion(userId, reason, reasonDetail);
 
     res.json({ success: true, message: 'Your account and all associated data have been permanently deleted.' });
   } catch (err) {
     console.error('Account deletion error:', err);
     res.status(500).json({ error: 'Failed to delete account. Please try again.' });
+  }
+});
+
+// Public Web Account Deletion (For users requesting deletion outside the mobile app via /delete-account)
+router.post('/delete-account-web', async (req, res) => {
+  try {
+    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip;
+    if (!checkWebDeleteRateLimit(clientIp)) {
+      return res.status(429).json({ error: 'Too many requests. Please wait 15 minutes before trying again.' });
+    }
+
+    const { identifier, password, reason, confirmation } = req.body || {};
+    const cleanId = String(identifier || '').trim().toLowerCase().replace(/^@/, '');
+
+    if (!cleanId || !password) {
+      return res.status(400).json({ error: 'Registered email or username and password are required.' });
+    }
+    if (!reason) {
+      return res.status(400).json({ error: 'Please select a reason for account deletion.' });
+    }
+    if (!confirmation || String(confirmation).trim().toUpperCase() !== 'DELETE') {
+      return res.status(400).json({ error: 'Please type "DELETE" to confirm permanent deletion.' });
+    }
+
+    const targetUser = await User.findOne({
+      $or: [{ email: cleanId }, { username: cleanId }]
+    });
+
+    if (!targetUser || !targetUser.passwordHash) {
+      return res.status(401).json({ error: 'Invalid credentials or account does not exist.' });
+    }
+
+    const validPassword = await bcrypt.compare(String(password), targetUser.passwordHash);
+    if (!validPassword) {
+      return res.status(401).json({ error: 'Invalid email/username or password.' });
+    }
+
+    await performPermanentAccountDeletion(targetUser.id, reason, 'Web Delete Portal');
+    res.json({ success: true, message: 'Your PulseChat account and all associated data have been permanently deleted.' });
+  } catch (err) {
+    console.error('Web account deletion error:', err);
+    res.status(500).json({ error: 'Failed to process deletion request. Please try again.' });
   }
 });
 

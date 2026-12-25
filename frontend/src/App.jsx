@@ -199,10 +199,11 @@ export default function App() {
     }
   }, []);
 
-  // Compliance & Legal Pages Direct Route Support (/privacy, /terms, /refund, /pricing, /contact)
+  // Compliance & Legal Pages Direct Route Support (/privacy, /terms, /refund, /pricing, /contact, /delete-account)
   const [standaloneLegalTab, setStandaloneLegalTab] = useState(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '');
+      if (p === 'delete-account') return 'delete';
       if (['privacy', 'terms', 'refund', 'pricing', 'contact'].includes(p)) {
         return p;
       }

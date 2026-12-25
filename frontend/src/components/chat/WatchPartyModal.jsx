@@ -39,7 +39,7 @@ import { Search } from 'lucide-react';
 import { SocketContext } from '../../context/SocketContext';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
-import { BACKEND_URL } from '../../utils/config';
+import { BACKEND_URL, getPublicAppOrigin } from '../../utils/config';
 
 function buildWatchRtcConfig() {
   const servers = [
@@ -2557,7 +2557,7 @@ export default function WatchPartyModal({
   };
 
   const handleCopyInvite = () => {
-    const shareUrl = `${window.location.origin}/?watchRoom=${encodeURIComponent(normalizedRoomId)}`;
+    const shareUrl = `${getPublicAppOrigin()}/?watchRoom=${encodeURIComponent(normalizedRoomId)}`;
     try {
       navigator.clipboard?.writeText(shareUrl);
     } catch (_) {}
@@ -2569,7 +2569,7 @@ export default function WatchPartyModal({
   };
 
   const handleShareWhatsAppInvite = () => {
-    const shareUrl = `${window.location.origin}/?watchRoom=${encodeURIComponent(normalizedRoomId)}`;
+    const shareUrl = `${getPublicAppOrigin()}/?watchRoom=${encodeURIComponent(normalizedRoomId)}`;
     const text = `🎬 Watch together with me live on PulseChat (join in 1 tap, no signup needed!): ${shareUrl}`;
     if (typeof navigator !== 'undefined' && navigator.share) {
       navigator.share({ title: 'Join my PulseChat Watch Party', text, url: shareUrl }).catch(() => {

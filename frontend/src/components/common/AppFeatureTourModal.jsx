@@ -5,114 +5,104 @@ import { useBackHandler } from '../../utils/backNavigation';
 
 const TOUR_FEATURES = [
   {
-    id: 'music',
-    title: '🎵 Live Full Song Background Music',
-    badge: 'VIP Pro',
-    badgeColor: '#f59e0b',
-    location: 'Chat Top Header (Next to 3-Dots)',
-    locationArrow: 'Top Right 🎵 Crown Icon',
-    description: 'Play and listen to full trending Bollywood & international songs together in real-time while chatting.',
-    howToUse: 'Open any chat 👉 Tap the 🎵 Crown button at top-right 👉 Search any song & tap Play.'
-  },
-  {
-    id: 'game',
-    title: '🎮 Live 2-Player Arrow Duel',
+    id: 'watch_party',
+    title: '🎬 Watch Party Theater & Up-Next Queue',
     badge: 'Everyone',
-    badgeColor: '#ec4899',
-    location: 'Chat Top Header',
-    locationArrow: 'Top Right 🎮 Gamepad Icon',
-    description: 'Instant real-time multiplayer archery battle against your chat partner without downloading anything.',
-    howToUse: 'Open any chat 👉 Tap the 🎮 pink gamepad at top-right 👉 Aim & release arrow to score!'
-  },
-  {
-    id: '3d_text',
-    title: '⚡ 3D Animated Text & Stickers',
-    badge: 'VIP Pro',
     badgeColor: '#6366f1',
-    location: "Chat Input '+' Attachment Menu",
-    locationArrow: "Bottom Left '+' ➔ 3D Typography",
-    description: 'Send vibrant 3D holographic animated messages that burst with sound & particle effects on screen.',
-    howToUse: "Tap '+' near message box 👉 Tap '3D Text' 👉 Type message & choose style 👉 Send."
+    location: 'Watch Tab / Chat 2×2 Quick Menu',
+    locationArrow: 'Bottom Watch Tab or Chat Header 2×2 Icon',
+    description: 'Watch YouTube videos, MP4 links, or Movies from your Phone Gallery together in real-time sync with PiP mode, Up-Next queue & AR Snap reactions.',
+    howToUse: 'Open Watch Tab or tap Chat 2×2 icon ➔ Watch Party ➔ Paste/Search YouTube or pick a Gallery video ➔ Tap WhatsApp to invite!'
   },
   {
-    id: 'stealth_dust',
-    title: '🔒 Stealth Dust (Self-Destruct Notes)',
-    badge: 'Everyone',
-    badgeColor: '#ef4444',
-    location: "Chat Input '+' Attachment Menu",
-    locationArrow: "Bottom Left '+' ➔ Stealth Dust Note",
-    description: 'Private encrypted secret messages. Once the recipient taps to reveal, it permanently dissolves in 5 seconds.',
-    howToUse: "Tap '+' 👉 Choose 'Stealth Dust' 👉 Write secret note 👉 Recipient taps to read with 5s countdown."
-  },
-  {
-    id: 'whiteboard',
-    title: '🎨 Collaborative Live Whiteboard',
+    id: 'guest_invite',
+    title: '🔗 1-Tap Guest Pass Links (WhatsApp Ready)',
     badge: 'Everyone',
     badgeColor: '#10b981',
-    location: "Chat Input '+' Attachment Menu",
-    locationArrow: "Bottom Left '+' ➔ Live Whiteboard",
-    description: 'Draw sketches, write hand-written notes, and doodle on a canvas and send as an instant drawing.',
-    howToUse: "Tap '+' 👉 Tap 'Whiteboard' 👉 Draw with colorful brush tools 👉 Tap Send Drawing."
+    location: 'Inside Watch Party & Couple Games Hub',
+    locationArrow: 'Room Header ➔ Green WhatsApp Button',
+    description: 'Send any Watch Party or Couple Game link on WhatsApp — friends join straight in browser using just a nickname with zero signup needed.',
+    howToUse: 'Open Watch Party or Couple Hub ➔ Tap WhatsApp button ➔ Send link to your partner or bestie.'
   },
   {
-    id: 'reactions',
-    title: '💬 Custom Reaction Bar & Emojis',
+    id: 'music',
+    title: '🎧 Pulse Music & Phone MP3 Player',
     badge: 'Everyone',
-    badgeColor: '#fbbf24',
-    location: 'On Any Chat Message Bubble',
-    locationArrow: 'Long-press message ➔ Reaction Bar',
-    description: 'React instantly with emojis. Recent emojis jump to front. Tap the ⚙️ Adjust button to set your 7 default reaction emojis.',
-    howToUse: 'Long-press any message 👉 Tap any emoji, or tap ⚙️ Sliders icon to customize your 7 favorites.'
+    badgeColor: '#22c55e',
+    location: 'Top Header Headphones Button',
+    locationArrow: 'Home Header ➔ Headphones Icon',
+    description: 'Stream Open Audius tracks, Official YouTube full songs, iTunes previews, or your own Phone MP3 files — build playlists & post live Music Notes.',
+    howToUse: 'Tap Headphones icon ➔ Search any track or tap 📱 Phone MP3 ➔ Play in background across chats.'
   },
   {
-    id: 'forward',
-    title: '↪️ Forward Messages & Quoted Replies',
+    id: 'couple_games',
+    title: '🎮 Couple Hub & Arena Mini-Games',
     badge: 'Everyone',
-    badgeColor: '#38bdf8',
-    location: 'Message Action Menu / Swipe Right',
-    locationArrow: 'Long-press message ➔ ↪️ Forward',
-    description: 'Forward text, photos, or voice notes to multiple friends with WhatsApp-style Forwarded badge & unread indicators.',
-    howToUse: 'Long-press message 👉 Tap Forward (↪️) 👉 Select contacts & send. Or swipe message right to reply.'
+    badgeColor: '#ec4899',
+    location: 'Games Tab',
+    locationArrow: 'Bottom Games Tab',
+    description: 'Play Couple Island 3D, Maze Quest & Deep Hearts with live voice chat, or compete on leaderboards in Arrow Puzzle, Pulse Runner 3D & Gem Rush Pop.',
+    howToUse: 'Open Games Tab ➔ Pick a solo arena game or share a LOVE-XXXX code in Couple Hub!'
   },
   {
     id: 'vibes',
-    title: '⚡ 24-Hour Pulse Vibes (Stories)',
+    title: '⚡ 24-Hour Pulse Vibes (Stories) + Video Save',
     badge: 'Everyone',
     badgeColor: '#a855f7',
-    location: 'Sidebar Top Header Bar',
-    locationArrow: 'Sidebar Top ➔ + Post Vibe',
-    description: 'Post 24-hour photo, video, and text stories with custom background music, spark tips & direct replies.',
-    howToUse: "Look at the top of the chat list 👉 Tap '+ Post Vibe' or tap any friend's avatar circle to view."
+    location: 'Chats Top Row (+ Post Vibe)',
+    locationArrow: 'Chats Top Circle Bar',
+    description: 'Share 24h photo/video stories with filters, stickers, draggable text & legal/Phone MP3 songs — and export complete video stories with audio.',
+    howToUse: 'Tap + Post Vibe above Chats ➔ Pick media, add filter & music ➔ Share for 24 hours.'
+  },
+  {
+    id: 'calls',
+    title: '📞 HD Voice, Video & Group Calls',
+    badge: 'Everyone',
+    badgeColor: '#10b981',
+    location: 'Chat Top Header',
+    locationArrow: 'Top Right ➔ Phone / Video Icon',
+    description: 'End-to-End Encrypted 1-on-1 audio and video calls plus live Group Voice/Video rooms with lock-screen media controls.',
+    howToUse: 'Open any friend or group chat ➔ Tap Phone or Video icon to ring instantly.'
+  },
+  {
+    id: 'privacy_lock',
+    title: '🛡️ PIN App Lock, Chat Lock & E2EE Sync',
+    badge: 'Everyone',
+    badgeColor: '#38bdf8',
+    location: 'Settings ➔ Privacy & Security',
+    locationArrow: 'Profile ➔ Settings ➔ Privacy & Security',
+    description: 'Protect PulseChat or individual chats with a 4-digit PIN, hide read receipts/online status, purge old chats, or transfer E2EE keys via QR.',
+    howToUse: 'Open Settings ➔ Privacy & Security to enable App Lock, Unseen Mode, or Auto-Cleanup.'
+  },
+  {
+    id: 'stealth_dust',
+    title: '🔒 Stealth Dust, View-Once & Whiteboard',
+    badge: 'Everyone',
+    badgeColor: '#ef4444',
+    location: "Chat Input '+' Attachment Menu",
+    locationArrow: "Bottom Left '+' ➔ Dust / Whiteboard",
+    description: 'Send self-destructing Stealth Dust notes (5s dissolve), 1-view photos, or live hand-drawn sketches on a collaborative whiteboard.',
+    howToUse: "Tap '+' beside message box ➔ Pick Stealth Dust or Whiteboard."
+  },
+  {
+    id: '3d_text',
+    title: '⚡ 3D Animated Text & Custom Reactions',
+    badge: 'VIP Pro',
+    badgeColor: '#6366f1',
+    location: "Chat '+' Menu & Message Long-Press",
+    locationArrow: "Bottom '+' ➔ 3D Text",
+    description: 'Send glowing 3D animated messages with particle bursts, plus customize your 7 favorite quick emoji reactions.',
+    howToUse: "Tap '+' ➔ 3D Text, or long-press any message and tap ⚙️ Sliders."
   },
   {
     id: 'vip_crowns',
     title: '👑 Pulse VIP Aura & Leaderboard Crowns',
     badge: 'VIP Pro',
     badgeColor: '#f59e0b',
-    location: 'Top-Left 3-Dots Menu ➔ Pulse VIP',
-    locationArrow: 'Top-Left 3-Dots ➔ Pulse VIP',
-    description: 'Exclusive rainbow neon animated profile aura, 24K gold badges, and #1 King & #2 Silver crowns on gaming leaderboards.',
-    howToUse: 'Tap top-left 3-dots 👉 Tap Pulse VIP 👉 Unlock 7-Day Free Trial or Pro Membership.'
-  },
-  {
-    id: 'calls',
-    title: '📞 HD Voice & Video Calling',
-    badge: 'Everyone',
-    badgeColor: '#10b981',
-    location: 'Chat Top Header (Next to Username)',
-    locationArrow: 'Top Header ➔ 📞 Phone & 🎥 Video',
-    description: 'Crystal-clear end-to-end encrypted 1-on-1 audio and video calls with group call invitations.',
-    howToUse: 'Open any friend chat 👉 Tap the 📞 Phone or 🎥 Video icon at top header to ring instantly.'
-  },
-  {
-    id: 'disappearing',
-    title: '⏱️ 24h Auto-Disappearing & View Once',
-    badge: 'Everyone',
-    badgeColor: '#64748b',
-    location: 'Chat Profile Bio / Media Upload',
-    locationArrow: 'Profile ➔ 24h Disappearing Messages',
-    description: 'Set messages to automatically vanish after 24 hours, or send photos that disappear immediately after 1 view.',
-    howToUse: 'Tap user name in chat header 👉 Toggle Disappearing Messages ON. Or tap 1️⃣ when sending photos.'
+    location: 'Profile / Settings ➔ Pulse VIP',
+    locationArrow: 'Menu ➔ Pulse VIP Pro',
+    description: 'Unlock rainbow neon Vibe Auras, #1 King & Silver leaderboard crowns, 4K animated wallpapers, and unlimited daily music listening.',
+    howToUse: 'Open Profile or Settings ➔ Pulse VIP to activate Free Trial or Pro perks.'
   }
 ];
 
@@ -177,7 +167,7 @@ export default function AppFeatureTourModal({ onClose, onOpenPro }) {
                 </span>
               </h3>
               <p style={{ margin: '3px 0 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                Learn where every feature is located in PulseChat
+                Couples &amp; Besties Space — Quick guide to every feature
               </p>
             </div>
           </div>
