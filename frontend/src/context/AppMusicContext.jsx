@@ -125,8 +125,14 @@ export function AppMusicProvider({ children }) {
   const [pickerInitialTab, setPickerInitialTab] = useState('discover');
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
 
-  // Live audio element reference
+  // Live audio element & Official YouTube IFrame references
   const audioRef = useRef(null);
+  const ytIframeRef = useRef(null);
+  const ytActiveIdRef = useRef(null);
+  const ytPlayingRef = useRef(false);
+  const ytProgressTimerRef = useRef(null);
+  const isMutedRef = useRef(isMuted);
+  const volumeRef = useRef(volume);
   const shouldAutoPlayRef = useRef(false);
   const wasPlayingBeforeInterruptionRef = useRef(false);
   const userRef = useRef(user);
@@ -177,9 +183,66 @@ export function AppMusicProvider({ children }) {
     }
   }, [user?.musicNote?.noteText]);
 
-  // Audio element setup and tracking
+  const sendYtCommand = useCallback((func, args = []) => {
+    try {
+      const win = ytIframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+    } catch {}
+  }, []);
+
+  // Listen for YouTube IFrame player state & time updates
   useEffect(() => {
-    if (!currentTrack?.audioUrl) {
+    const handleYtMessage = (event) => {
+      if (!ytActiveIdRef.current) return;
+      if (typeof event.origin === 'string' && !event.origin.includes('youtube')) return;
+      let payload = event.data;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch { return; }
+      }
+      if (!payload || typeof payload !== 'object') return;
+      const info = payload.info || payload;
+      if (typeof info.duration === 'number' && info.duration > 0) {
+        setDuration(Math.floor(info.duration));
+      }
+      if (typeof info.currentTime === 'number' && !isNaN(info.currentTime)) {
+        setProgress(Math.floor(info.currentTime));
+      }
+      if (typeof info.playerState === 'number') {
+        if (info.playerState === 1) {
+          ytPlayingRef.current = true;
+          setIsPlaying(true);
+          setIsDucked(false);
+        } else if (info.playerState === 2) {
+          ytPlayingRef.current = false;
+          setIsPlaying(false);
+        } else if (info.playerState === 0) {
+          ytPlayingRef.current = false;
+          setIsPlaying(false);
+          if (typeof playNextRef.current === 'function') {
+            playNextRef.current(true);
+          }
+        }
+      }
+    };
+    window.addEventListener('message', handleYtMessage);
+    return () => window.removeEventListener('message', handleYtMessage);
+  }, []);
+
+  // Audio element & Official YouTube IFrame setup and tracking
+  useEffect(() => {
+    const ytTrackId = currentTrack?.youtubeId && !isPlayableAudioUrl(currentTrack?.audioUrl)
+      ? currentTrack.youtubeId
+      : null;
+
+    if (ytProgressTimerRef.current) {
+      clearInterval(ytProgressTimerRef.current);
+      ytProgressTimerRef.current = null;
+    }
+
+    if (!currentTrack?.audioUrl && !ytTrackId) {
+      ytActiveIdRef.current = null;
+      ytPlayingRef.current = false;
       if (audioRef.current) {
         try {
           audioRef.current.pause();
@@ -194,35 +257,106 @@ export function AppMusicProvider({ children }) {
       return;
     }
 
-    // Auto-upgrade legacy YouTube embed / 30s preview URLs to full direct MP4 audio stream
-    if (!isPlayableAudioUrl(currentTrack.audioUrl) || currentTrack.isFullSong === false) {
+    // Legal Official YouTube Embed playback path
+    if (ytTrackId) {
+      if (audioRef.current) {
+        try {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+          audioRef.current.src = '';
+        } catch (e) {}
+        audioRef.current = null;
+      }
+      ytActiveIdRef.current = ytTrackId;
+      const trackDur = Number(currentTrack.duration) > 0 ? Number(currentTrack.duration) : 180;
+      setDuration(trackDur);
+      setProgress(0);
+
+      const wantAuto = Boolean(shouldAutoPlayRef.current);
+      shouldAutoPlayRef.current = false;
+      ytPlayingRef.current = wantAuto;
+      setIsPlaying(wantAuto);
+      if (wantAuto) {
+        setTimeout(() => {
+          sendYtCommand('setVolume', [isMutedRef.current ? 0 : Math.round(volumeRef.current * 100)]);
+          sendYtCommand('playVideo');
+        }, 350);
+      }
+
+      ytProgressTimerRef.current = setInterval(() => {
+        if (!ytPlayingRef.current || ytActiveIdRef.current !== ytTrackId) return;
+        setProgress(prev => {
+          const nextSec = prev + 1;
+          if (trackDur > 0 && nextSec >= trackDur) {
+            ytPlayingRef.current = false;
+            setIsPlaying(false);
+            if (typeof playNextRef.current === 'function') {
+              playNextRef.current(true);
+            }
+            return trackDur;
+          }
+          return nextSec;
+        });
+
+        const isUserPro = Boolean(userRef.current?.isPro && (!userRef.current?.proExpiresAt || new Date(userRef.current.proExpiresAt) > new Date()));
+        if (!isUserPro) {
+          const today = new Date().toISOString().slice(0, 10);
+          const bonus = Number(localStorage.getItem(`pulsechat_music_bonus_sec_${today}`)) || 0;
+          const currentListened = (Number(localStorage.getItem(`pulsechat_music_listened_sec_${today}`)) || 0) + 1;
+          localStorage.setItem(`pulsechat_music_listened_sec_${today}`, currentListened);
+          setDailyListenedSec(currentListened);
+          const maxAllowed = 1800 + bonus;
+          if (currentListened >= maxAllowed) {
+            ytPlayingRef.current = false;
+            sendYtCommand('pauseVideo');
+            setIsPlaying(false);
+            setShowMusicLimitModal(true);
+          }
+        }
+      }, 1000);
+
+      return () => {
+        ytActiveIdRef.current = null;
+        ytPlayingRef.current = false;
+        if (ytProgressTimerRef.current) {
+          clearInterval(ytProgressTimerRef.current);
+          ytProgressTimerRef.current = null;
+        }
+      };
+    }
+
+    ytActiveIdRef.current = null;
+    ytPlayingRef.current = false;
+
+    // Resolve legacy non-playable stream if track lacks youtubeId
+    if (!isPlayableAudioUrl(currentTrack.audioUrl)) {
       let cancelled = false;
       upgradeTrackToFullAudio(currentTrack).then(upgraded => {
-        if (!cancelled && upgraded && isPlayableAudioUrl(upgraded.audioUrl) && upgraded.audioUrl !== currentTrack.audioUrl) {
-          const merged = { ...currentTrack, ...upgraded, isFullSong: true };
+        if (!cancelled && upgraded && (isPlayableAudioUrl(upgraded.audioUrl) || upgraded.youtubeId)) {
+          const merged = { ...currentTrack, ...upgraded };
           setCurrentTrack(merged);
           try { localStorage.setItem('pulsechat_app_music', JSON.stringify(merged)); } catch {}
         }
       }).catch(() => {});
-      if (!isPlayableAudioUrl(currentTrack.audioUrl)) {
-        setIsPlaying(false);
-        return;
-      }
+      setIsPlaying(false);
+      return;
     }
 
     if (currentTrack.duration && Number(currentTrack.duration) > 0) {
       setDuration(Number(currentTrack.duration));
     }
 
-    // Spotify-style Audio Disk Cache: Check if already cached in memory or device storage (0ms, 0 byte network)
-    const cachedImmediate = getSyncCachedAudioUrl(currentTrack.audioUrl);
+    // Audio Disk Cache: Check if already cached in memory or device storage
+    const cachedImmediate = currentTrack.audioUrl.startsWith('blob:')
+      ? currentTrack.audioUrl
+      : getSyncCachedAudioUrl(currentTrack.audioUrl);
     const audio = new Audio(cachedImmediate || currentTrack.audioUrl);
     audio.preload = 'metadata';
     audio.volume = isMuted ? 0 : volume;
     audio.loop = false;
 
-    // Async cache check: if not in sync cache, check CacheStorage or cache in background
-    if (!cachedImmediate) {
+    // Async cache check for remote HTTPS audio
+    if (!cachedImmediate && !currentTrack.audioUrl.startsWith('blob:')) {
       getOrCacheAudioBlobUrl(currentTrack.audioUrl).then(blobUrl => {
         if (blobUrl && blobUrl !== currentTrack.audioUrl && audioRef.current === audio && audio.paused) {
           audio.src = blobUrl;
@@ -298,7 +432,7 @@ export function AppMusicProvider({ children }) {
         audio.src = '';
       } catch (e) {}
     };
-  }, [currentTrack?.audioUrl]);
+  }, [currentTrack?.audioUrl, currentTrack?.youtubeId, sendYtCommand]);
 
   // Check if daily listening limit is reached
   const checkDailyLimit = useCallback(() => {
@@ -323,26 +457,38 @@ export function AppMusicProvider({ children }) {
     setBonusListeningSec(newBonus);
     setShowMusicLimitModal(false);
     setTimeout(() => {
-      if (audioRef.current) {
+      if (ytActiveIdRef.current) {
+        ytPlayingRef.current = true;
+        sendYtCommand('playVideo');
+        setIsPlaying(true);
+      } else if (audioRef.current) {
         audioRef.current.play().catch(() => {});
       }
     }, 150);
-  }, []);
+  }, [sendYtCommand]);
 
   // Sync volume & mute
   useEffect(() => {
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
     if (audioRef.current) {
       audioRef.current.volume = isMuted ? 0 : volume;
     }
-  }, [volume, isMuted]);
+    if (ytActiveIdRef.current) {
+      sendYtCommand('setVolume', [isMuted ? 0 : Math.round(volume * 100)]);
+    }
+  }, [volume, isMuted, sendYtCommand]);
 
   // Helper to commit a normalized track to player & start playback
   const commitActiveTrack = useCallback((normalizedTrack, noteText = '') => {
     if (!normalizedTrack) return;
     if (!checkDailyLimit()) return;
 
-    const isSameUrl = Boolean(currentTrack?.audioUrl && currentTrack.audioUrl === normalizedTrack.audioUrl);
-    shouldAutoPlayRef.current = !isSameUrl;
+    const isSameTrack = Boolean(
+      (currentTrack?.audioUrl && normalizedTrack.audioUrl && currentTrack.audioUrl === normalizedTrack.audioUrl) ||
+      (currentTrack?.youtubeId && normalizedTrack.youtubeId && currentTrack.youtubeId === normalizedTrack.youtubeId)
+    );
+    shouldAutoPlayRef.current = !isSameTrack;
 
     setCurrentTrack(normalizedTrack);
     setMusicNoteText(noteText);
@@ -352,11 +498,18 @@ export function AppMusicProvider({ children }) {
       localStorage.setItem('pulsechat_app_music_note_text', noteText);
     } catch {}
 
-    if (isSameUrl && audioRef.current) {
-      audioRef.current.currentTime = 0;
-      audioRef.current.play().catch(e => console.warn('App music replay failed:', e));
+    if (isSameTrack) {
+      if (ytActiveIdRef.current) {
+        ytPlayingRef.current = true;
+        sendYtCommand('seekTo', [0, true]);
+        sendYtCommand('playVideo');
+        setIsPlaying(true);
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch(e => console.warn('App music replay failed:', e));
+      }
     }
-  }, [checkDailyLimit, currentTrack?.audioUrl]);
+  }, [checkDailyLimit, currentTrack?.audioUrl, currentTrack?.youtubeId, sendYtCommand]);
 
   // Play track (optionally loading an entire list into the queue so Next/Prev work immediately)
   const playTrack = useCallback((track, noteText = '', queueTracks = null) => {
@@ -367,7 +520,9 @@ export function AppMusicProvider({ children }) {
     if (Array.isArray(queueTracks) && queueTracks.length > 0) {
       const cleanList = queueTracks.map(normalizeMusicTrack).filter(Boolean);
       const matchIdx = cleanList.findIndex(
-        t => t.trackId === normalized.trackId || t.audioUrl === normalized.audioUrl
+        t => (normalized.trackId && t.trackId === normalized.trackId) ||
+             (normalized.youtubeId && t.youtubeId === normalized.youtubeId) ||
+             (normalized.audioUrl && t.audioUrl === normalized.audioUrl)
       );
       const finalList = matchIdx >= 0 ? cleanList : [normalized, ...cleanList];
       const targetIdx = matchIdx >= 0 ? matchIdx : 0;
@@ -632,22 +787,34 @@ export function AppMusicProvider({ children }) {
 
   const pauseTrack = useCallback(() => {
     wasPlayingBeforeInterruptionRef.current = false;
+    if (ytActiveIdRef.current) {
+      ytPlayingRef.current = false;
+      sendYtCommand('pauseVideo');
+      setIsPlaying(false);
+    }
     if (audioRef.current) {
       audioRef.current.pause();
     }
-  }, []);
+  }, [sendYtCommand]);
 
   const resumeTrack = useCallback(() => {
     if (!checkDailyLimit()) return;
+    if (ytActiveIdRef.current) {
+      ytPlayingRef.current = true;
+      sendYtCommand('playVideo');
+      setIsPlaying(true);
+      setIsDucked(false);
+      return;
+    }
     if (audioRef.current) {
       audioRef.current.play().catch(e => {
         console.warn('App music resume failed:', e);
       });
     }
-  }, [checkDailyLimit]);
+  }, [checkDailyLimit, sendYtCommand]);
 
   const togglePlayPause = useCallback(() => {
-    if (!audioRef.current) return;
+    if (!audioRef.current && !ytActiveIdRef.current) return;
     if (isPlaying) {
       pauseTrack();
     } else {
@@ -656,33 +823,56 @@ export function AppMusicProvider({ children }) {
   }, [isPlaying, pauseTrack, resumeTrack]);
 
   const seek = useCallback((timeInSeconds) => {
-    if (audioRef.current && !isNaN(timeInSeconds)) {
+    if (isNaN(timeInSeconds)) return;
+    if (ytActiveIdRef.current) {
+      sendYtCommand('seekTo', [Math.max(0, Number(timeInSeconds)), true]);
+      setProgress(Math.max(0, Number(timeInSeconds)));
+      return;
+    }
+    if (audioRef.current) {
       audioRef.current.currentTime = timeInSeconds;
       setProgress(timeInSeconds);
     }
-  }, []);
+  }, [sendYtCommand]);
 
   const setVolume = useCallback((newVol) => {
     const clamped = Math.max(0, Math.min(1, newVol));
+    volumeRef.current = clamped;
     setVolumeState(clamped);
     localStorage.setItem('pulsechat_app_music_volume', clamped.toString());
     if (audioRef.current) {
       audioRef.current.volume = isMuted ? 0 : clamped;
     }
-  }, [isMuted]);
+    if (ytActiveIdRef.current) {
+      sendYtCommand('setVolume', [isMuted ? 0 : Math.round(clamped * 100)]);
+    }
+  }, [isMuted, sendYtCommand]);
 
   const toggleMute = useCallback(() => {
     setIsMuted(prev => {
       const next = !prev;
+      isMutedRef.current = next;
       localStorage.setItem('pulsechat_app_music_muted', String(next));
       if (audioRef.current) {
         audioRef.current.volume = next ? 0 : volume;
       }
+      if (ytActiveIdRef.current) {
+        sendYtCommand('setVolume', [next ? 0 : Math.round(volume * 100)]);
+      }
       return next;
     });
-  }, [volume]);
+  }, [volume, sendYtCommand]);
 
   const clearTrack = useCallback(() => {
+    if (ytProgressTimerRef.current) {
+      clearInterval(ytProgressTimerRef.current);
+      ytProgressTimerRef.current = null;
+    }
+    if (ytActiveIdRef.current) {
+      ytPlayingRef.current = false;
+      ytActiveIdRef.current = null;
+      sendYtCommand('stopVideo');
+    }
     if (audioRef.current) {
       try {
         audioRef.current.pause();
@@ -699,7 +889,7 @@ export function AppMusicProvider({ children }) {
     wasPlayingBeforeInterruptionRef.current = false;
     localStorage.removeItem('pulsechat_app_music');
     localStorage.removeItem('pulsechat_app_music_note_text');
-  }, []);
+  }, [sendYtCommand]);
 
   // Lock-screen & system MediaSession controls when App Music is active
   useEffect(() => {
@@ -837,7 +1027,13 @@ export function AppMusicProvider({ children }) {
 
       if (isChatPlaying) {
         // Chat music started playing
-        if (audioRef.current && !audioRef.current.paused) {
+        if (ytActiveIdRef.current && ytPlayingRef.current) {
+          wasPlayingBeforeInterruptionRef.current = true;
+          ytPlayingRef.current = false;
+          sendYtCommand('pauseVideo');
+          setIsPlaying(false);
+          setIsDucked(true);
+        } else if (audioRef.current && !audioRef.current.paused) {
           wasPlayingBeforeInterruptionRef.current = true;
           audioRef.current.pause();
           setIsDucked(true);
@@ -847,7 +1043,11 @@ export function AppMusicProvider({ children }) {
         if (wasPlayingBeforeInterruptionRef.current) {
           wasPlayingBeforeInterruptionRef.current = false;
           setIsDucked(false);
-          if (audioRef.current) {
+          if (ytActiveIdRef.current) {
+            ytPlayingRef.current = true;
+            sendYtCommand('playVideo');
+            setIsPlaying(true);
+          } else if (audioRef.current) {
             audioRef.current.play().catch(err => {
               console.warn('Auto-resuming app music after chat:', err);
             });
@@ -1004,10 +1204,42 @@ export function AppMusicProvider({ children }) {
     dailyListenedSec
   }), [progress, duration, dailyListenedSec]);
 
+  const activeYtId = currentTrack?.youtubeId && !isPlayableAudioUrl(currentTrack?.audioUrl)
+    ? currentTrack.youtubeId
+    : null;
+
   return (
     <AppMusicContext.Provider value={stableValue}>
       <AppMusicProgressContext.Provider value={progressValue}>
         {children}
+        {activeYtId && (
+          <iframe
+            key={activeYtId}
+            ref={ytIframeRef}
+            title={currentTrack?.songTitle || 'Pulse Music Official Player'}
+            src={`https://www.youtube-nocookie.com/embed/${activeYtId}?enablejsapi=1&playsinline=1&autoplay=${isPlaying ? 1 : 0}&controls=0&rel=0`}
+            allow="autoplay; encrypted-media"
+            onLoad={() => {
+              try {
+                ytIframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
+                sendYtCommand('setVolume', [isMutedRef.current ? 0 : Math.round(volumeRef.current * 100)]);
+                if (ytPlayingRef.current) {
+                  sendYtCommand('playVideo');
+                }
+              } catch {}
+            }}
+            style={{
+              position: 'fixed',
+              left: '-9999px',
+              bottom: '0',
+              width: '2px',
+              height: '2px',
+              opacity: 0.01,
+              pointerEvents: 'none',
+              border: 'none'
+            }}
+          />
+        )}
         {showMusicLimitModal && (
           <SparksFeaturePromptModal
             isOpen={showMusicLimitModal}

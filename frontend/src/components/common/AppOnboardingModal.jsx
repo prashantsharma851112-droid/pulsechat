@@ -6,13 +6,13 @@ const ONBOARDING_STEPS = [
   {
     step: 1,
     title: 'Welcome to PulseChat ⚡',
-    subtitle: 'Fast, Fun & Private Messaging',
+    subtitle: 'A Private Space for Couples & Besties',
     icon: Sparkles,
-    iconBg: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
+    iconBg: 'linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%)',
     iconColor: '#fff',
-    location: '📱 Main Dashboard',
-    description: 'Connect instantly with friends, customize your chat space, listen to background music, share 24h vibe stories, and play mini-games.',
-    tip: 'Take this quick tour to learn where to find all your favorite features!'
+    location: '🎬 Movies · 🎵 Music · 💬 Private Chat',
+    description: 'Watch movies together in real-time Watch Party, vibe to music, play co-op mini-games, share 24h stories, and chat privately.',
+    tip: 'Invite your partner or bestie in 1 tap—they can even join Watch Party & Games as a Guest right in their browser!'
   },
   {
     step: 2,
@@ -65,8 +65,8 @@ const ONBOARDING_STEPS = [
     icon: Rocket,
     iconBg: 'linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)',
     iconColor: '#fff',
-    location: '📍 Sidebar Header > Controller Icon',
-    description: 'Play addicting games like Arrow Puzzle and Speed Tapper. Rank at the top of the community leaderboard to earn real crowns on your profile!',
+    location: '📍 Watch Party & Games Tab',
+    description: 'Watch movies together with live reactions, or compete in Pulse Runner 3D, Gem Rush Pop, and Arrow Puzzle to earn profile crowns!',
     tip: 'Reaching #1 on the leaderboard unlocks the Golden Crown badge across all your chats!'
   },
   {

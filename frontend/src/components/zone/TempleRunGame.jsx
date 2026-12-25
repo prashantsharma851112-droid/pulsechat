@@ -2504,7 +2504,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
 
     if (onScoreUpdate) {
       const levelEarned = Math.max(1, Math.floor(g.distance / 120));
-      onScoreUpdate('Temple Run 3D', finalScore, levelEarned, {
+      onScoreUpdate('Pulse Runner 3D', finalScore, levelEarned, {
         bestDistance: g.distance,
         totalCoins: g.coins
       });
@@ -2898,7 +2898,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
             WebkitTextFillColor: 'transparent',
             letterSpacing: '2px'
           }}>
-            TEMPLE RUN
+            PULSE RUNNER 3D
           </h1>
           <p style={{ color: '#fed7aa', fontSize: '0.92rem', margin: '0 0 20px 0', maxWidth: '380px', fontWeight: 600 }}>
             Swipe with your finger to Jump, Slide & Turn across the floating sky temple!

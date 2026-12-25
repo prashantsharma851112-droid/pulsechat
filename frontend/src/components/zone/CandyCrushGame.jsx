@@ -1182,12 +1182,12 @@ const CandyCrushGame = React.memo(function CandyCrushGame({ onScoreUpdate, onBac
       setGameState('won');
       soundEngine.playWinFanfare();
       if (onScoreUpdate) {
-        onScoreUpdate('Candy Crush Saga', score, level);
+        onScoreUpdate('Gem Rush Pop', score, level);
       }
     } else if (movesLeft <= 0) {
       setGameState('gameover');
       if (onScoreUpdate) {
-        onScoreUpdate('Candy Crush Saga', score, level);
+        onScoreUpdate('Gem Rush Pop', score, level);
       }
     }
   }, [score, movesLeft, isProcessing, gameState, level, levelConfig.targetScore, onScoreUpdate]);
@@ -1426,7 +1426,7 @@ const CandyCrushGame = React.memo(function CandyCrushGame({ onScoreUpdate, onBac
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontWeight: 900, fontSize: '1.1rem', color: '#fff' }}>Candy Crush</span>
+              <span style={{ fontWeight: 900, fontSize: '1.1rem', color: '#fff' }}>Gem Rush Pop</span>
               <span style={{ fontSize: '0.65rem', background: '#ec4899', color: '#fff', padding: '2px 8px', borderRadius: '10px', fontWeight: 800 }}>
                 LVL {level}
               </span>

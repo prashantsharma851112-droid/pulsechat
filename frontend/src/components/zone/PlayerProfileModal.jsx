@@ -394,10 +394,10 @@ export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
             </div>
 
             <div className="player-profile-records-grid grid grid-cols-2">
-              {/* Temple Run 3D */}
+              {/* Pulse Runner 3D */}
               <div className="player-profile-record-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '4px' }}>
-                  <span>🗿 Temple Run 3D</span>
+                  <span>🗿 Pulse Runner 3D</span>
                   {profile.gameStats?.temple?.gamesPlayed ? (
                     <span style={{ fontSize: '0.64rem', color: '#10b981', background: 'rgba(16, 185, 129, 0.1)', padding: '1px 6px', borderRadius: '6px' }}>
                       {profile.gameStats.temple.gamesPlayed} runs
@@ -442,10 +442,10 @@ export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
                 </div>
               </div>
 
-              {/* Candy Crush */}
+              {/* Gem Rush Pop */}
               <div className="player-profile-record-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '4px' }}>
-                  <span>🍬 Candy Crush</span>
+                  <span>💎 Gem Rush Pop</span>
                   {profile.gameStats?.candy?.gamesPlayed ? (
                     <span style={{ fontSize: '0.64rem', color: '#f472b6', background: 'rgba(244, 114, 182, 0.1)', padding: '1px 6px', borderRadius: '6px' }}>
                       {profile.gameStats.candy.gamesPlayed} plays

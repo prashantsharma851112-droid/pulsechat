@@ -892,6 +892,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
   const [showPulseZone, setShowPulseZone] = useState(false);
   const [showWatchPartyModal, setShowWatchPartyModal] = useState(false);
   const [watchPartyInitialUrl, setWatchPartyInitialUrl] = useState('');
+  const [watchPartyInitialRoom, setWatchPartyInitialRoom] = useState('');
   const [showSparksWallet, setShowSparksWallet] = useState(false);
   const [showVibeSelector, setShowVibeSelector] = useState(false);
   const [showTopMenu, setShowTopMenu] = useState(false);
@@ -1765,29 +1766,36 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     return () => window.removeEventListener('pulsechat_open_tab', handleOpenTab);
   }, []);
 
-  // Open Watch Party directly from PWA Shortcut (?openWatch=1) or Web Share Target (?shareUrl=...) when no chat is active
+  // Open Watch Party directly from PWA Shortcut (?openWatch=1), Invite (?watchRoom=...), or Web Share Target (?shareUrl=...) when no chat is active
   useEffect(() => {
-    const consumePendingWatch = (url = '') => {
+    const consumePendingWatch = (url = '', roomCode = '') => {
       if (window.__pulsechat_active_chat) return;
       if (url) setWatchPartyInitialUrl(url);
+      if (roomCode) setWatchPartyInitialRoom(roomCode);
       setShowWatchPartyModal(true);
     };
 
-    if (window.__pendingWatchPartyUrl) {
+    if (window.__pendingWatchRoomCode) {
+      const pendingRoom = window.__pendingWatchRoomCode;
+      window.__pendingWatchRoomCode = '';
+      consumePendingWatch('', pendingRoom);
+    } else if (window.__pendingWatchPartyUrl) {
       const pendingUrl = window.__pendingWatchPartyUrl;
       window.__pendingWatchPartyUrl = '';
-      consumePendingWatch(pendingUrl);
+      consumePendingWatch(pendingUrl, '');
     } else if (window.__pendingWatchPartyShortcut) {
       window.__pendingWatchPartyShortcut = false;
-      consumePendingWatch('');
+      consumePendingWatch('', '');
     }
 
     const handleOpenWatch = (e) => {
       if (window.__pulsechat_active_chat) return;
       const incomingUrl = e.detail?.url || '';
+      const incomingRoom = e.detail?.roomId || '';
+      window.__pendingWatchRoomCode = '';
       window.__pendingWatchPartyUrl = '';
       window.__pendingWatchPartyShortcut = false;
-      consumePendingWatch(incomingUrl);
+      consumePendingWatch(incomingUrl, incomingRoom);
     };
     window.addEventListener('pulsechat_open_watch_party', handleOpenWatch);
     return () => window.removeEventListener('pulsechat_open_watch_party', handleOpenWatch);
@@ -5059,7 +5067,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                   type="button"
                   onClick={() => {
                     const shareUrl = `${window.location.origin}/u/${encodeURIComponent(user?.username || 'pulse')}`;
-                    const text = `Join me on PulseChat (E2EE private chats, AR Snaps & 3D Couple Island)! Add me @${user?.username || 'pulse'}: ${shareUrl}`;
+                    const text = `Join my private space on PulseChat — Watch movies together, vibe to music & chat privately! @${user?.username || 'pulse'}: ${shareUrl}`;
                     if (navigator.share) {
                       navigator.share({ title: 'Join me on PulseChat', text, url: shareUrl }).catch(() => {});
                     } else {
@@ -5684,10 +5692,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           >
             <WatchPartyModal
               isOpen={true}
+              roomId={watchPartyInitialRoom || undefined}
               initialUrl={watchPartyInitialUrl}
               onClose={() => {
                 setShowWatchPartyModal(false);
                 setWatchPartyInitialUrl('');
+                setWatchPartyInitialRoom('');
               }}
             />
           </React.Suspense>

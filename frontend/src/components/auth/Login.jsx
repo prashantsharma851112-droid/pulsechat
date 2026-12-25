@@ -700,11 +700,11 @@ export default function Login({ switchToRegister }) {
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.45rem' }}>
                 <AppLogo size={46} />
               </div>
-              <h2 style={{ fontSize: '1.45rem', fontWeight: 700, margin: '0 0 0.2rem 0', color: 'var(--text-main)', letterSpacing: '-0.3px' }}>
-                Welcome to PulseChat
+              <h2 style={{ fontSize: '1.42rem', fontWeight: 800, margin: '0 0 0.25rem 0', color: 'var(--text-main)', letterSpacing: '-0.3px' }}>
+                PulseChat ⚡
               </h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0 }}>
-                Sign in with Google or Email
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem', margin: '0 auto', maxWidth: '300px', lineHeight: 1.38 }}>
+                A Private Space for Couples & Besties — Watch Movies Together, Vibe to Music & Chat Privately.
               </p>
             </div>
 

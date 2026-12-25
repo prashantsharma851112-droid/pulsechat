@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import { useAppMusic } from '../../context/AppMusicContext';
 import { useBackHandler } from '../../utils/backNavigation';
-import { PRESET_MUSIC_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions } from '../../utils/musicApi';
+import {
+  PRESET_MUSIC_CATEGORIES,
+  searchMusicCatalog,
+  fetchMusicSuggestions,
+  createLocalAudioTrack,
+  getTrackBadgeLabel
+} from '../../utils/musicApi';
 
 const DEFAULT_ARTWORK = 'https://api.dicebear.com/7.x/shapes/png?seed=pulsemusic';
 
@@ -80,6 +86,23 @@ export default function SpotifyMusicModal() {
   const suggestAbortRef = useRef(null);
   const skipNextQueryEffectRef = useRef(false);
   const toastTimerRef = useRef(null);
+  const localAudioInputRef = useRef(null);
+
+  const handlePickLocalAudio = async (e) => {
+    const file = e?.target?.files?.[0];
+    if (e?.target) e.target.value = '';
+    if (!file) return;
+    try {
+      const localTrack = await createLocalAudioTrack(file);
+      if (localTrack) {
+        setSongs(prev => [localTrack, ...prev.filter(s => s.trackId !== localTrack.trackId)]);
+        playTrack(localTrack, '', [localTrack, ...songs]);
+        showToast(`Playing "${localTrack.songTitle}"`);
+      }
+    } catch {
+      showToast('Could not read audio file');
+    }
+  };
 
   useBackHandler(() => {
     if (trackForPlaylistPicker) {
@@ -326,9 +349,20 @@ export default function SpotifyMusicModal() {
               </span>
               {song.duration > 0 && (
                 <span style={{ opacity: 0.75, flexShrink: 0 }}>
-                  · {song.isFullSong === false ? '30s Preview' : formatDuration(song.duration)}
+                  · {formatDuration(song.duration)}
                 </span>
               )}
+              <span style={{
+                flexShrink: 0,
+                fontSize: '0.62rem',
+                fontWeight: 800,
+                padding: '1px 5px',
+                borderRadius: '5px',
+                background: song.isFullSong === false ? 'rgba(245, 158, 11, 0.16)' : 'rgba(29, 185, 84, 0.15)',
+                color: song.isFullSong === false ? '#fbbf24' : '#4ade80'
+              }}>
+                {getTrackBadgeLabel(song)}
+              </span>
             </div>
           </div>
         </div>
@@ -721,8 +755,32 @@ export default function SpotifyMusicModal() {
                 )}
               </div>
 
-              {/* Genre Chips */}
+              {/* Genre Chips + Local Phone MP3 Picker */}
               <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px', scrollbarWidth: 'none', flexShrink: 0 }}>
+                <input
+                  ref={localAudioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  style={{ display: 'none' }}
+                  onChange={handlePickLocalAudio}
+                />
+                <button
+                  type="button"
+                  onClick={() => localAudioInputRef.current?.click()}
+                  style={{
+                    whiteSpace: 'nowrap',
+                    padding: '6px 12px',
+                    borderRadius: '999px',
+                    border: '1px solid rgba(56, 189, 248, 0.45)',
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    color: '#7dd3fc',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  📱 Phone MP3
+                </button>
                 {PRESET_MUSIC_CATEGORIES.map(cat => {
                   const active = query === cat.query;
                   return (

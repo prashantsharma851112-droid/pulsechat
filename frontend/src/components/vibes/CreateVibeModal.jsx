@@ -986,6 +986,27 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       return;
     }
 
+    let finalSongAudioUrl = selectedSong ? (selectedSong.audioUrl || '') : '';
+    if (selectedSong && (selectedSong.rawAudioFile || finalSongAudioUrl.startsWith('blob:'))) {
+      try {
+        const audioCandidate = selectedSong.rawAudioFile || finalSongAudioUrl;
+        const uploadedAudioUrl = await uploadMediaDirect(audioCandidate, 'pulsechat_vibes_audio', token, true);
+        if (uploadedAudioUrl && (uploadedAudioUrl.startsWith('http://') || uploadedAudioUrl.startsWith('https://'))) {
+          finalSongAudioUrl = uploadedAudioUrl;
+        } else {
+          finalSongAudioUrl = '';
+        }
+      } catch (audioUpErr) {
+        console.warn('Story audio upload error:', audioUpErr);
+        finalSongAudioUrl = '';
+      }
+      if (!finalSongAudioUrl) {
+        setError('Music file upload failed. Please try again or pick a built-in track.');
+        setSubmitting(false);
+        return;
+      }
+    }
+
     const calculatedMediaType = isVideo ? 'video' : 'image';
     const vibeId = 'vibe_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
 
@@ -1004,7 +1025,7 @@ export default function CreateVibeModal({ onClose, onCreated }) {
       songTitle: selectedSong ? selectedSong.songTitle : '',
       artistName: selectedSong ? selectedSong.artistName : '',
       albumArt: selectedSong ? selectedSong.albumArt : '',
-      audioUrl: selectedSong ? selectedSong.audioUrl : '',
+      audioUrl: finalSongAudioUrl,
       youtubeId: selectedSong ? selectedSong.youtubeId : '',
       songStartTime: selectedSong ? (songStartTime || 0) : 0,
       storyDuration: Number(storyDuration) || 15,

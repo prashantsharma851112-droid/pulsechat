@@ -29,12 +29,21 @@ export function isDirectFullTrack(song) {
   return Boolean(song && isPlayableAudioUrl(song.audioUrl) && song.isFullSong !== false);
 }
 
+export function getTrackBadgeLabel(song) {
+  if (!song) return '';
+  if (song.sourceType === 'local' || String(song.trackId || '').startsWith('local_')) return '📱 Phone Audio';
+  if (song.youtubeId || !isPlayableAudioUrl(song.audioUrl)) return '▶ YouTube Full';
+  if (song.isFullSong === false || song.sourceType === 'preview') return '30s Preview';
+  if (song.sourceType === 'licensed' || String(song.trackId || '').startsWith('audius_')) return '⚡ Full Open Audio';
+  return '⚡ Full Track';
+}
+
 export function normalizeMusicTrack(song) {
   if (!song || typeof song !== 'object') return null;
   const audioUrl = String(song.audioUrl || '').trim();
-  if (!audioUrl) return null;
+  if (!audioUrl && !song.youtubeId) return null;
   const artworkUrl = song.artworkUrl || song.albumArt || '';
-  const trackId = song.trackId || song.id || `track_${audioUrl}`;
+  const trackId = song.trackId || song.id || `track_${audioUrl || song.youtubeId}`;
   return {
     trackId: String(trackId),
     songTitle: decodeHtmlText(song.songTitle || song.name || song.title || 'Unknown Track'),
@@ -45,7 +54,43 @@ export function normalizeMusicTrack(song) {
     duration: Number(song.duration) || 0,
     fullDuration: Number(song.fullDuration) || Number(song.duration) || 0,
     youtubeId: song.youtubeId || null,
-    isFullSong: song.isFullSong !== false
+    isFullSong: song.isFullSong !== false,
+    sourceType: song.sourceType || (song.youtubeId && !isPlayableAudioUrl(audioUrl) ? 'youtube' : (song.isFullSong === false ? 'preview' : 'licensed')),
+    rawAudioFile: song.rawAudioFile || null
+  };
+}
+
+export async function createLocalAudioTrack(file) {
+  if (!file) return null;
+  const objectUrl = URL.createObjectURL(file);
+  const cleanName = String(file.name || 'Phone Track').replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  let durationSec = 180;
+  try {
+    durationSec = await new Promise((resolve) => {
+      const probe = new Audio();
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => {
+        const d = probe.duration && isFinite(probe.duration) ? Math.round(probe.duration) : 180;
+        resolve(d > 0 ? d : 180);
+      };
+      probe.onerror = () => resolve(180);
+      probe.src = objectUrl;
+      setTimeout(() => resolve(180), 2500);
+    });
+  } catch {}
+  return {
+    trackId: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    songTitle: cleanName || 'My Phone Song',
+    artistName: 'Phone Audio',
+    artworkUrl: '',
+    albumArt: '',
+    audioUrl: objectUrl,
+    duration: durationSec,
+    fullDuration: durationSec,
+    youtubeId: null,
+    isFullSong: true,
+    sourceType: 'local',
+    rawAudioFile: file
   };
 }
 
@@ -58,50 +103,29 @@ function getAuthHeaders() {
   }
 }
 
-function pickBestArtwork(images) {
-  if (typeof images === 'string') return images.replace(/^http:\/\//i, 'https://').replace(/-\d+x\d+\.(jpg|jpeg|png|webp)/i, '-500x500.$1');
-  if (!Array.isArray(images) || images.length === 0) return '';
-  const best = images.find(i => i.quality === '500x500') || images[images.length - 1];
-  return String(best?.url || best?.link || '').replace(/^http:\/\//i, 'https://');
-}
-
-function pickBestDownloadAudio(downloadUrl) {
-  if (typeof downloadUrl === 'string') return downloadUrl.replace(/^http:\/\//i, 'https://');
-  if (!Array.isArray(downloadUrl) || downloadUrl.length === 0) return '';
-  const best =
-    downloadUrl.find(d => d.quality === '320kbps') ||
-    downloadUrl.find(d => d.quality === '160kbps') ||
-    downloadUrl.find(d => d.quality === '96kbps') ||
-    downloadUrl[downloadUrl.length - 1];
-  return String(best?.url || best?.link || '').replace(/^http:\/\//i, 'https://');
-}
-
-async function searchSaavnSumitDirect(q, limit = 15, signal) {
+async function searchAudiusDirect(q, limit = 8, signal) {
   try {
     const res = await fetch(
-      `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(q)}&limit=${limit}`,
+      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=PulseChat&limit=${limit}`,
       { signal }
     );
     if (!res.ok) return [];
     const json = await res.json();
-    const list = Array.isArray(json?.data?.results) ? json.data.results : [];
+    const list = Array.isArray(json?.data) ? json.data : [];
     return list
-      .map(song => {
-        const audioUrl = pickBestDownloadAudio(song.downloadUrl);
-        if (!audioUrl) return null;
-        const primaryArtists = Array.isArray(song?.artists?.primary) && song.artists.primary.length > 0
-          ? song.artists.primary.map(a => decodeHtmlText(a.name)).filter(Boolean).join(', ')
-          : 'PulseChat Music';
-        const art = pickBestArtwork(song.image);
+      .filter(t => t && t.id && t.title)
+      .map(t => {
+        const art = t.artwork?.['480x480'] || t.artwork?.['1000x1000'] || t.artwork?.['150x150'] || '';
         return normalizeMusicTrack({
-          trackId: `saavn_${song.id || Math.random().toString(36).slice(2, 8)}`,
-          songTitle: song.name || song.title || 'Unknown Track',
-          artistName: primaryArtists,
-          artworkUrl: art,
-          albumArt: art,
-          audioUrl,
-          duration: Number(song.duration) || 240,
-          isFullSong: true
+          trackId: `audius_${t.id}`,
+          songTitle: t.title,
+          artistName: t.user?.name || t.user?.handle || 'Independent Artist',
+          artworkUrl: String(art).replace(/^http:\/\//i, 'https://'),
+          albumArt: String(art).replace(/^http:\/\//i, 'https://'),
+          audioUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(t.id)}/stream?app_name=PulseChat`,
+          duration: Number(t.duration) || 180,
+          isFullSong: true,
+          sourceType: 'licensed'
         });
       })
       .filter(Boolean);
@@ -111,49 +135,7 @@ async function searchSaavnSumitDirect(q, limit = 15, signal) {
   }
 }
 
-async function suggestSaavnSumitDirect(q, signal) {
-  try {
-    const res = await fetch(
-      `https://saavn.sumit.co/api/search?query=${encodeURIComponent(q)}`,
-      { signal }
-    );
-    if (!res.ok) return [];
-    const json = await res.json();
-    const data = json?.data || {};
-    const suggestions = [];
-    const seen = new Set();
-    const pushItem = (rawTitle, rawSub, images, type = 'song') => {
-      const title = decodeHtmlText(rawTitle);
-      const subtitle = decodeHtmlText(rawSub);
-      if (!title) return;
-      const k = title.toLowerCase();
-      if (seen.has(k)) return;
-      seen.add(k);
-      suggestions.push({
-        title,
-        subtitle: subtitle || (type === 'artist' ? 'Artist' : 'Song'),
-        image: pickBestArtwork(images),
-        type,
-        query: title
-      });
-    };
-    if (Array.isArray(data?.songs?.results)) {
-      data.songs.results.forEach(s => pushItem(s.title || s.name, s.primaryArtists || s.singers || s.description, s.image, 'song'));
-    }
-    if (Array.isArray(data?.topQuery?.results)) {
-      data.topQuery.results.forEach(t => pushItem(t.title || t.name, t.primaryArtists || t.description, t.image, t.type || 'song'));
-    }
-    if (Array.isArray(data?.artists?.results)) {
-      data.artists.results.forEach(a => pushItem(a.title || a.name, 'Artist', a.image, 'artist'));
-    }
-    return suggestions.slice(0, 8);
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err;
-    return [];
-  }
-}
-
-async function searchItunesFallback(q, limit = 12, signal) {
+async function searchItunesFallback(q, limit = 10, signal) {
   try {
     const r = await fetch(
       `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=${limit}`,
@@ -174,7 +156,8 @@ async function searchItunesFallback(q, limit = 12, signal) {
           audioUrl: item.previewUrl,
           duration: 30,
           fullDuration: item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 30,
-          isFullSong: false
+          isFullSong: false,
+          sourceType: 'preview'
         })
       )
       .filter(Boolean);
@@ -189,7 +172,6 @@ export async function searchMusicCatalog(searchTerm, { signal } = {}) {
   if (!q) return [];
 
   const authHeader = getAuthHeaders();
-  let backendFallback = [];
 
   try {
     const res = await fetch(
@@ -200,22 +182,19 @@ export async function searchMusicCatalog(searchTerm, { signal } = {}) {
       const items = await res.json();
       if (Array.isArray(items) && items.length > 0) {
         const normalized = items.map(normalizeMusicTrack).filter(Boolean);
-        const fullOnly = normalized.filter(isDirectFullTrack);
-        if (fullOnly.length > 0) return fullOnly;
-        backendFallback = normalized;
+        if (normalized.length > 0) return normalized;
       }
     }
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
   }
 
-  // CORS-safe full-song fallback when backend returned empty, YouTube-only embeds, or 30s previews
-  const sumitTracks = await searchSaavnSumitDirect(q, 15, signal);
-  if (sumitTracks.length > 0) return sumitTracks;
-
-  if (backendFallback.length > 0) return backendFallback;
-
-  return searchItunesFallback(q, 12, signal);
+  // Fallback to legal client-side open audio & official iTunes previews
+  const [audius, itunes] = await Promise.all([
+    searchAudiusDirect(q, 8, signal),
+    searchItunesFallback(q, 8, signal)
+  ]);
+  return [...audius, ...itunes];
 }
 
 export async function upgradeTrackToFullAudio(track, { signal } = {}) {
@@ -223,7 +202,7 @@ export async function upgradeTrackToFullAudio(track, { signal } = {}) {
   if (isDirectFullTrack(track)) return normalizeMusicTrack(track);
   const q = `${track.songTitle} ${track.artistName || ''}`.trim();
   const candidates = await searchMusicCatalog(q, { signal });
-  return candidates.find(isDirectFullTrack) || candidates[0] || null;
+  return candidates.find(t => t.youtubeId || isDirectFullTrack(t)) || candidates[0] || null;
 }
 
 export async function fetchMusicSuggestions(searchTerm, { signal } = {}) {
@@ -246,9 +225,6 @@ export async function fetchMusicSuggestions(searchTerm, { signal } = {}) {
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
   }
-
-  const sumitSuggestions = await suggestSaavnSumitDirect(q, signal);
-  if (sumitSuggestions.length > 0) return sumitSuggestions;
 
   const itunes = await searchItunesFallback(q, 6, signal);
   const seen = new Set();

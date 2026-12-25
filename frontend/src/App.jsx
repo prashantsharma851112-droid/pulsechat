@@ -125,15 +125,23 @@ class ErrorBoundary extends React.Component {
 }
 
 export default function App() {
-  const { user, token, loading, login, updateUserProfile } = useContext(AuthContext);
+  const { user, token, loading, login, logout, updateUserProfile } = useContext(AuthContext);
   const [guestNickname, setGuestNickname] = useState('');
   const [guestLoading, setGuestLoading] = useState(false);
   const [guestError, setGuestError] = useState('');
-  const pendingInviteRoom = (() => {
-    if (typeof window === 'undefined') return '';
+  const [showAuthForInvite, setShowAuthForInvite] = useState(false);
+  const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
+  const pendingInviteInfo = (() => {
+    if (typeof window === 'undefined') return { code: '', isWatch: false };
     const p = new URLSearchParams(window.location.search);
-    return (p.get('coupleRoom') || p.get('watchRoom') || p.get('joinGame') || p.get('room') || '').trim().toUpperCase();
+    const w = (p.get('watchRoom') || '').trim().toUpperCase();
+    const c = (p.get('coupleRoom') || p.get('joinGame') || p.get('room') || '').trim().toUpperCase();
+    if (w) return { code: w, isWatch: true };
+    if (c) return { code: c, isWatch: /^(WATCH|CHAT_)/i.test(c) };
+    return { code: '', isWatch: false };
   })();
+  const pendingInviteRoom = pendingInviteInfo.code;
+  const isWatchInvite = pendingInviteInfo.isWatch;
   const { socket, lastNotification } = useContext(SocketContext);
   const [isRegisterView, setIsRegisterView] = useState(true);
   const [activeChat, setActiveChat] = useState(null);
@@ -258,9 +266,9 @@ export default function App() {
     }
   }, [user?.id]);
 
-  // Auto-trigger feature walkthrough tour for new users (Strictly FIRST TIME ONLY)
+  // Auto-trigger feature walkthrough tour for new users (Strictly FIRST TIME ONLY, skip for instant Guest invites)
   useEffect(() => {
-    if (user?.id) {
+    if (user?.id && !user?.isGuest) {
       const isCompleted = localStorage.getItem(`pulsechat_onboarding_${user.id}`) === 'true' ||
                           localStorage.getItem(`pulsechat_feature_tour_completed_${user.id}`) === 'true' ||
                           localStorage.getItem('pulsechat_onboarding_completed') === 'true';
@@ -281,9 +289,9 @@ export default function App() {
     return () => window.removeEventListener('pulsechat_open_onboarding', handleOpenOnboarding);
   }, []);
 
-  // WhatsApp-Style Post-Login Chat Restore Prompt (For new device login or fresh app install)
+  // WhatsApp-Style Post-Login Chat Restore Prompt (For new device login or fresh app install, skip for Guests)
   useEffect(() => {
-    if (user?.id) {
+    if (user?.id && !user?.isGuest) {
       const isDismissed = localStorage.getItem(`pulse_restore_prompt_dismissed_${user.id}`) === 'true';
       if (!isDismissed) {
         let active = true;
@@ -600,7 +608,8 @@ export default function App() {
     const openChat = urlParams.get('openChat');
     const senderId = urlParams.get('senderId');
     const isGroup = urlParams.get('isGroup') === '1' || urlParams.get('isGroup') === 'true';
-    const coupleRoom = urlParams.get('coupleRoom') || urlParams.get('watchRoom') || urlParams.get('joinGame') || urlParams.get('room');
+    const watchRoomParam = urlParams.get('watchRoom');
+    const coupleRoom = urlParams.get('coupleRoom') || urlParams.get('joinGame') || urlParams.get('room');
     const openWatch = urlParams.get('openWatch') === '1' || urlParams.get('openWatch') === 'true';
     const tabParam = urlParams.get('tab');
     const rawShareUrl = urlParams.get('shareUrl') || '';
@@ -609,7 +618,15 @@ export default function App() {
     const combinedShare = `${rawShareUrl} ${rawShareText}`.trim();
     const extractedShareUrl = (combinedShare.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i)?.[0] || '').trim();
 
-    if (coupleRoom) {
+    if (watchRoomParam || (coupleRoom && /^(WATCH|CHAT_)/i.test(coupleRoom.trim()))) {
+      const cleanWatchCode = (watchRoomParam || coupleRoom).trim().toUpperCase();
+      window.__pendingWatchRoomCode = cleanWatchCode;
+      window.history.replaceState({}, document.title, window.location.pathname);
+      primeBackHistory('watch_party_invite');
+      window.dispatchEvent(new CustomEvent('pulsechat_open_watch_party', {
+        detail: { roomId: cleanWatchCode }
+      }));
+    } else if (coupleRoom) {
       window.__pendingCoupleRoomCode = coupleRoom.trim().toUpperCase();
       window.history.replaceState({}, document.title, window.location.pathname);
       window.dispatchEvent(new CustomEvent('pulsechat_open_couple_room', {
@@ -1070,73 +1087,104 @@ export default function App() {
     return (
       <ErrorBoundary>
         <React.Suspense fallback={<div style={{ height: '100dvh', background: '#0a0d14' }} />}>
-          {pendingInviteRoom && (
+          {pendingInviteRoom && !showAuthForInvite ? (
             <div style={{
-              position: 'fixed',
-              top: '12px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 9999,
-              width: 'min(430px, calc(100vw - 24px))',
-              background: 'linear-gradient(135deg, rgba(17,24,39,0.96), rgba(30,27,75,0.96))',
-              border: '1px solid rgba(236,72,153,0.45)',
-              borderRadius: '18px',
-              padding: '12px 14px',
-              boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
-              backdropFilter: 'blur(12px)'
+              minHeight: '100dvh',
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              background: 'radial-gradient(circle at top, #1e1b4b 0%, #090d16 65%)',
+              boxSizing: 'border-box'
             }}>
-              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#fff', marginBottom: '4px' }}>
-                ⚡ Invited to Room <span style={{ color: '#f472b6' }}>{pendingInviteRoom}</span>
-              </div>
-              <div style={{ fontSize: '0.74rem', color: 'rgba(255,255,255,0.75)', marginBottom: '8px' }}>
-                Jump right in as a Guest without email OTP — you can claim your handle anytime!
-              </div>
-              <form onSubmit={handleGuestRoomJoin} style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={guestNickname}
-                  onChange={(e) => setGuestNickname(e.target.value)}
-                  placeholder="Your nickname (optional)"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    padding: '8px 10px',
-                    borderRadius: '10px',
-                    border: '1px solid rgba(255,255,255,0.18)',
-                    background: 'rgba(255,255,255,0.08)',
-                    color: '#fff',
-                    fontSize: '0.82rem',
-                    outline: 'none'
-                  }}
-                />
+              <div style={{
+                width: 'min(420px, 100%)',
+                background: 'rgba(17, 24, 39, 0.92)',
+                border: '1px solid rgba(236, 72, 153, 0.45)',
+                borderRadius: '24px',
+                padding: '24px 20px',
+                boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+                backdropFilter: 'blur(16px)',
+                textAlign: 'center'
+              }}>
+                <div style={{ fontSize: '2.2rem', marginBottom: '6px' }}>
+                  {isWatchInvite ? '🎬' : '🎮'}
+                </div>
+                <h2 style={{ fontSize: '1.3rem', fontWeight: 900, color: '#fff', margin: '0 0 6px 0' }}>
+                  {isWatchInvite ? 'Join Watch Party Live' : 'Join Private Room'}
+                </h2>
+                <p style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.75)', margin: '0 0 14px 0', lineHeight: 1.4 }}>
+                  Room <strong style={{ color: '#f472b6' }}>{pendingInviteRoom}</strong> · No signup required. Pick a quick nickname and jump right in!
+                </p>
+                <form onSubmit={handleGuestRoomJoin} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={guestNickname}
+                    onChange={(e) => setGuestNickname(e.target.value)}
+                    placeholder="Your nickname (e.g. Kabir)"
+                    autoFocus
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      background: 'rgba(255,255,255,0.08)',
+                      color: '#fff',
+                      fontSize: '0.92rem',
+                      outline: 'none'
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={guestLoading}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+                      color: '#fff',
+                      fontSize: '0.94rem',
+                      fontWeight: 900,
+                      cursor: guestLoading ? 'wait' : 'pointer',
+                      boxShadow: '0 8px 24px rgba(236, 72, 153, 0.35)'
+                    }}
+                  >
+                    {guestLoading ? 'Connecting...' : 'Join as Guest ⚡'}
+                  </button>
+                </form>
+                {guestError && (
+                  <div style={{ fontSize: '0.78rem', color: '#fca5a5', marginTop: '10px' }}>{guestError}</div>
+                )}
                 <button
-                  type="submit"
-                  disabled={guestLoading}
+                  type="button"
+                  onClick={() => setShowAuthForInvite(true)}
                   style={{
-                    padding: '8px 14px',
-                    borderRadius: '10px',
+                    marginTop: '14px',
+                    background: 'transparent',
                     border: 'none',
-                    background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
-                    color: '#fff',
-                    fontSize: '0.8rem',
-                    fontWeight: 800,
-                    cursor: guestLoading ? 'wait' : 'pointer',
-                    whiteSpace: 'nowrap'
+                    color: 'rgba(255,255,255,0.68)',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
                   }}
                 >
-                  {guestLoading ? 'Joining...' : 'Join Instantly'}
+                  Already have an account? Sign In / Create Account
                 </button>
-              </form>
-              {guestError && (
-                <div style={{ fontSize: '0.72rem', color: '#fca5a5', marginTop: '6px' }}>{guestError}</div>
-              )}
+              </div>
             </div>
-          )}
-          {isRegisterView ? (
-            <Register switchToLogin={() => setIsRegisterView(false)} />
           ) : (
-            <Login switchToRegister={() => setIsRegisterView(true)} />
+            <>
+              {isRegisterView ? (
+                <Register switchToLogin={() => setIsRegisterView(false)} />
+              ) : (
+                <Login switchToRegister={() => setIsRegisterView(true)} />
+              )}
+            </>
           )}
           {legalModalTab && (
             <LegalModal
@@ -1163,6 +1211,66 @@ export default function App() {
           user={user}
           onComplete={() => setShowEntrance(false)}
         />
+      )}
+
+      {/* Sleek Guest Upgrade Pill (convert guest viewers after enjoying Watch Party / Games) */}
+      {user?.isGuest && !guestBannerDismissed && (
+        <div style={{
+          position: 'fixed',
+          top: 'max(8px, env(safe-area-inset-top, 8px))',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 9998,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          background: 'rgba(15, 23, 42, 0.92)',
+          border: '1px solid rgba(236, 72, 153, 0.45)',
+          borderRadius: '999px',
+          padding: '5px 10px 5px 14px',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          backdropFilter: 'blur(12px)',
+          maxWidth: 'calc(100vw - 24px)'
+        }}>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            Guest Pass · Love it?
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsRegisterView(true);
+              logout();
+            }}
+            style={{
+              background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+              border: 'none',
+              color: '#fff',
+              fontSize: '0.7rem',
+              fontWeight: 800,
+              padding: '4px 10px',
+              borderRadius: '999px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            Sign Up Free
+          </button>
+          <button
+            type="button"
+            onClick={() => setGuestBannerDismissed(true)}
+            aria-label="Dismiss guest banner"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'rgba(255,255,255,0.55)',
+              fontSize: '0.85rem',
+              cursor: 'pointer',
+              padding: '0 4px'
+            }}
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* WHATSAPP-STYLE RESPONSIVE NAVIGATION: Mobile shows ONLY 1 screen at a time, Desktop shows split view */}

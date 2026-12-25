@@ -2,8 +2,8 @@
   "id": "com.pulsechat.app",
   "short_name": "PulseChat",
   "name": "PulseChat",
-  "description": "PulseChat is a next-gen messaging app featuring real-time chat, HD voice & video calls, view-once photos, and collaborative whiteboards.",
-  "categories": ["social", "messaging", "communications"],
+  "description": "A Private Space for Couples & Besties — Watch Movies Together, Vibe to Music & Chat Privately.",
+  "categories": ["social", "entertainment", "communications"],
   "icons": [
     {
       "src": "/icon-192.png",

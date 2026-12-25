@@ -419,8 +419,8 @@ export default function Register({ switchToLogin }) {
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.35rem' }}>
                 <AppLogo size={44} />
               </div>
-              <h2 style={{ fontSize: '1.38rem', fontWeight: 700, color: 'var(--text-main)', margin: '0 0 0.15rem 0', letterSpacing: '-0.3px' }}>Create Account</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem', margin: 0 }}>Register with Verified Email or Google</p>
+              <h2 style={{ fontSize: '1.38rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 0.2rem 0', letterSpacing: '-0.3px' }}>Your Private Space ⚡</h2>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.76rem', margin: '0 auto', maxWidth: '300px', lineHeight: 1.35 }}>A Private Space for Couples & Besties — Watch Movies Together, Vibe to Music & Chat Privately.</p>
             </div>
 
             {/* Google Sign-In Section (Atomic Isolated) */}

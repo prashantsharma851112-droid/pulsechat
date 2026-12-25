@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../database/db');
 const authMiddleware = require('../middleware/authMiddleware');
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { searchFullSongsWithFallback, suggestMusicWithFallback, searchItunesSongs } = require('../utils/saavn');
+const { searchLegalMusicTracks, searchYouTubeTracks, suggestLegalMusic } = require('../utils/legalMusic');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
@@ -1281,23 +1281,12 @@ router.post('/auto-cleanup', authMiddleware, async (req, res) => {
   }
 });
 
-// Live Music Autocomplete Suggestions Endpoint
+// Live Music Autocomplete Suggestions Endpoint (Official & Licensed Sources Only)
 router.get('/music-suggest', authMiddleware, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json([]);
-
-    let suggestions = await suggestMusicWithFallback(q).catch(() => []);
-    if (!Array.isArray(suggestions) || suggestions.length === 0) {
-      const itunes = await searchItunesSongs(q, 6).catch(() => []);
-      suggestions = itunes.map(t => ({
-        title: t.songTitle,
-        subtitle: t.artistName,
-        image: t.albumArt,
-        type: 'song',
-        query: t.songTitle
-      }));
-    }
+    const suggestions = await suggestLegalMusic(q).catch(() => []);
     res.json(suggestions);
   } catch (err) {
     console.warn('Music suggest error:', err.message);
@@ -1305,7 +1294,7 @@ router.get('/music-suggest', authMiddleware, async (req, res) => {
   }
 });
 
-// YouTube / Full Song Audio Search Endpoint (Extracts full length direct audio tracks)
+// YouTube & Licensed Open-Audio Search Endpoint
 router.get('/youtube-search', authMiddleware, async (req, res) => {
   try {
     const q = req.query.q || '';
@@ -1313,67 +1302,26 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
     const isVideoMode = req.query.mode === 'video';
 
     if (!isVideoMode) {
-      try {
-        const fullTracks = await searchFullSongsWithFallback(q.trim(), 15);
-        if (Array.isArray(fullTracks) && fullTracks.length > 0) {
-          return res.json(fullTracks);
-        }
-      } catch (e) {
-        console.warn('Full-song search error:', e.message);
-      }
-
-      try {
-        const itunesTracks = await searchItunesSongs(q.trim(), 12);
-        if (Array.isArray(itunesTracks) && itunesTracks.length > 0) {
-          return res.json(itunesTracks);
-        }
-      } catch (e) {
-        console.warn('iTunes fallback search error:', e.message);
-      }
+      const tracks = await searchLegalMusicTracks(q.trim());
+      return res.json(tracks);
     }
 
-    // YouTube Fallback Scraper if Saavn API yields zero items
-    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(isVideoMode ? q.trim() : `${q.trim()} full song audio`);
-    const response = await fetch(searchUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-      }
-    });
-    const html = await response.text();
-    const matches = [...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)];
-    const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, isVideoMode ? 8 : 10);
-
-    const ytItems = await Promise.all(videoIds.map(async (vId) => {
-      try {
-        const oembedRes = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${vId}&format=json`);
-        if (!oembedRes.ok) return null;
-        const info = await oembedRes.json();
-        return {
-          trackId: `yt_${vId}`,
-          youtubeId: vId,
-          songTitle: info.title || (isVideoMode ? 'YouTube Video' : 'YouTube Track'),
-          artistName: info.author_name || (isVideoMode ? 'YouTube' : 'YouTube Music'),
-          albumArt: info.thumbnail_url || `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
-          youtubeUrl: `https://www.youtube.com/watch?v=${vId}`,
-          audioUrl: `https://www.youtube-nocookie.com/embed/${vId}?autoplay=1&enablejsapi=1`,
-          isFullSong: true
-        };
-      } catch {
-        return null;
-      }
-    }));
-
-    res.json(ytItems.filter(Boolean));
+    const videoItems = await searchYouTubeTracks(q.trim(), true);
+    res.json(videoItems);
   } catch (err) {
-    console.error('Full song search error:', err);
-    res.status(500).json({ error: 'Failed to search full song audio' });
+    console.error('Legal music/video search error:', err);
+    res.status(500).json({ error: 'Failed to search music/video catalog' });
   }
 });
 
-// Allowlisted CORS-safe media proxy for Story Video export (prevents tainted canvas/audio)
+// Allowlisted CORS-safe media proxy for Story Video export (strictly official/open CDNs)
 const ALLOWED_PROXY_HOST_SUFFIXES = [
-  '.saavncdn.com',
-  'saavncdn.com',
+  '.audius.co',
+  'audius.co',
+  '.open-audio-validator.com',
+  '.monophonic.digital',
+  '.theblueprint.xyz',
+  '.staked.cloud',
   'res.cloudinary.com',
   'i.ytimg.com',
   '.mzstatic.com',

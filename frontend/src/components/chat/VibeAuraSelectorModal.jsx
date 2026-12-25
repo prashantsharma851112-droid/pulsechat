@@ -14,7 +14,7 @@ const PRESET_AURAS = [
   { id: 'neon_circle', mood: 'Cyber Neon Pulse', emoji: '🌈', auraColor: '#a855f7', auraType: 'cyber_neon', isExclusive: true, isPro: true, desc: 'VIP Neon Circle' },
   { id: 'neon_flame', mood: 'Neon Flame Streak', emoji: '🔥', auraColor: '#ff0055', auraType: 'neon_flame', isExclusive: true, isStreak: true, desc: '3-Day Streak Unlock' },
   { id: 'lofi', mood: 'Listening to Lofi', emoji: '🎧', auraColor: '#a855f7', auraType: 'violet_wave' },
-  { id: 'gaming', mood: 'Temple Run 3D', emoji: '🎮', auraColor: '#06b6d4', auraType: 'cyan_neon', inGame: 'Temple Run 3D' },
+  { id: 'gaming', mood: 'Pulse Runner 3D', emoji: '🎮', auraColor: '#06b6d4', auraType: 'cyan_neon', inGame: 'Pulse Runner 3D' },
   { id: 'chai', mood: 'Chai Break', emoji: '☕', auraColor: '#f59e0b', auraType: 'amber_glow' },
   { id: 'nightowl', mood: 'Night Owl Club', emoji: '🌙', auraColor: '#6366f1', auraType: 'moonlight' },
   { id: 'gym', mood: 'Gym Beast', emoji: '💪', auraColor: '#ef4444', auraType: 'fire_red' },
@@ -138,7 +138,7 @@ export default function VibeAuraSelectorModal({
       auraType: isActuallyLow ? 'low_battery' : (isDragon ? 'dragon_glow' : (isCyberNeon ? 'cyber_neon' : (isFlame ? 'neon_flame' : 'neon_pulse'))),
       isLowBattery: hasBattery,
       batteryLevel: hasBattery ? (detectedBattery !== null ? detectedBattery : 20) : null,
-      inGame: trimmedMood.includes('Temple Run') ? 'Temple Run 3D' : '',
+      inGame: trimmedMood.includes('Pulse Runner') || trimmedMood.includes('Temple Run') ? 'Pulse Runner 3D' : '',
       music: attachedSong || null,
       isPro: Boolean(user?.isPro || user?.isAdmin)
     };

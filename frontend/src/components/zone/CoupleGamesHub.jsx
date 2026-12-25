@@ -574,28 +574,59 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
                   {lobbyCode || 'Generating...'}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyOwnCode}
-                disabled={!lobbyCode}
-                style={{
-                  background: copiedCode ? 'rgba(16, 185, 129, 0.25)' : 'rgba(56, 189, 248, 0.2)',
-                  border: copiedCode ? '1px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(56, 189, 248, 0.45)',
-                  color: copiedCode ? '#6ee7b7' : '#7dd3fc',
-                  borderRadius: '10px',
-                  padding: '7px 12px',
-                  fontSize: '0.76rem',
-                  fontWeight: 800,
-                  cursor: lobbyCode ? 'pointer' : 'default',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  flexShrink: 0
-                }}
-              >
-                {copiedCode ? <Check size={14} /> : <Copy size={14} />}
-                {copiedCode ? 'Copied' : 'Copy'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!lobbyCode) return;
+                    const shareUrl = `${window.location.origin}/?coupleRoom=${encodeURIComponent(lobbyCode)}`;
+                    const text = `🎮 Come play & hang out with me on PulseChat (join in 1 tap as Guest!): ${shareUrl}`;
+                    if (typeof navigator !== 'undefined' && navigator.share) {
+                      navigator.share({ title: 'Join my PulseChat Room', text, url: shareUrl }).catch(() => {
+                        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+                      });
+                    } else {
+                      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+                    }
+                  }}
+                  disabled={!lobbyCode}
+                  style={{
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    border: 'none',
+                    color: '#ffffff',
+                    borderRadius: '10px',
+                    padding: '7px 11px',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    cursor: lobbyCode ? 'pointer' : 'default',
+                    flexShrink: 0
+                  }}
+                >
+                  WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyOwnCode}
+                  disabled={!lobbyCode}
+                  style={{
+                    background: copiedCode ? 'rgba(16, 185, 129, 0.25)' : 'rgba(56, 189, 248, 0.2)',
+                    border: copiedCode ? '1px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(56, 189, 248, 0.45)',
+                    color: copiedCode ? '#6ee7b7' : '#7dd3fc',
+                    borderRadius: '10px',
+                    padding: '7px 12px',
+                    fontSize: '0.76rem',
+                    fontWeight: 800,
+                    cursor: lobbyCode ? 'pointer' : 'default',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    flexShrink: 0
+                  }}
+                >
+                  {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedCode ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
 
             {/* Enter Partner's Code */}

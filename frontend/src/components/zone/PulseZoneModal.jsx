@@ -841,22 +841,22 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     onPlay={() => setSelectedGame('arrow')}
                   />
 
-                  {/* Temple Run Card */}
+                  {/* Pulse Runner 3D Card */}
                   <ZoneGameLauncherCard
                     icon="🗿"
                     iconBg="linear-gradient(135deg, #f59e0b, #ea580c)"
-                    title="Temple Run"
+                    title="Pulse Runner"
                     cardBg="linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(234, 88, 12, 0.14))"
                     cardBorder="1.5px solid rgba(245, 158, 11, 0.5)"
                     cardShadow="0 4px 14px rgba(245, 158, 11, 0.18)"
                     onPlay={() => setSelectedGame('temple')}
                   />
 
-                  {/* Candy Crush Card */}
+                  {/* Gem Rush Pop Card */}
                   <ZoneGameLauncherCard
-                    icon="🍬"
+                    icon="💎"
                     iconBg="linear-gradient(135deg, #ec4899, #f43f5e)"
-                    title="Candy Crush"
+                    title="Gem Rush"
                     cardBg="linear-gradient(135deg, rgba(236, 72, 153, 0.2), rgba(168, 85, 247, 0.14))"
                     cardBorder="1.5px solid rgba(236, 72, 153, 0.5)"
                     cardShadow="0 4px 14px rgba(236, 72, 153, 0.2)"
@@ -945,8 +945,8 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                       <ArrowLeft size={15} /> All Games
                     </button>
                     <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {selectedGame === 'candy' && <span>🍬 Candy Crush Saga</span>}
-                      {selectedGame === 'temple' && <span>🗿 Temple Run 3D</span>}
+                      {selectedGame === 'candy' && <span>💎 Gem Rush Pop</span>}
+                      {selectedGame === 'temple' && <span>🗿 Pulse Runner 3D</span>}
                       {selectedGame === 'chess' && <span>♟️ 3D Chess</span>}
                       {selectedGame === 'arrow' && <span>🎯 Arrow Puzzle</span>}
                       {selectedGame === 'tapper' && <span>⚡ Speed Tapper</span>}
@@ -1228,10 +1228,10 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                 >
                   {[
                     { id: 'all', label: 'All Games' },
-                    { id: 'temple', label: '🗿 Temple Run' },
+                    { id: 'temple', label: '🗿 Runner' },
                     { id: 'chess', label: '♟️ Chess' },
                     { id: 'arrow', label: '🎯 Arrow' },
-                    { id: 'candy', label: '🍬 Candy' },
+                    { id: 'candy', label: '💎 Gem Rush' },
                     { id: 'tapper', label: '⚡ Tapper' },
                     { id: 'tictactoe', label: '❌ Tic-Tac-Toe' }
                   ].map(tab => (

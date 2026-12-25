@@ -2568,6 +2568,18 @@ export default function WatchPartyModal({
     }
   };
 
+  const handleShareWhatsAppInvite = () => {
+    const shareUrl = `${window.location.origin}/?watchRoom=${encodeURIComponent(normalizedRoomId)}`;
+    const text = `🎬 Watch together with me live on PulseChat (join in 1 tap, no signup needed!): ${shareUrl}`;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      navigator.share({ title: 'Join my PulseChat Watch Party', text, url: shareUrl }).catch(() => {
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   const activeArItem = AR_BADGES[selectedArIdx] || AR_BADGES[0];
@@ -2883,8 +2895,30 @@ export default function WatchPartyModal({
           </button>
         </div>
 
-        {/* Top-Right Corner Controls: Invite + Close (X) */}
+        {/* Top-Right Corner Controls: WhatsApp Share + Invite + Close (X) */}
         <div className="wp-topbar-corner">
+          <button
+            type="button"
+            onClick={handleShareWhatsAppInvite}
+            title="Share Guest Invite on WhatsApp"
+            style={{
+              height: '30px',
+              padding: '0 9px',
+              borderRadius: '15px',
+              border: '1px solid rgba(16, 185, 129, 0.45)',
+              background: 'rgba(16, 185, 129, 0.2)',
+              color: '#6ee7b7',
+              fontSize: '0.68rem',
+              fontWeight: 800,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              cursor: 'pointer'
+            }}
+          >
+            <span>WhatsApp</span>
+          </button>
+
           <button
             type="button"
             onClick={handleCopyInvite}

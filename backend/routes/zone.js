@@ -33,8 +33,8 @@ function parseSubmissionTimestamp(subId) {
 // Helper: Normalize Game Identifier
 function normalizeGameKey(name) {
   const n = String(name || '').toLowerCase();
-  if (n.includes('temple')) return 'temple';
-  if (n.includes('candy')) return 'candy';
+  if (n.includes('temple') || n.includes('pulse runner')) return 'temple';
+  if (n.includes('candy') || n.includes('gem rush')) return 'candy';
   if (n.includes('chess')) return 'chess';
   if (n.includes('arrow')) return 'arrow';
   if (n.includes('tapper') || n.includes('speed')) return 'tapper';
@@ -932,8 +932,8 @@ router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
         // Legacy documents: exactly one game was tracked per record, indicated by gameName
         const gName = String(scoreDoc.gameName || '').toLowerCase();
         let legacyKey = null;
-        if (gName.includes('temple')) legacyKey = 'temple';
-        else if (gName.includes('candy')) legacyKey = 'candy';
+        if (gName.includes('temple') || gName.includes('pulse runner')) legacyKey = 'temple';
+        else if (gName.includes('candy') || gName.includes('gem rush')) legacyKey = 'candy';
         else if (gName.includes('arrow')) legacyKey = 'arrow';
         else if (gName.includes('tapper') || gName.includes('speed')) legacyKey = 'tapper';
         else if (gName.includes('tic') || gName.includes('toe')) legacyKey = 'tictactoe';
@@ -998,8 +998,8 @@ router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
     if (currentScore >= 1000) achievements.push({ id: 'grand_master', title: 'Grand Master', desc: 'Crossed 1,000+ gaming points', icon: '👑' });
     if (streak >= 3) achievements.push({ id: 'flame_keeper', title: 'Flame Keeper', desc: 'Maintained 3-day gaming streak', icon: '🔥' });
     if (streak >= 7) achievements.push({ id: 'legendary_streak', title: 'Legendary Streak', desc: 'Completed full 7-day gaming quest', icon: '⚡' });
-    if (templeStats.bestDistance >= 300) achievements.push({ id: 'jungle_raider', title: 'Jungle Raider', desc: 'Ran 300m+ in Temple Run 3D', icon: '🗿' });
-    if (candyStats.maxLevel >= 3) achievements.push({ id: 'sugar_master', title: 'Sugar Master', desc: 'Passed Level 3 in Candy Crush', icon: '🍬' });
+    if (templeStats.bestDistance >= 300) achievements.push({ id: 'jungle_raider', title: 'Jungle Raider', desc: 'Ran 300m+ in Pulse Runner 3D', icon: '🗿' });
+    if (candyStats.maxLevel >= 3) achievements.push({ id: 'sugar_master', title: 'Gem Master', desc: 'Passed Level 3 in Gem Rush Pop', icon: '💎' });
     if (tictactoeStats.wins >= 3) achievements.push({ id: 'ai_slayer', title: 'AI Slayer', desc: 'Defeated Master AI 3+ times', icon: '🤖' });
     if (arrowStats.maxLevel >= 5) achievements.push({ id: 'puzzle_tactician', title: 'Puzzle Tactician', desc: 'Cleared Level 5 in Arrow Puzzle', icon: '🎯' });
     if (chessStats.wins >= 1) achievements.push({ id: 'grandmaster_initiate', title: 'Grandmaster Initiate', desc: 'Defeated Computer Chess AI', icon: '♟️' });

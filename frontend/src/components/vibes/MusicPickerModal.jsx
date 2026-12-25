@@ -1,7 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Search, Play, Pause, Music, Sparkles, Check, Flame, Disc, Radio, Volume2, Plus, CheckCircle2, Headphones } from 'lucide-react';
 import { registerGlobalMusicAudio, stopGlobalMusicAudio } from '../../utils/audio';
-import { PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES, searchMusicCatalog, fetchMusicSuggestions, isPlayableAudioUrl } from '../../utils/musicApi';
+import {
+  PRESET_MUSIC_CATEGORIES as PRESET_CATEGORIES,
+  searchMusicCatalog,
+  fetchMusicSuggestions,
+  isPlayableAudioUrl,
+  createLocalAudioTrack,
+  getTrackBadgeLabel
+} from '../../utils/musicApi';
 
 export default function MusicPickerModal({ isOpen, onClose, onSelectSong, selectedSong }) {
   const [query, setQuery] = useState('');
@@ -14,6 +21,22 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
   const [previewYtId, setPreviewYtId] = useState(null);
   const audioRef = useRef(null);
   const skipNextQueryEffectRef = useRef(false);
+  const localAudioInputRef = useRef(null);
+
+  const handlePickLocalAudio = async (e) => {
+    const file = e?.target?.files?.[0];
+    if (e?.target) e.target.value = '';
+    if (!file) return;
+    try {
+      const localTrack = await createLocalAudioTrack(file);
+      if (localTrack) {
+        setSongs(prev => [localTrack, ...prev.filter(s => s.trackId !== localTrack.trackId)]);
+        handleSelect(localTrack);
+      }
+    } catch {
+      setError('Could not read audio file from device.');
+    }
+  };
 
   // Stop audio on unmount or close
   useEffect(() => {
@@ -462,7 +485,7 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
             )}
           </div>
 
-          {/* Quick Preset Categories Chips */}
+          {/* Quick Preset Categories Chips + Local Phone Audio */}
           <div style={{
             display: 'flex',
             gap: '8px',
@@ -471,6 +494,31 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
             paddingBottom: '4px',
             scrollbarWidth: 'none'
           }}>
+            <input
+              ref={localAudioInputRef}
+              type="file"
+              accept="audio/*"
+              style={{ display: 'none' }}
+              onChange={handlePickLocalAudio}
+            />
+            <button
+              type="button"
+              onClick={() => localAudioInputRef.current?.click()}
+              style={{
+                whiteSpace: 'nowrap',
+                padding: '6px 14px',
+                borderRadius: '20px',
+                background: 'rgba(56, 189, 248, 0.14)',
+                color: '#7dd3fc',
+                border: '1px solid rgba(56, 189, 248, 0.45)',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              📱 Phone MP3
+            </button>
             {PRESET_CATEGORIES.map(cat => {
               const isCatActive = query === cat.query;
               return (
@@ -528,7 +576,11 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {songs.map(song => {
-                const isSelected = selectedSong?.audioUrl === song.audioUrl || selectedSong?.songTitle === song.songTitle;
+                const isSelected = Boolean(
+                  (song.trackId && selectedSong?.trackId === song.trackId) ||
+                  (song.youtubeId && selectedSong?.youtubeId === song.youtubeId) ||
+                  (song.audioUrl && selectedSong?.audioUrl === song.audioUrl)
+                );
                 const isPreviewing = playingTrackId === song.trackId;
 
                 return (
@@ -655,22 +707,20 @@ export default function MusicPickerModal({ isOpen, onClose, onSelectSong, select
                           marginTop: '2px'
                         }}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{song.artistName}</span>
-                          {song.duration > 0 && (
-                            <span style={{
-                              color: song.isFullSong === false ? '#f59e0b' : '#10b981',
-                              fontWeight: 800,
-                              fontSize: '0.66rem',
-                              background: song.isFullSong === false ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                              border: song.isFullSong === false ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(16, 185, 129, 0.3)',
-                              padding: '1px 6px',
-                              borderRadius: '6px',
-                              flexShrink: 0
-                            }}>
-                              {song.isFullSong === false
-                                ? '30s Preview'
-                                : `⚡ ${Math.floor(song.duration / 60)}:${(song.duration % 60) < 10 ? '0' : ''}${song.duration % 60}`}
-                            </span>
-                          )}
+                          <span style={{
+                            color: song.isFullSong === false ? '#f59e0b' : '#10b981',
+                            fontWeight: 800,
+                            fontSize: '0.66rem',
+                            background: song.isFullSong === false ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                            border: song.isFullSong === false ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(16, 185, 129, 0.3)',
+                            padding: '1px 6px',
+                            borderRadius: '6px',
+                            flexShrink: 0
+                          }}>
+                            {song.duration > 0
+                              ? `${getTrackBadgeLabel(song)} · ${Math.floor(song.duration / 60)}:${(song.duration % 60) < 10 ? '0' : ''}${song.duration % 60}`
+                              : getTrackBadgeLabel(song)}
+                          </span>
                           {isPreviewing && (
                             <span style={{ color: '#ec4899', fontWeight: 800, fontSize: '0.68rem', flexShrink: 0 }}>
                               · Live Previewing

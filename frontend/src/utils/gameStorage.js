@@ -26,7 +26,7 @@ export const GAME_METADATA = {
   },
   temple: {
     key: 'temple',
-    name: 'Temple Run 3D',
+    name: 'Pulse Runner 3D',
     category: 'runner',
     icon: '🗿',
     badge: '3D REAL-TIME',
@@ -36,9 +36,9 @@ export const GAME_METADATA = {
   },
   candy: {
     key: 'candy',
-    name: 'Candy Crush Saga',
+    name: 'Gem Rush Pop',
     category: 'arcade',
-    icon: '🍬',
+    icon: '💎',
     badge: 'MATCH 3',
     is3D: false,
     offlineReady: true,
