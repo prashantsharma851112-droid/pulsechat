@@ -1185,6 +1185,17 @@ export default function SettingsModal({
   const [cleanupResult, setCleanupResult] = useState(null);
   const [cleanupDays, setCleanupDays] = useState('');
   const [isCustomCleanerOpen, setIsCustomCleanerOpen] = useState(false);
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const modalBodyRef = useRef(null);
+
+  useEffect(() => {
+    if (modalBodyRef.current) {
+      modalBodyRef.current.scrollTop = 0;
+    }
+    if (activeSection !== 'about') {
+      setIsSupportOpen(false);
+    }
+  }, [activeSection]);
 
   // Notifications State
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
@@ -1725,7 +1736,7 @@ export default function SettingsModal({
         </div>
 
         {/* Modal Scrollable Body */}
-        <div style={{ padding: '1.2rem 1.3rem 2.2rem 1.3rem', display: 'flex', flexDirection: 'column', gap: '1.1rem', flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
+        <div ref={modalBodyRef} style={{ padding: '1.2rem 1.3rem 2.2rem 1.3rem', display: 'flex', flexDirection: 'column', gap: '1.1rem', flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
           
           {/* ==============================================================
               VIEW 0: MAIN SETTINGS MENU (Categorized Hub)
@@ -3306,31 +3317,58 @@ export default function SettingsModal({
                 </div>
               </div>
 
-              {/* Direct Support Message Form */}
+              {/* Direct Support Message Form (Collapsed by default) */}
               <div style={{
                 background: 'var(--bg-card)',
                 border: '1px solid var(--border)',
                 borderRadius: '16px',
-                padding: '16px',
+                padding: '14px 16px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '12px'
+                gap: isSupportOpen ? '12px' : '0px'
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsSupportOpen(prev => !prev)}
+                  style={{
+                    width: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    color: 'inherit'
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(99, 102, 241, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(99, 102, 241, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       <MessageSquare size={16} color="var(--accent)" />
                     </div>
                     <div>
                       <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-main)', display: 'block' }}>
-                        Direct Support & Helpdesk
+                        Direct Support &amp; Helpdesk
                       </span>
                       <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                         Send a message directly to Admin Dashboard
                       </span>
                     </div>
                   </div>
-                </div>
+                  <ChevronRight
+                    size={18}
+                    color="var(--text-muted)"
+                    style={{
+                      transform: isSupportOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.2s ease',
+                      flexShrink: 0
+                    }}
+                  />
+                </button>
+
+                {isSupportOpen && (
+                  <>
 
                 {/* Important Notice: Response to Registered Email */}
                 <div style={{
@@ -3507,6 +3545,8 @@ export default function SettingsModal({
                     )}
                   </button>
                 </form>
+                  </>
+                )}
               </div>
 
               {/* App Feature Tour Trigger */}
