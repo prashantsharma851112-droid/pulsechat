@@ -3,6 +3,7 @@ import { AuthContext } from '../../context/AuthContext';
 import { Lock, AtSign, Mail, ArrowLeft, RefreshCw, AlertCircle, KeyRound, CheckCircle2 } from 'lucide-react';
 import { BACKEND_URL, GOOGLE_CLIENT_ID } from '../../utils/config';
 import AppLogo from '../common/AppLogo';
+import { InstallAppButton } from '../common/InstallAppBanner';
 
 // =========================================================================
 // ATOMIC ISOLATED AUTH COMPONENTS (React.memo + 0ms GPU Feedback)
@@ -219,16 +220,23 @@ export const AuthLegalFooter = React.memo(function AuthLegalFooter() {
       fontSize: '0.72rem',
       color: 'rgba(255, 255, 255, 0.45)',
       display: 'flex',
-      flexWrap: 'wrap',
-      justifyContent: 'center',
+      flexDirection: 'column',
       alignItems: 'center',
-      gap: '4px 10px',
+      gap: '8px',
       maxWidth: '420px',
       width: '100%',
       lineHeight: '1.4',
       padding: '0 4px',
       boxSizing: 'border-box'
     }}>
+      <InstallAppButton compact />
+      <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        alignItems: 'center',
+        gap: '4px 10px'
+      }}>
       <a
         href="/privacy"
         onClick={(e) => { e.preventDefault(); openTab('privacy'); }}
@@ -282,6 +290,7 @@ export const AuthLegalFooter = React.memo(function AuthLegalFooter() {
       >
         Contact Us
       </a>
+      </div>
     </div>
   );
 });

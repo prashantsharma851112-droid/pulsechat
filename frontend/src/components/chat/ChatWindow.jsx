@@ -7535,7 +7535,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
         flex: 1,
         display: 'flex',
         flexDirection: 'column',
-        height: '100dvh',
+        height: 'var(--app-height, 100dvh)',
         background: 'var(--bg-chat)',
         overflow: 'hidden',
         position: 'relative',

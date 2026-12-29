@@ -20,7 +20,7 @@ export default function LegalView({ initialTab = 'privacy', onClose, isStandalon
 
   return (
     <div style={{
-      minHeight: '100vh',
+      minHeight: '100dvh',
       width: '100%',
       backgroundColor: '#0a0d14',
       color: '#f1f5f9',

@@ -23,6 +23,7 @@ import { lazyWithRetry, ModalLoadingFallback } from '../../utils/lazyRetry';
 const PulseProModal = lazyWithRetry(() => import('../chat/PulseProModal'));
 import PulseVipBadge from '../common/PulseVipBadge';
 import AppFeatureTourModal from '../common/AppFeatureTourModal';
+import { InstallAppButton } from '../common/InstallAppBanner';
 import LegalModal from '../common/LegalModal';
 import ChangePasswordForm from './ChangePasswordForm';
 import { getProAuraRingClass } from '../common/VibeAuraRing';
@@ -1169,7 +1170,7 @@ export default function SettingsModal({
     switchAccount, addAccount, removeSavedAccount 
   } = useContext(AuthContext);
 
-  // Active Category Section: null (Main List) | 'notifications' | 'privacy' | 'storage' | 'themes' | 'about'
+  // Active Category Section: null (Main List) | 'notifications' | 'privacy' | 'storage' | 'themes' | 'about' | 'support'
   const [activeSection, setActiveSection] = useState(null);
 
   // Sub-modal states
@@ -1185,15 +1186,11 @@ export default function SettingsModal({
   const [cleanupResult, setCleanupResult] = useState(null);
   const [cleanupDays, setCleanupDays] = useState('');
   const [isCustomCleanerOpen, setIsCustomCleanerOpen] = useState(false);
-  const [isSupportOpen, setIsSupportOpen] = useState(false);
   const modalBodyRef = useRef(null);
 
   useEffect(() => {
     if (modalBodyRef.current) {
       modalBodyRef.current.scrollTop = 0;
-    }
-    if (activeSection !== 'about') {
-      setIsSupportOpen(false);
     }
   }, [activeSection]);
 
@@ -1661,6 +1658,7 @@ export default function SettingsModal({
       case 'storage': return 'Storage & Data';
       case 'themes': return 'Appearance & Themes';
       case 'about': return 'App Info & Legal';
+      case 'support': return 'Direct Support & Helpdesk';
       default: return 'Settings';
     }
   };
@@ -1872,6 +1870,15 @@ export default function SettingsModal({
                   iconColor="#38bdf8"
                   title="App Info & Legal"
                   onClick={() => setActiveSection('about')}
+                />
+
+                {/* 6. Direct Support & Helpdesk Category */}
+                <SettingsCategoryRow
+                  icon={MessageSquare}
+                  iconBg="rgba(99, 102, 241, 0.2)"
+                  iconColor="var(--accent)"
+                  title="Direct Support & Helpdesk"
+                  onClick={() => setActiveSection('support')}
                 />
 
                 {/* App Feature Tour Direct Shortcut */}
@@ -3315,238 +3322,7 @@ export default function SettingsModal({
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                   Support: prashantsharma851112@gmail.com
                 </div>
-              </div>
-
-              {/* Direct Support Message Form (Collapsed by default) */}
-              <div style={{
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border)',
-                borderRadius: '16px',
-                padding: '14px 16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: isSupportOpen ? '12px' : '0px'
-              }}>
-                <button
-                  type="button"
-                  onClick={() => setIsSupportOpen(prev => !prev)}
-                  style={{
-                    width: '100%',
-                    background: 'transparent',
-                    border: 'none',
-                    padding: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    color: 'inherit'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(99, 102, 241, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <MessageSquare size={16} color="var(--accent)" />
-                    </div>
-                    <div>
-                      <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-main)', display: 'block' }}>
-                        Direct Support &amp; Helpdesk
-                      </span>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                        Send a message directly to Admin Dashboard
-                      </span>
-                    </div>
-                  </div>
-                  <ChevronRight
-                    size={18}
-                    color="var(--text-muted)"
-                    style={{
-                      transform: isSupportOpen ? 'rotate(90deg)' : 'rotate(0deg)',
-                      transition: 'transform 0.2s ease',
-                      flexShrink: 0
-                    }}
-                  />
-                </button>
-
-                {isSupportOpen && (
-                  <>
-
-                {/* Important Notice: Response to Registered Email */}
-                <div style={{
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  background: 'rgba(56, 189, 248, 0.1)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
-                  fontSize: '0.78rem',
-                  color: 'var(--text-main)',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '8px'
-                }}>
-                  <Info size={15} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <div>
-                    <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: '2px' }}>
-                      Official Email Response Guarantee
-                    </div>
-                    <div>
-                      When you submit your query, our Admin will review it and send the response directly to your registered email address.
-                    </div>
-                  </div>
-                </div>
-
-                {/* Success Message Banner */}
-                {supportSuccessMsg && (
-                  <div style={{
-                    padding: '12px',
-                    borderRadius: '10px',
-                    background: 'rgba(16, 185, 129, 0.15)',
-                    border: '1px solid rgba(16, 185, 129, 0.35)',
-                    color: '#10b981',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    lineHeight: 1.4,
-                    whiteSpace: 'pre-line'
-                  }}>
-                    {supportSuccessMsg}
-                  </div>
-                )}
-
-                {/* Error Banner */}
-                {supportError && (
-                  <div style={{
-                    padding: '10px 12px',
-                    borderRadius: '10px',
-                    background: 'rgba(239, 68, 68, 0.15)',
-                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                    color: '#ef4444',
-                    fontSize: '0.78rem',
-                    fontWeight: 600
-                  }}>
-                    ⚠️ {supportError}
-                  </div>
-                )}
-
-                {/* Form Fields */}
-                <form onSubmit={handleSupportSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {/* Registered Email Confirmation */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                      Registered Email (where reply will be received):
-                    </label>
-                    <input
-                      type="email"
-                      value={supportEmail}
-                      onChange={(e) => setSupportEmail(e.target.value)}
-                      placeholder="your.registered.email@example.com"
-                      required
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '8px',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--text-main)',
-                        fontSize: '0.82rem',
-                        outline: 'none',
-                        boxSizing: 'border-box'
-                      }}
-                    />
-                  </div>
-
-                  {/* Topic / Subject Selection */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                      Query Topic / Category:
-                    </label>
-                    <select
-                      value={supportSubject}
-                      onChange={(e) => setSupportSubject(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '8px',
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--text-main)',
-                        fontSize: '0.82rem',
-                        outline: 'none',
-                        boxSizing: 'border-box',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <option value="General Query">💬 General Query / Help</option>
-                      <option value="Bug Report / App Issue">🐛 Bug Report / App Issue</option>
-                      <option value="Account & Login Support">🔐 Account & Login Support</option>
-                      <option value="Pulse VIP / Subscription">👑 Pulse VIP / Subscription Query</option>
-                      <option value="Refund & Billing">💳 Refund & Billing</option>
-                      <option value="Feature Suggestion">💡 Feature Suggestion</option>
-                      <option value="Other Inquiry">📝 Other Inquiry</option>
-                    </select>
-                  </div>
-
-                  {/* Message Description */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                      Describe your problem or question:
-                    </label>
-                    <textarea
-                      value={supportMessage}
-                      onChange={(e) => setSupportMessage(e.target.value)}
-                      placeholder="Write your question, issue or feedback here in detail..."
-                      rows={4}
-                      style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        borderRadius: '8px',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--text-main)',
-                        fontSize: '0.82rem',
-                        outline: 'none',
-                        boxSizing: 'border-box',
-                        resize: 'vertical',
-                        lineHeight: 1.4
-                      }}
-                    />
-                  </div>
-
-                  {/* Submit Button */}
-                  <button
-                    type="submit"
-                    disabled={supportSubmitting}
-                    style={{
-                      width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: '10px',
-                      background: 'linear-gradient(135deg, #6366f1, #a855f7)',
-                      color: '#ffffff',
-                      border: 'none',
-                      fontWeight: 700,
-                      fontSize: '0.86rem',
-                      cursor: supportSubmitting ? 'not-allowed' : 'pointer',
-                      opacity: supportSubmitting ? 0.7 : 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '8px',
-                      boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    {supportSubmitting ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        <span>Submitting to Admin Dashboard...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send size={15} />
-                        <span>Submit Message to Admin</span>
-                      </>
-                    )}
-                  </button>
-                </form>
-                  </>
-                )}
+                <InstallAppButton compact style={{ marginTop: '6px' }} />
               </div>
 
               {/* App Feature Tour Trigger */}
@@ -3744,6 +3520,213 @@ export default function SettingsModal({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ==============================================================
+              VIEW 6: DIRECT SUPPORT & HELPDESK SECTION
+              ============================================================== */}
+          {activeSection === 'support' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: 'rgba(99, 102, 241, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <MessageSquare size={17} color="var(--accent)" />
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.94rem', fontWeight: 700, color: 'var(--text-main)', display: 'block' }}>
+                      Direct Support &amp; Helpdesk
+                    </span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                      Send a message directly to Admin Dashboard
+                    </span>
+                  </div>
+                </div>
+
+                {/* Important Notice: Response to Registered Email */}
+                <div style={{
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(56, 189, 248, 0.1)',
+                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  fontSize: '0.78rem',
+                  color: 'var(--text-main)',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '8px'
+                }}>
+                  <Info size={15} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: '2px' }}>
+                      Official Email Response Guarantee
+                    </div>
+                    <div>
+                      When you submit your query, our Admin will review it and send the response directly to your registered email address.
+                    </div>
+                  </div>
+                </div>
+
+                {/* Success Message Banner */}
+                {supportSuccessMsg && (
+                  <div style={{
+                    padding: '12px',
+                    borderRadius: '10px',
+                    background: 'rgba(16, 185, 129, 0.15)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                    color: '#10b981',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    lineHeight: 1.4,
+                    whiteSpace: 'pre-line'
+                  }}>
+                    {supportSuccessMsg}
+                  </div>
+                )}
+
+                {/* Error Banner */}
+                {supportError && (
+                  <div style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: 'rgba(239, 68, 68, 0.15)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#ef4444',
+                    fontSize: '0.78rem',
+                    fontWeight: 600
+                  }}>
+                    ⚠️ {supportError}
+                  </div>
+                )}
+
+                {/* Form Fields */}
+                <form onSubmit={handleSupportSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* Registered Email Confirmation */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                      Registered Email (where reply will be received):
+                    </label>
+                    <input
+                      type="email"
+                      value={supportEmail}
+                      onChange={(e) => setSupportEmail(e.target.value)}
+                      placeholder="your.registered.email@example.com"
+                      required
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-main)',
+                        fontSize: '0.82rem',
+                        outline: 'none',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                  </div>
+
+                  {/* Topic / Subject Selection */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                      Query Topic / Category:
+                    </label>
+                    <select
+                      value={supportSubject}
+                      onChange={(e) => setSupportSubject(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-main)',
+                        fontSize: '0.82rem',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <option value="General Query">💬 General Query / Help</option>
+                      <option value="Bug Report / App Issue">🐛 Bug Report / App Issue</option>
+                      <option value="Account & Login Support">🔐 Account & Login Support</option>
+                      <option value="Pulse VIP / Subscription">👑 Pulse VIP / Subscription Query</option>
+                      <option value="Refund & Billing">💳 Refund & Billing</option>
+                      <option value="Feature Suggestion">💡 Feature Suggestion</option>
+                      <option value="Other Inquiry">📝 Other Inquiry</option>
+                    </select>
+                  </div>
+
+                  {/* Message Description */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                      Describe your problem or question:
+                    </label>
+                    <textarea
+                      value={supportMessage}
+                      onChange={(e) => setSupportMessage(e.target.value)}
+                      placeholder="Write your question, issue or feedback here in detail..."
+                      rows={4}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '8px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-main)',
+                        fontSize: '0.82rem',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                        resize: 'vertical',
+                        lineHeight: 1.4
+                      }}
+                    />
+                  </div>
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    disabled={supportSubmitting}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      background: 'linear-gradient(135deg, #6366f1, #a855f7)',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontWeight: 700,
+                      fontSize: '0.86rem',
+                      cursor: supportSubmitting ? 'not-allowed' : 'pointer',
+                      opacity: supportSubmitting ? 0.7 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    {supportSubmitting ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin" />
+                        <span>Submitting to Admin Dashboard...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send size={15} />
+                        <span>Submit Message to Admin</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
             </div>
           )}
         </div>

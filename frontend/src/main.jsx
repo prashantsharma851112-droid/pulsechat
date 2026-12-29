@@ -8,6 +8,11 @@ import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppMusicProvider } from './context/AppMusicContext.jsx';
 import { initSecurityShield } from './utils/securityShield.js';
 import { applyAppDisguise, getAppDisguise } from './utils/appDisguise.js';
+import { initPwaInstallListener, initVisualViewportSync } from './utils/pwaInstall.js';
+
+// Capture Chrome/Android install prompt & keep iOS visualViewport height synced
+initPwaInstallListener();
+initVisualViewportSync();
 
 // Initialize anti-inspect and code protection shield
 initSecurityShield();

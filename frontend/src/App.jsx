@@ -15,6 +15,7 @@ import FullDpModal from './components/common/FullDpModal';
 import Toast from './components/common/Toast';
 import EmojiParticleBurst from './components/common/EmojiParticleBurst';
 import GlobalAppMusicPlayer from './components/common/GlobalAppMusicPlayer';
+import { InstallAppPromptController } from './components/common/InstallAppBanner';
 
 // Code-Splitting: Lazy load heavy modals with automatic retry & reload resilience
 const ProfileModal = lazyWithRetry(() => import('./components/profile/ProfileModal'));
@@ -1193,6 +1194,7 @@ export default function App() {
               onClose={() => setLegalModalTab(null)}
             />
           )}
+          <InstallAppPromptController />
         </React.Suspense>
       </ErrorBoundary>
     );
@@ -1205,7 +1207,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className={`app-root-container ${isMobile ? 'is-mobile' : 'is-desktop'}`} style={{ display: 'flex', height: '100dvh', width: '100%', maxWidth: '100vw', overflow: 'hidden', position: 'relative', background: 'var(--bg-main, #000000)' }}>
+      <div className={`app-root-container ${isMobile ? 'is-mobile' : 'is-desktop'}`} style={{ display: 'flex', height: 'var(--app-height, 100dvh)', width: '100%', maxWidth: '100vw', overflow: 'hidden', position: 'relative', background: 'var(--bg-main, #000000)' }}>
       {/* Master Post-Login Entrance Animation */}
       {showEntrance && (
         <EntranceAnimation
@@ -1474,6 +1476,9 @@ export default function App() {
 
         {/* Global App-Wide Music Player Pill (Auto-pauses when chat music plays) */}
         <GlobalAppMusicPlayer />
+
+        {/* Unified iPhone & Android PWA Install Banner / Guided Prompt */}
+        <InstallAppPromptController />
 
         {/* Compliance & Legal Modal */}
         {legalModalTab && (

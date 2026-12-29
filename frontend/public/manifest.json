@@ -39,6 +39,7 @@
       "label": "PulseChat Screen"
     }
   ],
+  "scope": "/",
   "start_url": "/",
   "background_color": "#000000",
   "theme_color": "#000000",
