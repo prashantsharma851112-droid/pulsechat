@@ -8,7 +8,7 @@ import { useBackHandler, primeBackHistory } from '../../utils/backNavigation';
 import PulseVipBadge from '../common/PulseVipBadge';
 import PulseVibesBar from '../vibes/PulseVibesBar';
 import VibeAuraRing, { resolveUserAura, getProAuraRingClass } from '../common/VibeAuraRing';
-import { Gamepad2, Tv } from 'lucide-react';
+import { Gamepad2, Tv, LifeBuoy } from 'lucide-react';
 import { useAppMusic } from '../../context/AppMusicContext';
 import { playSound } from '../../utils/audio';
 
@@ -33,6 +33,7 @@ const SnapCameraModal = lazyWithRetry(() => import('./SnapCameraModal'));
 const WatchPartyModal = lazyWithRetry(() => import('./WatchPartyModal'));
 const ActivityNotificationsModal = lazyWithRetry(() => import('./ActivityNotificationsModal'));
 const PinLockModal = lazyWithRetry(() => import('../common/PinLockModal'));
+const DirectSupportPanel = lazyWithRetry(() => import('../common/DirectSupportPanel'));
 const UserProfileModal = lazyWithRetry(() => import('./UserProfileModal'));
 const GroupProfileModal = lazyWithRetry(() => import('./GroupProfileModal'));
 import { isChatLocked, isChatMuted, getLockedChats, getMutedChats, isChatHidden, getHiddenLockedChats, isChatArchived, setChatArchived, getArchivedChats, setChatMuted, setChatLocked, getSecurityPin } from '../../utils/securityLock';
@@ -818,7 +819,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   const [allUsers, setAllUsers] = useState(() => getCachedAllUsers(currentUid));
   const [isOnline, setIsOnline] = useState(() => isDeviceOnline());
-  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'game' | 'synced' | 'request'
+  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'game' | 'synced' | 'support' | 'request'
   const [navTab, setNavTab] = useState('chats');
   const [, startTabTransition] = React.useTransition();
   const [chatsExpanded, setChatsExpanded] = useState(false);
@@ -2400,7 +2401,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     );
     if (hasOpenModal || touchStartRef.current.blockedSwipe) return;
 
-    const tabOrder = ['chats', 'groups', 'game', 'synced'];
+    const tabOrder = ['chats', 'groups', 'game', 'synced', 'support'];
     if (Math.abs(deltaX) > 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 750) {
       const idx = tabOrder.indexOf(activeTab);
       if (idx !== -1) {
@@ -4556,8 +4557,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     </div>
     )}
 
-      {/* Pulse Vibes ⚡ 24-Hour Stories Bar (Hidden inside Games tab) */}
-      {!isArchivedView && activeTab !== 'game' && (
+      {/* Pulse Vibes ⚡ 24-Hour Stories Bar (Hidden inside Games & Support tabs) */}
+      {!isArchivedView && activeTab !== 'game' && activeTab !== 'support' && (
         <PulseVibesBar
           onOpenCreateVibe={() => setShowCreateVibe(true)}
           onOpenVibeViewer={(group, allGroups) => {
@@ -4989,6 +4990,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             onOpenFullDp={onOpenFullDp}
           />
 
+        ) : activeTab === 'support' ? (
+          /* DIRECT SUPPORT & HELPDESK TAB */
+          <React.Suspense fallback={<div style={{ padding: '1rem', color: 'var(--text-muted)', fontSize: '0.85rem' }}>Loading Support...</div>}>
+            <DirectSupportPanel />
+          </React.Suspense>
+
         ) : activeTab === 'groups' ? (
           /* GROUPS TAB */
           <div>
@@ -5257,7 +5264,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </div>
       </div>
 
-      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Groups, Games, Watch, Synced) */}
+      {/* WhatsApp-Style Fixed Bottom 6-Tab Navigation Bar (Chats, Groups, Games, Watch, Synced, Support) */}
       {!isArchivedView && (
       <nav
         className="sidebar-tabs sidebar-bottom-nav"
@@ -5305,6 +5312,12 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             label: 'Synced',
             Icon: UserCheck,
             badge: 0
+          },
+          {
+            key: 'support',
+            label: 'Support',
+            Icon: LifeBuoy,
+            badge: 0
           }
         ].map(({ key, label, Icon, badge, badgeClass, badgeColor }) => {
           const isActive = key === 'watch' ? showWatchPartyModal : (!showWatchPartyModal && navTab === key);
@@ -5314,8 +5327,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <button
               key={key}
               type="button"
-              title={label}
-              aria-label={label}
+              title={key === 'support' ? 'Direct Support & Helpdesk' : label}
+              aria-label={key === 'support' ? 'Direct Support & Helpdesk' : label}
               onClick={() => {
                 if (key === 'watch') {
                   primeBackHistory('watch_party');
@@ -5331,7 +5344,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               style={{
                 flex: 1,
                 minWidth: 0,
-                padding: '2px 2px',
+                padding: '2px 1px',
                 background: 'transparent',
                 color: themeIconColor,
                 border: 'none',
@@ -5349,7 +5362,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '4px 14px',
+                padding: '4px 10px',
                 borderRadius: '999px',
                 background: isActive
                   ? (isCustomTheme
@@ -5390,7 +5403,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 )}
               </span>
               <span style={{
-                fontSize: '0.68rem',
+                fontSize: '0.65rem',
                 fontWeight: isActive ? 700 : 500,
                 lineHeight: 1.1,
                 letterSpacing: '0.01em',
@@ -5409,6 +5422,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       )}
 
       {/* Clean Minimal Floating Camera & Music Buttons (Fixed above Bottom Nav) */}
+      {activeTab !== 'support' && (
       <div className="bottom-floating-actions">
         {activeTab === 'groups' && (
           <button
@@ -5518,6 +5532,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
           )}
         </button>
       </div>
+      )}
 
       <ModalErrorBoundary key="all_sidebar_modals_boundary" onReset={() => {
         setShowCreateGroupModal(false);
