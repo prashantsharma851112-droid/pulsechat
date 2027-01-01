@@ -4173,6 +4173,38 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               )}
             </div>
           </VibeAuraRing>
+          {openProfileModal && (
+            <button
+              type="button"
+              data-testid="topbar-dp-edit-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                openProfileModal();
+              }}
+              title="Edit Profile"
+              aria-label="Edit Profile"
+              style={{
+                position: 'absolute',
+                top: '-2px',
+                right: '-4px',
+                width: '19px',
+                height: '19px',
+                padding: 0,
+                borderRadius: '50%',
+                background: 'var(--accent, #6366f1)',
+                color: '#fff',
+                border: '2px solid var(--bg-sidebar, #09090b)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                zIndex: 12,
+                boxShadow: '0 2px 6px rgba(0,0,0,0.45)'
+              }}
+            >
+              <Edit3 size={10} strokeWidth={2.5} />
+            </button>
+          )}
         </div>
           <div
             ref={switchAccountMenuRef}
