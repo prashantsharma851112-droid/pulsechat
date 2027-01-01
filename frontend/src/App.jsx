@@ -13,6 +13,7 @@ const Register = lazyWithRetry(() => import('./components/auth/Register'));
 const ChatWindow = lazyWithRetry(() => import('./components/chat/ChatWindow'));
 import FullDpModal from './components/common/FullDpModal';
 import Toast from './components/common/Toast';
+import GenderQuickPrompt, { isGenderPromptDismissed } from './components/common/GenderQuickPrompt';
 import EmojiParticleBurst from './components/common/EmojiParticleBurst';
 import GlobalAppMusicPlayer from './components/common/GlobalAppMusicPlayer';
 import { InstallAppPromptController } from './components/common/InstallAppBanner';
@@ -151,6 +152,7 @@ export default function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [showRestorePromptModal, setShowRestorePromptModal] = useState(false);
+  const [genderPromptDismissedId, setGenderPromptDismissedId] = useState('');
   const [fullDpData, setFullDpData] = useState(null); // { imageUrl, name, username }
 
   // App Lock Authentication State
@@ -1481,6 +1483,22 @@ export default function App() {
 
         {/* Unified iPhone & Android PWA Install Banner / Guided Prompt */}
         <InstallAppPromptController />
+
+        {/* Quick 1-Tap Male / Female Prompt for existing users missing gender */}
+        {user &&
+          !user.gender &&
+          !String(user.id || '').startsWith('guest_') &&
+          !showOnboardingModal &&
+          !showRestorePromptModal &&
+          (!isAppLockEnabled() || isAppUnlocked) &&
+          genderPromptDismissedId !== user.id &&
+          !isGenderPromptDismissed(user.id) && (
+            <GenderQuickPrompt
+              variant="floating"
+              onDismiss={() => setGenderPromptDismissedId(user.id)}
+              onSaved={() => setGenderPromptDismissedId(user.id)}
+            />
+          )}
 
         {/* Compliance & Legal Modal */}
         {legalModalTab && (

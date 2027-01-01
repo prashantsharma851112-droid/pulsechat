@@ -6,6 +6,7 @@ import { SocketContext } from '../../context/SocketContext';
 import { playSound } from '../../utils/audio';
 import { useBackHandler } from '../../utils/backNavigation';
 import { getPublicAppOrigin } from '../../utils/config';
+import GenderQuickPrompt from '../common/GenderQuickPrompt';
 import CoupleIsland3DGame from './CoupleIsland3DGame';
 import CoupleMazeQuestGame from './CoupleMazeQuestGame';
 import CoupleDeepHeartsGame from './CoupleDeepHeartsGame';
@@ -429,6 +430,16 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* Quick 1-Tap Gender Selector for existing users without saved Male/Female */}
+      {(!user?.gender || (user.gender !== 'male' && user.gender !== 'female')) && (
+        <GenderQuickPrompt
+          variant="inline"
+          onSaved={() => {
+            try { playSound('pop'); } catch {}
+          }}
+        />
+      )}
+
       {/* Romantic Couples Zone Pairing Banner */}
       <div style={{
         background: pairedPartner
