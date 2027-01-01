@@ -370,13 +370,16 @@ function GameVoiceChat({ chatId, partnerName = 'Partner', partnerId = null, comp
   useEffect(() => {
     if (!socket || !chatId) return;
 
-    // Join Game Voice Room
-    socket.emit('game_voice_join', {
-      chatId,
-      userId: myUserId,
-      userName: myUserName,
-      userAvatar: user?.avatar
-    });
+    // Join Game Voice Room (also re-joins automatically if socket reconnects)
+    const joinVoiceRoom = () => {
+      socket.emit('game_voice_join', {
+        chatId,
+        userId: myUserId,
+        userName: myUserName,
+        userAvatar: user?.avatar
+      });
+    };
+    joinVoiceRoom();
 
     // When another peer enters the game voice chat, this peer initiates the WebRTC offer
     const handlePeerJoined = async ({ userId, userName, socketId }) => {
@@ -496,6 +499,7 @@ function GameVoiceChat({ chatId, partnerName = 'Partner', partnerId = null, comp
     socket.on('game_voice_signal', handleSignal);
     socket.on('game_voice_state_changed', handleStateChanged);
     socket.on('game_voice_peer_left', handlePeerLeft);
+    socket.on('connect', joinVoiceRoom);
 
     return () => {
       socket.off('game_voice_peer_joined', handlePeerJoined);
@@ -503,6 +507,7 @@ function GameVoiceChat({ chatId, partnerName = 'Partner', partnerId = null, comp
       socket.off('game_voice_signal', handleSignal);
       socket.off('game_voice_state_changed', handleStateChanged);
       socket.off('game_voice_peer_left', handlePeerLeft);
+      socket.off('connect', joinVoiceRoom);
 
       socket.emit('game_voice_leave', { chatId, userId: myUserId });
 

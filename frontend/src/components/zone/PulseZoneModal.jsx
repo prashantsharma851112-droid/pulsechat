@@ -548,8 +548,8 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
   const handleBackFromGame = useCallback(() => setSelectedGame(null), []);
 
-  const isInlineContainer = inlineMode && !isCoupleGameActive && !selectedGame && !selectedPlayerId;
-  const isAnyGameActive = isCoupleGameActive || Boolean(selectedGame);
+  const isInlineContainer = inlineMode && !selectedGame && !selectedPlayerId;
+  const isAnyGameActive = Boolean(selectedGame);
 
   const zoneNode = (
     <div

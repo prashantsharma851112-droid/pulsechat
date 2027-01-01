@@ -742,7 +742,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
                 <span style={{ fontSize: '0.62rem', background: '#38bdf8', color: '#0f172a', padding: '1px 6px', borderRadius: '6px', fontWeight: 900 }}>REAL 3D</span>
               </div>
               <div style={{ fontSize: '0.74rem', color: '#cbd5e1', marginTop: '2px', lineHeight: 1.3 }}>
-                Co-op 3D tropical island! Walk together, hold hands, collect love crystals & chat via Free Fire Mic.
+                Realistic 3D adventure island! Explore Waterfall Gorge, Rope Bridge, Campfire & Sun Sanctuary with live mic & 7 Heart Relics.
               </div>
             </div>
           </div>
