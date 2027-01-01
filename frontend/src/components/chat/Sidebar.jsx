@@ -4546,17 +4546,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 }}
               />
 
-              {/* Create New Group */}
-              <SidebarMenuItem
-                icon={Users}
-                iconColor="#10b981"
-                label="New Group"
-                onClick={() => {
-                  setShowTopMenu(false);
-                  setShowCreateGroupModal(true);
-                }}
-              />
-
               {/* Refer & Earn (Directly below Feature Tour Guide, heading name only, no description) */}
               <SidebarMenuItem
                 icon={Sparkles}
