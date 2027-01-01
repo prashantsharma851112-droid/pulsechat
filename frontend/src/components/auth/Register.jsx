@@ -8,7 +8,8 @@ import {
   AuthSwitchLink,
   AuthBackButton,
   AuthResendButton,
-  AuthLegalFooter
+  AuthLegalFooter,
+  GenderSelectorPill
 } from './Login';
 
 // =========================================================================
@@ -80,6 +81,9 @@ export default function Register({ switchToLogin }) {
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [gender, setGender] = useState('');
+  const genderRef = React.useRef('');
+  useEffect(() => { genderRef.current = gender; }, [gender]);
   const [referralCode, setReferralCode] = useState(() => {
     try {
       const pending = localStorage.getItem('pulsechat_pending_referral');
@@ -232,7 +236,8 @@ export default function Register({ switchToLogin }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           credential: response.credential,
-          referralCode: refToPass
+          referralCode: refToPass,
+          gender: genderRef.current || undefined
         })
       });
       const data = await res.json();
@@ -271,6 +276,7 @@ export default function Register({ switchToLogin }) {
           displayName: displayName.trim(),
           username: username.trim(),
           password,
+          gender: gender || undefined,
           referralCode: referralCode ? referralCode.trim().toUpperCase() : undefined
         }),
         signal: controller.signal
@@ -504,6 +510,8 @@ export default function Register({ switchToLogin }) {
                   placeholder="••••••••"
                 />
               </div>
+
+              <GenderSelectorPill value={gender} onChange={setGender} />
 
               {/* Referral Code (Auto-filled from invite link or friend's code) */}
               <div style={{ marginBottom: '0.75rem' }}>

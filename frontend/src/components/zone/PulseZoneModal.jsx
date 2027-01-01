@@ -546,7 +546,17 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
     fetchLeaderboard(leaderboardCategory);
   }, [token, user, updateUserProfile, leaderboardCategory, fetchLeaderboard]);
 
-  const handleBackFromGame = useCallback(() => setSelectedGame(null), []);
+  const handleBackFromGame = useCallback(() => {
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if (typeof screen !== 'undefined' && screen.orientation && screen.orientation.unlock) {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+    setSelectedGame(null);
+  }, []);
 
   const isInlineContainer = inlineMode && !selectedGame && !selectedPlayerId;
   const isAnyGameActive = Boolean(selectedGame);
@@ -825,7 +835,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           )}
 
           {activeTab === 'games' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={isAnyGameActive ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%' } : { display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
               {/* When no game is selected: Clean Arcade Launcher Cards */}
               {selectedGame === null ? (
@@ -915,52 +925,53 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                 </div>
               ) : (
                 /* When a game is selected: Full-Page / Full-Screen Game Only */
-                <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100dvh', width: '100%', overflow: 'hidden', background: '#090d16' }}>
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: 'calc(10px + env(safe-area-inset-top, 0px)) 14px 10px 14px',
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-                    background: 'rgba(15, 23, 42, 0.96)',
-                    flexShrink: 0
-                  }}>
-                    <button
-                      onClick={() => setSelectedGame(null)}
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.08)',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        borderRadius: '20px',
-                        color: '#fff',
-                        padding: '6px 14px',
-                        fontSize: '0.8rem',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      <ArrowLeft size={15} /> All Games
-                    </button>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {selectedGame === 'candy' && <span>💎 Gem Rush Pop</span>}
-                      {selectedGame === 'temple' && <span>🗿 Pulse Runner 3D</span>}
-                      {selectedGame === 'chess' && <span>♟️ 3D Chess</span>}
-                      {selectedGame === 'arrow' && <span>🎯 Arrow Puzzle</span>}
-                      {selectedGame === 'tapper' && <span>⚡ Speed Tapper</span>}
-                      {selectedGame === 'tictactoe' && <span>❌⭕ Tic-Tac-Toe Arena</span>}
-                      {selectedGame === 'draw' && <span>🎨 Whiteboard Studio (Offline)</span>}
+                <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%', width: '100%', overflow: 'hidden', background: '#090d16' }}>
+                  {selectedGame !== 'temple' && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: 'calc(10px + env(safe-area-inset-top, 0px)) 14px 10px 14px',
+                      borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                      background: 'rgba(15, 23, 42, 0.96)',
+                      flexShrink: 0
+                    }}>
+                      <button
+                        onClick={handleBackFromGame}
+                        style={{
+                          background: 'rgba(255, 255, 255, 0.08)',
+                          border: '1px solid rgba(255, 255, 255, 0.15)',
+                          borderRadius: '20px',
+                          color: '#fff',
+                          padding: '6px 14px',
+                          fontSize: '0.8rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <ArrowLeft size={15} /> All Games
+                      </button>
+                      <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {selectedGame === 'candy' && <span>💎 Gem Rush Pop</span>}
+                        {selectedGame === 'chess' && <span>♟️ 3D Chess</span>}
+                        {selectedGame === 'arrow' && <span>🎯 Arrow Puzzle</span>}
+                        {selectedGame === 'tapper' && <span>⚡ Speed Tapper</span>}
+                        {selectedGame === 'tictactoe' && <span>❌⭕ Tic-Tac-Toe Arena</span>}
+                        {selectedGame === 'draw' && <span>🎨 Whiteboard Studio (Offline)</span>}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div style={{
                     flex: 1,
                     minHeight: 0,
-                    overflowY: 'auto',
+                    overflowY: selectedGame === 'temple' ? 'hidden' : 'auto',
                     overflowX: 'hidden',
-                    padding: '12px 12px calc(18px + env(safe-area-inset-bottom, 0px)) 12px',
+                    padding: selectedGame === 'temple' ? 0 : '8px 8px calc(12px + env(safe-area-inset-bottom, 0px)) 8px',
                     WebkitOverflowScrolling: 'touch',
                     display: 'flex',
                     flexDirection: 'column'

@@ -355,6 +355,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
     }
   });
   const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => (typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false));
   const [graphicsQuality, setGraphicsQuality] = useState(() => {
     try {
       return localStorage.getItem('pulsechat_temple_graphics') || 'balanced';
@@ -362,6 +363,28 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       return 'balanced';
     }
   });
+
+  const enterFullscreenMobile = useCallback(() => {
+    try {
+      if (typeof document === 'undefined') return;
+      const rootEl = document.documentElement;
+      if (!document.fullscreenElement && rootEl.requestFullscreen && window.innerWidth < 900) {
+        rootEl.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      }
+    } catch (_) {}
+  }, []);
+
+  const toggleFullscreen = useCallback((e) => {
+    if (e) e.stopPropagation();
+    try {
+      if (typeof document === 'undefined') return;
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {});
+      } else {
+        document.exitFullscreen?.().then(() => setIsFullscreen(false)).catch(() => {});
+      }
+    } catch (_) {}
+  }, []);
 
   // High-frequency DOM refs (Zero React state re-renders inside 60 FPS loop)
   const scoreTextRef = useRef(null);
@@ -720,6 +743,9 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     container.innerHTML = '';
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
 
     // Procedural HDR-like Environment Map for Realistic Specular & Metallic Gold/Water Reflections
@@ -906,7 +932,9 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
     };
 
     window.addEventListener('resize', handleResize, { passive: true });
@@ -915,6 +943,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       resizeObserver = new ResizeObserver(handleResize);
       resizeObserver.observe(container);
     }
+    const rafResize = requestAnimationFrame(handleResize);
 
     const onTouchStart = (e) => handleTouchStart(e);
     const onTouchMove = (e) => handleTouchMove(e);
@@ -924,6 +953,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
     container.addEventListener('touchend', onTouchEnd, { passive: false });
 
     return () => {
+      cancelAnimationFrame(rafResize);
       window.removeEventListener('resize', handleResize);
       if (resizeObserver) resizeObserver.disconnect();
       container.removeEventListener('touchstart', onTouchStart);
@@ -1003,12 +1033,13 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
     if (popupsContainerRef.current) popupsContainerRef.current.innerHTML = '';
 
     setGameState('playing');
+    enterFullscreenMobile();
 
     if (audioRef.current) {
       audioRef.current.init();
       audioRef.current.startTribalMusic(148);
     }
-  }, []);
+  }, [enterFullscreenMobile]);
 
   // Keyboard controls (depends cleanly on startGame)
   useEffect(() => {
@@ -1648,16 +1679,16 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       style={{
         position: 'relative',
         width: '100%',
-        height: '560px',
-        maxWidth: '960px',
-        margin: '0 auto',
-        borderRadius: '22px',
+        height: '100%',
+        flex: 1,
+        minHeight: 0,
+        margin: 0,
+        borderRadius: 0,
         overflow: 'hidden',
         background: '#061510',
         display: 'flex',
         flexDirection: 'column',
-        boxShadow: '0 25px 60px rgba(0,0,0,0.9), 0 0 36px rgba(245, 158, 11, 0.25)',
-        border: '1.5px solid rgba(245, 158, 11, 0.48)',
+        border: 'none',
         userSelect: 'none',
         touchAction: 'none'
       }}
@@ -1668,8 +1699,36 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       onPointerMove={handlePointerMove}
       onPointerUp={handleTouchEnd}
     >
+      {/* FLOATING ALL GAMES BACK & FULLSCREEN PILLS (Menu / Playing) */}
+      {onBack && gameState !== 'playing' && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onBack(); }}
+          style={{
+            position: 'absolute',
+            top: 'calc(12px + env(safe-area-inset-top, 0px))',
+            left: '14px',
+            zIndex: 55,
+            background: 'rgba(15, 23, 42, 0.85)',
+            border: '1px solid rgba(251, 191, 36, 0.45)',
+            color: '#fff',
+            borderRadius: '20px',
+            padding: '7px 14px',
+            fontSize: '0.78rem',
+            fontWeight: 800,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '5px',
+            backdropFilter: 'blur(8px)'
+          }}
+        >
+          ← All Games
+        </button>
+      )}
+
       {/* TOP LEFT: Runner Power Medallion */}
-      <div style={{ position: 'absolute', top: 14, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: 14, zIndex: 25, display: gameState === 'playing' ? 'flex' : 'none', alignItems: 'center', gap: '8px' }}>
         <div style={{
           ...panelGlassStyle,
           width: '54px',
@@ -1755,6 +1814,27 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
             title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
           >
             {isMuted ? 'MUTE' : 'SFX'}
+          </button>
+
+          <button
+            onClick={toggleFullscreen}
+            style={{
+              ...panelGlassStyle,
+              width: '40px',
+              height: '40px',
+              borderRadius: '12px',
+              cursor: 'pointer',
+              color: isFullscreen ? '#34d399' : '#fbbf24',
+              fontSize: '0.9rem',
+              fontWeight: 900,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          >
+            {isFullscreen ? '✕' : '⛶'}
           </button>
         </div>
       )}
@@ -1938,7 +2018,7 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
       `}</style>
 
       {/* 3D WebGL Canvas Mount */}
-      <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative' }} />
+      <div ref={containerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
       {/* START MENU OVERLAY */}
       {gameState === 'menu' && (

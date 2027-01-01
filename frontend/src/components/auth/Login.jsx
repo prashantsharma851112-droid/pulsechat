@@ -68,6 +68,48 @@ export const LoginGoogleButton = React.memo(function LoginGoogleButton({
   );
 });
 
+export const GenderSelectorPill = React.memo(function GenderSelectorPill({ value, onChange, label = 'Gender (3D Character)' }) {
+  return (
+    <div style={{ marginBottom: '0.75rem' }}>
+      <label className="form-label" style={{ marginBottom: '0.35rem', display: 'block' }}>{label}</label>
+      <div style={{ display: 'flex', gap: '8px' }}>
+        {[
+          { id: 'male', text: '👦 Male', border: 'rgba(56, 189, 248, 0.7)', bg: 'rgba(14, 165, 233, 0.18)', col: '#7dd3fc' },
+          { id: 'female', text: '👧 Female', border: 'rgba(244, 114, 182, 0.75)', bg: 'rgba(236, 72, 153, 0.2)', col: '#f9a8d4' }
+        ].map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onChange(active ? '' : opt.id)}
+              className="interactive-tap"
+              style={{
+                flex: 1,
+                padding: '0.52rem 0.65rem',
+                borderRadius: '12px',
+                border: active ? `1.5px solid ${opt.border}` : '1px solid var(--border)',
+                background: active ? opt.bg : 'var(--hover-bg)',
+                color: active ? opt.col : 'var(--text-main)',
+                fontWeight: 700,
+                fontSize: '0.84rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              {opt.text}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 export const LoginForgotPasswordButton = React.memo(function LoginForgotPasswordButton({ onClick }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.85rem' }}>
@@ -304,6 +346,9 @@ export default function Login({ switchToRegister }) {
   // Credentials for login
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [gender, setGender] = useState('');
+  const genderRef = React.useRef('');
+  useEffect(() => { genderRef.current = gender; }, [gender]);
 
   // States for Forgot Password flow
   const [forgotEmail, setForgotEmail] = useState('');
@@ -415,7 +460,7 @@ export default function Login({ switchToRegister }) {
       const res = await fetch(`${BACKEND_URL}/api/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential: response.credential })
+        body: JSON.stringify({ credential: response.credential, gender: genderRef.current || undefined })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Google Sign-In failed.');
@@ -442,7 +487,7 @@ export default function Login({ switchToRegister }) {
       const res = await fetch(`${BACKEND_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: identifier.trim(), password }),
+        body: JSON.stringify({ identifier: identifier.trim(), password, gender: gender || undefined }),
         signal: controller.signal
       });
       clearTimeout(timeoutId);
@@ -498,7 +543,8 @@ export default function Login({ switchToRegister }) {
         body: JSON.stringify({
           email: unverifiedEmail.trim(),
           otp: otpCode.trim(),
-          userId: unverifiedUserId
+          userId: unverifiedUserId,
+          gender: gender || undefined
         }),
         signal: controller.signal
       });
@@ -784,6 +830,9 @@ export default function Login({ switchToRegister }) {
                 />
               </div>
             </div>
+
+            {/* Gender Selector (Identifies Male / Female 3D Character) */}
+            <GenderSelectorPill value={gender} onChange={setGender} />
 
             {/* Forgot Password Link (Atomic Isolated) */}
             <LoginForgotPasswordButton onClick={handleGoToForgotEmail} />

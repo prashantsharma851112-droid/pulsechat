@@ -23,7 +23,7 @@ router.get('/', authMiddleware, async (req, res) => {
       email: { $ne: 'reviewer@pulsechat.app' }
     })
       .sort({ createdAt: -1, _id: -1 })
-      .select('id username displayName avatar isEmailVerified status email createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura')
+      .select('id username displayName avatar gender isEmailVerified status email createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura')
       .limit(200)
       .lean();
     res.json(results);
@@ -83,7 +83,7 @@ router.get('/search', authMiddleware, async (req, res) => {
       ]
     })
     .sort({ createdAt: -1, _id: -1 })
-    .select('id username displayName avatar isEmailVerified status email createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura musicNote')
+    .select('id username displayName avatar gender isEmailVerified status email createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura musicNote')
     .limit(50)
     .lean();
 
@@ -98,7 +98,7 @@ router.get('/search', authMiddleware, async (req, res) => {
 router.put('/profile', authMiddleware, async (req, res) => {
   try {
     const targetUserId = req.userId || req.user?.id || req.user?.userId;
-    const { username, displayName, avatar, status, hideReadReceipts, hideOnlineStatus } = req.body;
+    const { username, displayName, avatar, status, gender, hideReadReceipts, hideOnlineStatus } = req.body;
     const updates = {};
     if (username !== undefined && username.trim() !== '') {
       const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
@@ -126,6 +126,10 @@ router.put('/profile', authMiddleware, async (req, res) => {
       }
     }
     if (status !== undefined) updates.status = status.trim();
+    if (gender !== undefined) {
+      const cleanG = String(gender || '').trim().toLowerCase();
+      if (cleanG === 'male' || cleanG === 'female' || cleanG === '') updates.gender = cleanG;
+    }
     if (hideReadReceipts !== undefined) updates.hideReadReceipts = Boolean(hideReadReceipts);
     if (hideOnlineStatus !== undefined) updates.hideOnlineStatus = Boolean(hideOnlineStatus);
 
@@ -161,6 +165,7 @@ router.put('/profile', authMiddleware, async (req, res) => {
         username: userWithoutPass.username,
         displayName: userWithoutPass.displayName,
         avatar: userWithoutPass.avatar,
+        gender: userWithoutPass.gender || '',
         status: userWithoutPass.status,
         isPro: Boolean(userWithoutPass.isPro),
         proTier: userWithoutPass.proTier,

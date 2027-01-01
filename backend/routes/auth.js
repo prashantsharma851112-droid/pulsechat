@@ -84,6 +84,12 @@ async function verifyGoogleIdToken(idToken) {
   });
 }
 
+const normalizeGender = (val) => {
+  const g = String(val || '').trim().toLowerCase();
+  if (g === 'male' || g === 'female') return g;
+  return '';
+};
+
 // Live Username Availability Check (instant index lookup)
 router.get('/check-username/:username', async (req, res) => {
   const username = req.params.username.toLowerCase().trim();
@@ -99,7 +105,8 @@ router.get('/google-client-id', (req, res) => {
 // Register with Email, Password & Unique @username
 router.post('/register', authCredentialLimiter, async (req, res) => {
   try {
-    const { email, password, username, displayName, referralCode } = req.body;
+    const { email, password, username, displayName, referralCode, gender } = req.body;
+    const cleanGender = normalizeGender(gender);
 
     if (!email || !password || !username || !displayName) {
       return res.status(400).json({ error: 'All fields are required.' });
@@ -155,6 +162,7 @@ router.post('/register', authCredentialLimiter, async (req, res) => {
         passwordHash,
         displayName: displayName.trim(),
         avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${cleanUsername}`,
+        ...(cleanGender ? { gender: cleanGender } : {}),
         otpCode: otp,
         otpExpires,
         pendingReferralCode: referralCode ? referralCode.trim().toUpperCase() : existingEmail.pendingReferralCode || null
@@ -168,6 +176,7 @@ router.post('/register', authCredentialLimiter, async (req, res) => {
         passwordHash,
         displayName: displayName.trim(),
         avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${cleanUsername}`,
+        ...(cleanGender ? { gender: cleanGender } : {}),
         otpCode: otp,
         otpExpires,
         pendingReferralCode: referralCode ? referralCode.trim().toUpperCase() : existingUsername.pendingReferralCode || null
@@ -183,6 +192,7 @@ router.post('/register', authCredentialLimiter, async (req, res) => {
         passwordHash,
         displayName: displayName.trim(),
         avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${cleanUsername}`,
+        gender: cleanGender,
         status: 'Hey there! I am using PulseChat.',
         isEmailVerified: false,
         otpCode: otp,
@@ -240,7 +250,8 @@ router.post('/register', authCredentialLimiter, async (req, res) => {
 // Login via Email OR Username + Password
 router.post('/login', authCredentialLimiter, async (req, res) => {
   try {
-    const { identifier, password } = req.body;
+    const { identifier, password, gender } = req.body;
+    const cleanGender = normalizeGender(gender);
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Please enter Email/Username and Password.' });
     }
@@ -284,7 +295,8 @@ router.post('/login', authCredentialLimiter, async (req, res) => {
 
       await db.updateUser(user.id, {
         otpCode: otp,
-        otpExpires
+        otpExpires,
+        ...(cleanGender ? { gender: cleanGender } : {})
       });
 
       let mailResult = { delivered: false };
@@ -304,6 +316,12 @@ router.post('/login', authCredentialLimiter, async (req, res) => {
         fallbackOtp: !mailResult.delivered ? otp : undefined,
         mailError: !mailResult.delivered ? mailResult.error : undefined
       });
+    }
+
+    if (cleanGender && user.gender !== cleanGender) {
+      const updatedUser = await db.updateUser(user.id, { gender: cleanGender });
+      if (updatedUser) user = updatedUser;
+      else user.gender = cleanGender;
     }
 
     const token = jwt.sign(
@@ -454,7 +472,8 @@ router.post('/send-otp', otpActionLimiter, async (req, res) => {
 // Verify OTP & Activate Account / Log In
 router.post('/verify-otp', otpActionLimiter, async (req, res) => {
   try {
-    const { email, otp, userId } = req.body;
+    const { email, otp, userId, gender } = req.body;
+    const cleanGender = normalizeGender(gender);
     if (!otp) return res.status(400).json({ error: 'OTP code is required.' });
 
     const cleanEmail = (email || '').toLowerCase().trim();
@@ -487,13 +506,15 @@ router.post('/verify-otp', otpActionLimiter, async (req, res) => {
     let updated = await db.updateUser(targetId, {
       isEmailVerified: true,
       otpCode: null,
-      otpExpires: null
+      otpExpires: null,
+      ...(cleanGender ? { gender: cleanGender } : {})
     });
 
     if (!updated) {
       user.isEmailVerified = true;
       user.otpCode = null;
       user.otpExpires = null;
+      if (cleanGender) user.gender = cleanGender;
       await user.save();
       updated = user.toObject ? user.toObject() : user;
     }
@@ -663,7 +684,8 @@ router.post('/reset-password', authCredentialLimiter, async (req, res) => {
 // Directly validates real Google accounts (already verified by Google)
 router.post('/google', authCredentialLimiter, async (req, res) => {
   try {
-    const { credential, referralCode } = req.body;
+    const { credential, referralCode, gender } = req.body;
+    const cleanGender = normalizeGender(gender);
     if (!credential) {
       return res.status(400).json({ error: 'Google credential token is required.' });
     }
@@ -682,10 +704,11 @@ router.post('/google', authCredentialLimiter, async (req, res) => {
     let user = await User.findOne({ email: googleEmail });
 
     if (user) {
-      // Existing user: ensure marked verified and avatar updated if empty
+      // Existing user: ensure marked verified and avatar/gender updated if supplied
       const updates = {};
       if (!user.isEmailVerified) updates.isEmailVerified = true;
       if (!user.avatar && googlePayload.picture) updates.avatar = googlePayload.picture;
+      if (cleanGender && user.gender !== cleanGender) updates.gender = cleanGender;
 
       if (Object.keys(updates).length > 0) {
         user = await db.updateUser(user.id, updates);
@@ -712,6 +735,7 @@ router.post('/google', authCredentialLimiter, async (req, res) => {
         passwordHash,
         displayName: googlePayload.name || candidateUsername,
         avatar: googlePayload.picture || `https://api.dicebear.com/7.x/avataaars/svg?seed=${candidateUsername}`,
+        gender: cleanGender,
         status: 'Hey there! I am using PulseChat.',
         isEmailVerified: true,
         isPro: false,
@@ -885,6 +909,7 @@ router.post('/guest-session', async (req, res) => {
       passwordHash,
       displayName,
       avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${username}`,
+      gender: normalizeGender(req.body?.gender),
       status: 'Exploring PulseChat as Guest ⚡',
       isEmailVerified: true,
       isGuest: true,
@@ -895,6 +920,7 @@ router.post('/guest-session', async (req, res) => {
     };
 
     await db.saveUser(newUser);
+
     const token = jwt.sign(
       { id: newUser.id, username: newUser.username, email: newUser.email, isGuest: true },
       config.JWT_SECRET,

@@ -92,6 +92,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
         id: curUser?.id || curUser?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
         name: curUser?.displayName || curUser?.username || 'You',
         avatar: curUser?.avatar || '',
+        gender: curUser?.gender || '',
         color: '#38bdf8'
       };
     };
@@ -264,6 +265,7 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
       id: user?.id || user?._id || `u_${socket.id || Math.random().toString(36).slice(2, 8)}`,
       name: user?.displayName || user?.username || 'Partner',
       avatar: user?.avatar || '',
+      gender: user?.gender || '',
       color: '#ec4899'
     };
 
@@ -363,16 +365,13 @@ export default function CoupleGamesHub({ onGameActiveChange }) {
           left: 0,
           right: 0,
           bottom: 0,
-          width: '100%',
+          width: '100vw',
           height: '100dvh',
           zIndex: 99999,
           background: '#090d16',
           overflow: 'hidden',
           boxSizing: 'border-box',
-          paddingTop: 'env(safe-area-inset-top, 0px)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          paddingLeft: 'env(safe-area-inset-left, 0px)',
-          paddingRight: 'env(safe-area-inset-right, 0px)'
+          padding: 0
         }}
       >
         {gameEl}

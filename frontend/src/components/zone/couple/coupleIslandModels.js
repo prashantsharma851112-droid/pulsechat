@@ -78,128 +78,178 @@ const createNametagSprite = (nameText, variant = 'host', track) => {
   return sprite;
 };
 
-// High-Detail Sculpted Adventure Avatar (NO stick figures / NO cubes)
-export const buildAdventureAvatar = ({ name, variant = 'host', shadowTex, glowTex }, track) => {
+// High-Detail Sculpted Male / Female Adventure Avatar (NO stick figures / NO cubes)
+export const buildAdventureAvatar = ({ name, variant = 'host', gender = '', shadowTex, glowTex }, track) => {
   const root = new THREE.Group();
   const geo = (g) => track(g);
   const mat = (opts) => track(new THREE.MeshStandardMaterial(opts));
 
+  const cleanGender = String(gender || '').trim().toLowerCase();
+  const isFemale = cleanGender === 'female' ? true : (cleanGender === 'male' ? false : variant === 'partner');
   const isPartner = variant === 'partner';
   const isOther = variant === 'other';
-  const accentHex = isPartner ? 0xf43f5e : isOther ? 0x8b5cf6 : 0x0284c7;
-  const tunicHex = isPartner ? 0xffe4e6 : isOther ? 0xede9fe : 0xf1f5f9;
-  const headbandHex = isPartner ? 0xe11d48 : isOther ? 0x7c3aed : 0x0ea5e9;
 
-  const skinMat = mat({ color: 0xdfa282, roughness: 0.55, metalness: 0.04 });
-  const hairMat = mat({ color: isPartner ? 0x451a03 : 0x7c2d12, roughness: 0.78 });
-  const tunicMat = mat({ color: tunicHex, roughness: 0.72 });
-  const vestMat = mat({ color: accentHex, roughness: 0.52, metalness: 0.12 });
-  const bandMat = mat({ color: headbandHex, roughness: 0.45, emissive: headbandHex, emissiveIntensity: 0.18 });
-  const leatherMat = mat({ color: 0x5c2d12, roughness: 0.52, metalness: 0.1 });
+  const accentHex = isFemale ? (isPartner ? 0xf43f5e : 0xec4899) : (isOther ? 0x8b5cf6 : 0x0284c7);
+  const tunicHex = isFemale ? 0xfff1f2 : (isOther ? 0xede9fe : 0xf1f5f9);
+  const headbandHex = isFemale ? 0xf43f5e : (isOther ? 0x7c3aed : 0x0ea5e9);
+
+  const skinMat = mat({ color: isFemale ? 0xeab598 : 0xdfa282, roughness: 0.52, metalness: 0.04 });
+  const hairMat = mat({ color: isFemale ? 0x3b180a : 0x2c1608, roughness: 0.72 });
+  const tunicMat = mat({ color: tunicHex, roughness: 0.7 });
+  const vestMat = mat({ color: accentHex, roughness: 0.48, metalness: 0.14 });
+  const bandMat = mat({ color: headbandHex, roughness: 0.4, emissive: headbandHex, emissiveIntensity: 0.22 });
+  const leatherMat = mat({ color: isFemale ? 0x7c2d12 : 0x5c2d12, roughness: 0.52, metalness: 0.1 });
   const brassMat = mat({ color: 0xfbbf24, roughness: 0.25, metalness: 0.88 });
-  const pantsMat = mat({ color: isPartner ? 0x1e293b : 0x2f441f, roughness: 0.78 });
-  const bootMat = mat({ color: 0x451a03, roughness: 0.6 });
+  const pantsMat = mat({ color: isFemale ? 0x312e81 : 0x2f441f, roughness: 0.78 });
+  const bootMat = mat({ color: isFemale ? 0x7f1d1d : 0x451a03, roughness: 0.58 });
 
   // Scale height cleanly so avatar ground sits right at root.y = 0
   const rig = new THREE.Group();
-  rig.scale.setScalar(0.92);
+  rig.scale.setScalar(isFemale ? 0.89 : 0.94);
   root.add(rig);
 
-  // 1. Contoured Lathe Torso + Adventure Vest + Satchel Pack
+  // 1. Contoured Lathe Torso (Male: athletic broad shoulder; Female: contoured hourglass + flared skirt)
   const torso = new THREE.Group();
   torso.position.y = 1.38;
-  const torsoGeo = geo(new THREE.LatheGeometry([
+  const torsoGeo = geo(new THREE.LatheGeometry(isFemale ? [
     new THREE.Vector2(0.0, -0.42),
-    new THREE.Vector2(0.27, -0.4),
+    new THREE.Vector2(0.24, -0.40),
+    new THREE.Vector2(0.20, -0.14),
+    new THREE.Vector2(0.27, 0.08),
+    new THREE.Vector2(0.29, 0.30),
+    new THREE.Vector2(0.26, 0.46),
+    new THREE.Vector2(0.14, 0.51),
+    new THREE.Vector2(0.0, 0.51)
+  ] : [
+    new THREE.Vector2(0.0, -0.42),
+    new THREE.Vector2(0.27, -0.40),
     new THREE.Vector2(0.26, -0.16),
-    new THREE.Vector2(0.31, 0.06),
-    new THREE.Vector2(0.37, 0.34),
-    new THREE.Vector2(0.33, 0.48),
+    new THREE.Vector2(0.32, 0.06),
+    new THREE.Vector2(0.38, 0.34),
+    new THREE.Vector2(0.34, 0.48),
     new THREE.Vector2(0.16, 0.52),
     new THREE.Vector2(0.0, 0.52)
   ], 18));
-  torsoGeo.scale(1.04, 1.0, 0.76);
+  torsoGeo.scale(isFemale ? 0.94 : 1.06, 1.0, isFemale ? 0.72 : 0.78);
   torso.add(new THREE.Mesh(torsoGeo, tunicMat));
 
   // Stylized explorer vest jacket collar & belt
-  const vest = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.34, 0.29, 0.48, 16, 1, true)), vestMat);
-  vest.scale.set(1.08, 1, 0.82);
+  const vest = new THREE.Mesh(geo(new THREE.CylinderGeometry(isFemale ? 0.28 : 0.35, isFemale ? 0.22 : 0.29, 0.46, 16, 1, true)), vestMat);
+  vest.scale.set(isFemale ? 0.98 : 1.08, 1, isFemale ? 0.76 : 0.82);
   vest.position.y = 0.05;
   torso.add(vest);
 
-  const belt = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.29, 0.3, 0.09, 16)), leatherMat);
-  belt.scale.set(1.06, 1, 0.78);
-  belt.position.y = -0.35;
+  // Female flared pleated adventure skirt
+  if (isFemale) {
+    const skirt = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.24, 0.42, 0.38, 18)), vestMat);
+    skirt.scale.set(1.0, 1.0, 0.84);
+    skirt.position.y = -0.45;
+    torso.add(skirt);
+  }
+
+  const belt = new THREE.Mesh(geo(new THREE.CylinderGeometry(isFemale ? 0.23 : 0.29, isFemale ? 0.24 : 0.3, 0.085, 16)), leatherMat);
+  belt.scale.set(isFemale ? 0.98 : 1.06, 1, 0.78);
+  belt.position.y = isFemale ? -0.26 : -0.35;
   torso.add(belt);
 
-  const buckle = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 8)), brassMat);
+  const buckle = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 8)), brassMat);
   buckle.rotation.x = Math.PI / 2;
-  buckle.position.set(0, -0.35, 0.24);
+  buckle.position.set(0, isFemale ? -0.26 : -0.35, 0.21);
   torso.add(buckle);
 
-  // Back Explorer Satchel + Bedroll (visible from third-person camera!)
-  const pack = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.15, 0.18, 6, 12)), leatherMat);
-  pack.scale.set(1.25, 1.0, 0.65);
-  pack.position.set(0, 0.08, -0.27);
+  // Back Explorer Satchel + Bedroll
+  const pack = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.125 : 0.15, isFemale ? 0.15 : 0.18, 6, 12)), leatherMat);
+  pack.scale.set(isFemale ? 1.1 : 1.25, 1.0, 0.62);
+  pack.position.set(0, 0.08, -0.24);
   torso.add(pack);
 
-  const bedroll = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.07, 0.07, 0.42, 12)), vestMat);
+  const bedroll = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.06, 0.06, isFemale ? 0.34 : 0.42, 12)), vestMat);
   bedroll.rotation.z = Math.PI / 2;
-  bedroll.position.set(0, 0.3, -0.27);
+  bedroll.position.set(0, 0.28, -0.24);
   torso.add(bedroll);
 
   rig.add(torso);
 
-  // 2. Sculpted Head, Eyes, Bandana & Fluttering Wind Tails
+  // 2. Sculpted Head, Eyes, Male Bandana or Female Ponytail + Bow
   const head = new THREE.Group();
   head.position.y = 2.08;
 
-  const neck = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.11, 0.14, 0.22, 12)), skinMat);
+  const neck = new THREE.Mesh(geo(new THREE.CylinderGeometry(isFemale ? 0.095 : 0.115, isFemale ? 0.12 : 0.14, 0.22, 12)), skinMat);
   neck.position.y = -0.15;
   head.add(neck);
 
-  const skull = new THREE.Mesh(geo(new THREE.SphereGeometry(0.23, 18, 16)), skinMat);
-  skull.scale.set(0.96, 1.1, 1.02);
+  const skull = new THREE.Mesh(geo(new THREE.SphereGeometry(0.225, 18, 16)), skinMat);
+  skull.scale.set(isFemale ? 0.92 : 0.98, 1.08, 1.0);
   head.add(skull);
 
   const eyeW = track(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
   const eyeP = track(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
-  [-0.075, 0.075].forEach((ex) => {
-    const s = new THREE.Mesh(geo(new THREE.SphereGeometry(0.028, 10, 8)), eyeW);
+  [-0.072, 0.072].forEach((ex) => {
+    const s = new THREE.Mesh(geo(new THREE.SphereGeometry(0.027, 10, 8)), eyeW);
     s.scale.set(1.05, 0.9, 0.45);
-    s.position.set(ex, 0.015, 0.208);
+    s.position.set(ex, 0.015, 0.206);
     head.add(s);
     const p = new THREE.Mesh(geo(new THREE.SphereGeometry(0.016, 8, 8)), eyeP);
     p.scale.set(1, 1, 0.55);
-    p.position.set(ex, 0.015, 0.22);
+    p.position.set(ex, 0.015, 0.218);
     head.add(p);
   });
 
-  const nose = new THREE.Mesh(geo(new THREE.SphereGeometry(0.024, 8, 8)), skinMat);
+  if (isFemale) {
+    const blushMat = track(new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.48 }));
+    [-0.12, 0.12].forEach((bx) => {
+      const blush = new THREE.Mesh(geo(new THREE.SphereGeometry(0.036, 8, 8)), blushMat);
+      blush.scale.set(1.2, 0.7, 0.3);
+      blush.position.set(bx, -0.045, 0.19);
+      head.add(blush);
+    });
+  }
+
+  const nose = new THREE.Mesh(geo(new THREE.SphereGeometry(0.022, 8, 8)), skinMat);
   nose.scale.set(0.9, 1.05, 0.9);
-  nose.position.set(0, -0.025, 0.225);
+  nose.position.set(0, -0.025, 0.222);
   head.add(nose);
 
-  const hair = new THREE.Mesh(geo(new THREE.SphereGeometry(0.245, 16, 14)), hairMat);
-  hair.scale.set(1.0, 0.9, 1.08);
+  const hair = new THREE.Mesh(geo(new THREE.SphereGeometry(0.242, 16, 14)), hairMat);
+  hair.scale.set(isFemale ? 1.02 : 1.0, isFemale ? 0.96 : 0.88, 1.08);
   hair.position.set(0, 0.135, -0.04);
   head.add(hair);
 
-  const headband = new THREE.Mesh(geo(new THREE.TorusGeometry(0.236, 0.032, 8, 20)), bandMat);
+  // Female Sculpted Flowing Ponytail + Hair Bow
+  let ponytail = null;
+  if (isFemale) {
+    const backHair = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.18, 0.18, 6, 12)), hairMat);
+    backHair.scale.set(1.05, 1.0, 0.55);
+    backHair.position.set(0, -0.02, -0.18);
+    head.add(backHair);
+
+    ponytail = new THREE.Group();
+    ponytail.position.set(0, 0.12, -0.24);
+    const pony = new THREE.Mesh(geo(new THREE.ConeGeometry(0.095, 0.48, 12)), hairMat);
+    pony.position.set(0, -0.21, -0.05);
+    pony.rotation.x = 0.22;
+    ponytail.add(pony);
+
+    const tie = new THREE.Mesh(geo(new THREE.TorusGeometry(0.055, 0.022, 8, 12)), bandMat);
+    ponytail.add(tie);
+    head.add(ponytail);
+  }
+
+  const headband = new THREE.Mesh(geo(new THREE.TorusGeometry(0.232, 0.03, 8, 20)), bandMat);
   headband.rotation.x = Math.PI / 2 - 0.1;
   headband.position.set(0, 0.105, -0.01);
   head.add(headband);
 
-  const tailGeo = geo(new THREE.PlaneGeometry(0.08, 0.3, 1, 3));
-  tailGeo.translate(0, -0.15, 0);
-  const tailMat = track(new THREE.MeshStandardMaterial({ color: headbandHex, roughness: 0.6, side: THREE.DoubleSide }));
+  const tailGeo = geo(new THREE.PlaneGeometry(0.075, 0.28, 1, 3));
+  tailGeo.translate(0, -0.14, 0);
+  const tailMat = track(new THREE.MeshStandardMaterial({ color: headbandHex, roughness: 0.55, side: THREE.DoubleSide }));
   const bandanaL = new THREE.Mesh(tailGeo, tailMat);
-  bandanaL.position.set(-0.07, 0.07, -0.25);
+  bandanaL.position.set(-0.07, 0.07, -0.24);
   bandanaL.rotation.set(0.95, 0, -0.2);
   head.add(bandanaL);
 
   const bandanaR = new THREE.Mesh(tailGeo, tailMat);
-  bandanaR.position.set(0.07, 0.06, -0.25);
+  bandanaR.position.set(0.07, 0.06, -0.24);
   bandanaR.rotation.set(1.05, 0, 0.22);
   head.add(bandanaR);
 
@@ -208,9 +258,9 @@ export const buildAdventureAvatar = ({ name, variant = 'host', shadowTex, glowTe
   // 3. Articulated Capsule Legs & Boots
   const makeLeg = (isLeft) => {
     const hip = new THREE.Group();
-    hip.position.set(isLeft ? -0.18 : 0.18, 0.9, 0);
+    hip.position.set(isLeft ? (isFemale ? -0.14 : -0.18) : (isFemale ? 0.14 : 0.18), 0.9, 0);
 
-    const thigh = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.125, 0.28, 6, 12)), pantsMat);
+    const thigh = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.105 : 0.125, 0.28, 6, 12)), pantsMat);
     thigh.position.y = -0.23;
     hip.add(thigh);
 
@@ -218,11 +268,11 @@ export const buildAdventureAvatar = ({ name, variant = 'host', shadowTex, glowTe
     knee.position.y = -0.47;
     hip.add(knee);
 
-    const boot = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.105, 0.3, 6, 12)), bootMat);
+    const boot = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.09 : 0.105, 0.3, 6, 12)), bootMat);
     boot.position.y = -0.22;
     knee.add(boot);
 
-    const shoe = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.095, 0.18, 6, 10)), bootMat);
+    const shoe = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.082 : 0.095, 0.17, 6, 10)), bootMat);
     shoe.rotation.x = Math.PI / 2;
     shoe.scale.set(1.02, 1, 0.72);
     shoe.position.set(0, -0.42, 0.07);
@@ -235,19 +285,19 @@ export const buildAdventureAvatar = ({ name, variant = 'host', shadowTex, glowTe
   // 4. Articulated Capsule Arms
   const makeArm = (isLeft) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(isLeft ? -0.38 : 0.38, 1.72, 0);
+    shoulder.position.set(isLeft ? (isFemale ? -0.31 : -0.39) : (isFemale ? 0.31 : 0.39), 1.72, 0);
 
-    const upper = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.095, 0.28, 6, 12)), skinMat);
+    const upper = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.078 : 0.096, 0.27, 6, 12)), skinMat);
     upper.position.y = -0.22;
     shoulder.add(upper);
 
-    const lower = new THREE.Mesh(geo(new THREE.CapsuleGeometry(0.082, 0.26, 6, 10)), skinMat);
-    lower.position.set(0, -0.52, 0.06);
+    const lower = new THREE.Mesh(geo(new THREE.CapsuleGeometry(isFemale ? 0.068 : 0.084, 0.25, 6, 10)), skinMat);
+    lower.position.set(0, -0.51, 0.06);
     lower.rotation.x = -0.35;
     shoulder.add(lower);
 
-    const glove = new THREE.Mesh(geo(new THREE.SphereGeometry(0.075, 10, 10)), leatherMat);
-    glove.position.set(0, -0.68, 0.14);
+    const glove = new THREE.Mesh(geo(new THREE.SphereGeometry(isFemale ? 0.064 : 0.076, 10, 10)), leatherMat);
+    glove.position.set(0, -0.66, 0.13);
     shoulder.add(glove);
 
     rig.add(shoulder);
@@ -290,10 +340,13 @@ export const buildAdventureAvatar = ({ name, variant = 'host', shadowTex, glowTe
 
   return {
     group: root,
+    rig,
+    gender: isFemale ? 'female' : 'male',
     torso,
     head,
     bandanaL,
     bandanaR,
+    ponytail,
     leftLeg,
     rightLeg,
     leftArm,
@@ -776,6 +829,103 @@ export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => 
   holdRibbon.visible = false;
   scene.add(holdRibbon);
 
+  // 9. Cliffside Rope Climb Adventure Tower & Summit Bell at (-18.5, 4.5)
+  const tx = -18.5;
+  const tz = 4.5;
+  const tBaseY = getHeightAt(tx, tz);
+  const tDeckY = tBaseY + 7.2;
+  const towerGroup = new THREE.Group();
+  towerGroup.position.set(tx, tBaseY, tz);
+
+  [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]].forEach(([px, pz]) => {
+    const leg = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.18, 0.24, 7.6, 8)), barkMat);
+    leg.position.set(px, 3.75, pz);
+    leg.castShadow = true;
+    towerGroup.add(leg);
+  });
+
+  const deck = new THREE.Mesh(geo(new THREE.BoxGeometry(4.4, 0.3, 4.4)), timberMat);
+  deck.position.y = 7.2;
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  towerGroup.add(deck);
+
+  // Safety guard rails + A-Frame Summit Bell Arch
+  [-1.95, 1.95].forEach((rPos) => {
+    const barZ = new THREE.Mesh(geo(new THREE.BoxGeometry(4.2, 0.12, 0.12)), timberMat);
+    barZ.position.set(0, 8.15, rPos);
+    towerGroup.add(barZ);
+  });
+  const barBack = new THREE.Mesh(geo(new THREE.BoxGeometry(0.12, 0.12, 4.2)), timberMat);
+  barBack.position.set(-1.95, 8.15, 0);
+  towerGroup.add(barBack);
+
+  const archPostL = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.1, 0.1, 2.4, 8)), barkMat);
+  archPostL.position.set(-0.9, 8.4, 0);
+  const archPostR = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.1, 0.1, 2.4, 8)), barkMat);
+  archPostR.position.set(0.9, 8.4, 0);
+  const archTop = new THREE.Mesh(geo(new THREE.BoxGeometry(2.2, 0.14, 0.18)), timberMat);
+  archTop.position.set(0, 9.55, 0);
+  towerGroup.add(archPostL, archPostR, archTop);
+
+  const summitBell = new THREE.Mesh(
+    geo(new THREE.ConeGeometry(0.38, 0.55, 14)),
+    mat({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.45, metalness: 0.9, roughness: 0.18 })
+  );
+  summitBell.position.set(0, 9.1, 0);
+  towerGroup.add(summitBell);
+
+  // Hanging Thick Braided Climbing Rope anchored on front (+X) edge toward Plaza
+  const ropeAnchorX = tx + 2.25;
+  const ropeAnchorZ = tz;
+  const climbRope = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.085, 0.085, 7.6, 10)), ropeMat);
+  climbRope.position.set(2.25, 3.65, 0);
+  towerGroup.add(climbRope);
+  for (let k = 0; k < 6; k++) {
+    const knot = new THREE.Mesh(geo(new THREE.SphereGeometry(0.15, 8, 8)), ropeMat);
+    knot.position.set(2.25, 0.9 + k * 1.15, 0);
+    towerGroup.add(knot);
+  }
+  const ropeRingMat = mat({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.0, roughness: 0.25 });
+  const climbPadRing = new THREE.Mesh(geo(new THREE.TorusGeometry(1.15, 0.1, 8, 22)), ropeRingMat);
+  climbPadRing.rotation.x = Math.PI / 2;
+  climbPadRing.position.set(2.25, 0.12, 0);
+  towerGroup.add(climbPadRing);
+  scene.add(towerGroup);
+
+  // 10. Couple Tandem Romantic Lagoon Boat Docked at Sunrise Beach Pier (4.8, 0.08, 30.8)
+  const boatGroup = new THREE.Group();
+  const boatStart = { x: 4.8, y: 0.1, z: 30.8 };
+  boatGroup.position.set(boatStart.x, boatStart.y, boatStart.z);
+
+  const hullGeo = geo(new THREE.CapsuleGeometry(0.75, 2.5, 6, 14));
+  hullGeo.rotateX(Math.PI / 2);
+  hullGeo.scale(1.15, 0.42, 1.0);
+  const hullMat = mat({ color: 0x78350f, map: assets.barkTex.map, roughness: 0.65 });
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.castShadow = true;
+  boatGroup.add(hull);
+
+  const innerTrimMat = mat({ color: 0xfef3c7, roughness: 0.6 });
+  const seatFront = new THREE.Mesh(geo(new THREE.BoxGeometry(1.25, 0.12, 0.45)), mat({ color: 0xf43f5e, roughness: 0.5 }));
+  seatFront.position.set(0, 0.25, -0.58);
+  const seatBack = new THREE.Mesh(geo(new THREE.BoxGeometry(1.25, 0.12, 0.45)), mat({ color: 0x0ea5e9, roughness: 0.5 }));
+  seatBack.position.set(0, 0.25, 0.58);
+  boatGroup.add(seatFront, seatBack);
+
+  const lanternStem = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 8)), bronzeMat);
+  lanternStem.position.set(0, 0.55, -1.65);
+  const boatLantern = new THREE.Mesh(
+    geo(new THREE.SphereGeometry(0.16, 10, 10)),
+    mat({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.8 })
+  );
+  boatLantern.position.set(0, 1.02, -1.65);
+  const boatGlow = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.4, 1.4)), innerTrimMat);
+  boatGlow.material = torchGlowMat;
+  boatGlow.position.set(0, 1.02, -1.65);
+  boatGroup.add(lanternStem, boatLantern, boatGlow);
+  scene.add(boatGroup);
+
   return {
     animatedFlames,
     waterfallMesh,
@@ -785,6 +935,21 @@ export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => 
     beaconBeam,
     geyserMeshes,
     crystalMeshes,
-    holdRibbon
+    holdRibbon,
+    climbTower: {
+      x: tx,
+      z: tz,
+      baseY: tBaseY,
+      topY: tDeckY,
+      ropeX: ropeAnchorX,
+      ropeZ: ropeAnchorZ,
+      summitBell
+    },
+    boat: {
+      group: boatGroup,
+      startX: boatStart.x,
+      startY: boatStart.y,
+      startZ: boatStart.z
+    }
   };
 };

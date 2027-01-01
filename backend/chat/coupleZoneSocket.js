@@ -82,6 +82,7 @@ function registerCoupleZoneSocket(io, socket) {
           id: myId,
           name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 1',
           avatar: userInfo?.avatar || '',
+          gender: userInfo?.gender || '',
           color: userInfo?.color || '#38bdf8',
           socketId: socket.id
         },
@@ -176,6 +177,7 @@ function registerCoupleZoneSocket(io, socket) {
         id: myId,
         name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
         avatar: userInfo?.avatar || '',
+        gender: userInfo?.gender || '',
         color: userInfo?.color || '#ec4899',
         socketId: socket.id
       };
@@ -288,6 +290,7 @@ function registerCoupleZoneSocket(io, socket) {
           id: String(userInfo?.id || socket.userId || 'host'),
           name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 1',
           avatar: userInfo?.avatar || '',
+          gender: userInfo?.gender || '',
           color: userInfo?.color || '#38bdf8',
           socketId: socket.id
         },
@@ -340,6 +343,7 @@ function registerCoupleZoneSocket(io, socket) {
             id: myId,
             name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
             avatar: userInfo?.avatar || '',
+            gender: userInfo?.gender || '',
             color: userInfo?.color || '#ec4899',
             socketId: socket.id
           },
@@ -374,6 +378,7 @@ function registerCoupleZoneSocket(io, socket) {
         id: myId,
         name: userInfo?.name || userInfo?.displayName || userInfo?.username || 'Partner 2',
         avatar: userInfo?.avatar || '',
+        gender: userInfo?.gender || '',
         color: userInfo?.color || '#ec4899',
         socketId: socket.id
       };
@@ -443,6 +448,7 @@ function registerCoupleZoneSocket(io, socket) {
         userId: String(user?.id || user?._id || socket.userId || socket.id),
         name: String(user?.name || user?.displayName || user?.username || 'Explorer').slice(0, 30),
         avatar: user?.avatar || '',
+        gender: user?.gender || '',
         roomCode: String(roomCode || '').trim().toUpperCase(),
         role: role || 'host',
         x: role === 'partner' ? 2 : -2,

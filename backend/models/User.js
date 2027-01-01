@@ -12,6 +12,7 @@ const userSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true },
   displayName: { type: String, required: true, index: true },
   avatar: { type: String, default: '' },
+  gender: { type: String, enum: ['male', 'female', ''], default: '' },
   status: { type: String, default: 'Hey there! I am using PulseChat.' },
   isEmailVerified: { type: Boolean, default: false },
   otpCode: { type: String, default: null },

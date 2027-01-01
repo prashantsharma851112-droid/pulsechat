@@ -10,6 +10,7 @@ import PulseHandleCardModal from './PulseHandleCardModal';
 import ShareableStoryCardModal from './ShareableStoryCardModal';
 import VipAuraSelectorModal from '../common/VipAuraSelectorModal';
 import DpCropModal from '../common/DpCropModal';
+import { GenderSelectorPill } from '../auth/Login';
 import { updateUserProfileInStorage } from '../../utils/offlineStorage';
 
 const PRESET_AVATARS = [
@@ -299,6 +300,7 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
   const [username, setUsername] = useState(user.username || '');
   const [status, setStatus] = useState(user.status || '');
   const [avatar, setAvatar] = useState(user.avatar);
+  const [gender, setGender] = useState(user.gender || '');
   const [loading, setLoading] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -335,6 +337,7 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
           username: (username || '').trim(),
           displayName: (displayName || '').trim(),
           avatar,
+          gender,
           status: (status || '').trim()
         })
       });
@@ -348,6 +351,7 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
               username: data.user.username,
               avatar: data.user.avatar,
               displayName: data.user.displayName,
+              gender: data.user.gender || '',
               status: data.user.status,
               isPro: data.user.isPro,
               proTier: data.user.proTier,
@@ -586,6 +590,8 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
                 onChange={e => setDisplayName(e.target.value)}
               />
             </div>
+
+            <GenderSelectorPill value={gender} onChange={setGender} label="Character Gender (Couple 3D Avatar)" />
 
             {/* Status / Bio */}
             <div style={{ marginBottom: '1.5rem' }}>
