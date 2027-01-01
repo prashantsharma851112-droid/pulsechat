@@ -322,6 +322,20 @@ export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <Calendar size={12} color="#818cf8" /> Joined {joinDate}
                 </span>
+                {(profile.gender === 'male' || profile.gender === 'female') && (
+                  <span
+                    data-testid="player-profile-gender"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      fontWeight: 700,
+                      color: profile.gender === 'female' ? '#f472b6' : '#38bdf8'
+                    }}
+                  >
+                    {profile.gender === 'female' ? '👧 Female' : '👦 Male'}
+                  </span>
+                )}
                 {profile.gamingStreakCount > 0 && (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#fb923c', fontWeight: 700 }}>
                     <Flame size={12} color="#f97316" /> {profile.gamingStreakCount}d Streak

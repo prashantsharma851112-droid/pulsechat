@@ -182,6 +182,14 @@ router.put('/profile', authMiddleware, async (req, res) => {
       }
     }
 
+    try {
+      const redis = require('../utils/redis');
+      const { passwordHash: _p, friends: _f, otpCode: _o, otpExpires: _oe, pushSubscriptions: _ps, ...publicProfile } = userWithoutPass;
+      if (userWithoutPass.id) redis.setCachedUser(userWithoutPass.id, publicProfile, 900).catch(() => {});
+      if (userWithoutPass._id) redis.setCachedUser(userWithoutPass._id.toString(), publicProfile, 900).catch(() => {});
+      if (userWithoutPass.username) redis.setCachedUser(userWithoutPass.username, publicProfile, 900).catch(() => {});
+    } catch {}
+
     res.json({ user: userWithoutPass });
   } catch (err) {
     console.error('Profile update error:', err);
@@ -284,7 +292,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
     const targetId = req.params.id;
     const redis = require('../utils/redis');
     const cached = await redis.getCachedUser(targetId);
-    if (cached) {
+    if (cached && cached.gender !== undefined) {
       return res.json(cached);
     }
 
@@ -296,7 +304,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
         ...(isObjectId ? [{ _id: targetId }] : []),
         { username: targetId }
       ]
-    }).select('id username displayName avatar isEmailVerified status createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura musicNote').lean();
+    }).select('id username displayName avatar gender isEmailVerified status createdAt isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown streakCrownExpiresAt kingCrownExpiresAt vibeAura musicNote').lean();
 
     if (!targetUser) {
       return res.status(404).json({ error: 'User not found' });
@@ -563,7 +571,7 @@ router.get('/public/card/:username', async (req, res) => {
         { id: rawUsername },
         ...(isObjectId ? [{ _id: rawUsername }] : [])
       ]
-    }).select('id username displayName avatar status isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown vibeAura createdAt').lean();
+    }).select('id username displayName avatar gender status isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown vibeAura createdAt').lean();
 
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
@@ -617,6 +625,7 @@ router.get('/public/card/:username', async (req, res) => {
         username: user.username,
         displayName: user.displayName || user.username,
         avatar: user.avatar,
+        gender: user.gender || null,
         status: user.status || 'Chilling on PulseChat ⚡',
         isPro: Boolean(user.isPro),
         proTier: user.proTier || 'free',

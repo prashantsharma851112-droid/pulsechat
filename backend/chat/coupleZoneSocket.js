@@ -295,12 +295,15 @@ function registerCoupleZoneSocket(io, socket) {
           socketId: socket.id
         },
         partner: existing ? existing.partner : null,
-        state: existing ? existing.state : {
+          state: existing ? existing.state : {
           crystalsCollected: 0,
           dualPadsActive: false,
           bridgeUnlocked: false,
           currentQuestionIdx: 0,
-          questStep: 1
+          questStep: 1,
+          isHoldingHands: false,
+          carryState: { active: false, carrierRole: '' },
+          boatState: null
         },
         createdAt: Date.now()
       };
@@ -347,13 +350,16 @@ function registerCoupleZoneSocket(io, socket) {
             color: userInfo?.color || '#ec4899',
             socketId: socket.id
           },
-          state: {
-            crystalsCollected: 0,
-            dualPadsActive: false,
-            bridgeUnlocked: false,
-            currentQuestionIdx: 0,
-            questStep: 1
-          },
+            state: {
+              crystalsCollected: 0,
+              dualPadsActive: false,
+              bridgeUnlocked: false,
+              currentQuestionIdx: 0,
+              questStep: 1,
+              isHoldingHands: false,
+              carryState: { active: false, carrierRole: '' },
+              boatState: null
+            },
           createdAt: Date.now()
         };
         ephemeralCoupleRooms.set(code, roomData);
@@ -405,6 +411,10 @@ function registerCoupleZoneSocket(io, socket) {
   socket.on('couple_player_sync', ({ roomCode, playerState }) => {
     if (!roomCode) return;
     const code = String(roomCode).trim().toUpperCase();
+    const roomData = ephemeralCoupleRooms.get(code);
+    if (roomData && roomData.state && playerState && playerState.boat) {
+      roomData.state.boatState = playerState.boat;
+    }
     socket.to(`couple_room_${code}`).emit('couple_player_updated', {
       senderRole: socket.coupleRole,
       playerState
@@ -415,8 +425,27 @@ function registerCoupleZoneSocket(io, socket) {
     if (!roomCode) return;
     const code = String(roomCode).trim().toUpperCase();
     const roomData = ephemeralCoupleRooms.get(code);
-    if (roomData && roomData.state && payload && payload.updateState) {
-      Object.assign(roomData.state, payload.updateState);
+    if (roomData && roomData.state) {
+      if (payload && payload.updateState) {
+        Object.assign(roomData.state, payload.updateState);
+      }
+      if (actionType === 'hold_hands') {
+        roomData.state.isHoldingHands = Boolean(payload?.active);
+      } else if (actionType === 'carry_partner') {
+        roomData.state.carryState = {
+          active: Boolean(payload?.active),
+          carrierRole: payload?.active ? (payload.carrierRole || '') : ''
+        };
+        if (payload?.active) roomData.state.isHoldingHands = false;
+      } else if (actionType === 'boat_sync' && payload) {
+        if (typeof payload.x === 'number') {
+          roomData.state.boatState = { x: payload.x, z: payload.z, rot: payload.rot };
+        }
+        if (payload.inBoat !== undefined) {
+          if (socket.coupleRole === 'host') roomData.state.hostInBoat = Boolean(payload.inBoat);
+          else roomData.state.partnerInBoat = Boolean(payload.inBoat);
+        }
+      }
     }
     socket.to(`couple_room_${code}`).emit('couple_action_received', {
       senderRole: socket.coupleRole,
@@ -428,6 +457,13 @@ function registerCoupleZoneSocket(io, socket) {
   socket.on('couple_room_leave', ({ roomCode }) => {
     if (!roomCode) return;
     const code = String(roomCode).trim().toUpperCase();
+    const roomData = ephemeralCoupleRooms.get(code);
+    if (roomData && roomData.state) {
+      roomData.state.isHoldingHands = false;
+      roomData.state.carryState = { active: false, carrierRole: '' };
+      if (socket.coupleRole === 'host') roomData.state.hostInBoat = false;
+      else roomData.state.partnerInBoat = false;
+    }
     socket.leave(`couple_room_${code}`);
     socket.to(`couple_room_${code}`).emit('couple_partner_left', { role: socket.coupleRole });
     if (socket.coupleRoomCode === code) {

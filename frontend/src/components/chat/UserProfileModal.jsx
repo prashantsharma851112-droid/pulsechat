@@ -177,6 +177,27 @@ export const ProfileAboutBioSection = React.memo(function ProfileAboutBioSection
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
+        <span style={{ color: 'var(--text-muted)' }}>Gender:</span>
+        <span
+          data-testid="profile-bio-gender"
+          style={{
+            fontWeight: 700,
+            color: userToDisplay?.gender === 'female'
+              ? '#f472b6'
+              : userToDisplay?.gender === 'male'
+                ? '#38bdf8'
+                : 'var(--text-muted)'
+          }}
+        >
+          {userToDisplay?.gender === 'female'
+            ? '👧 Female'
+            : userToDisplay?.gender === 'male'
+              ? '👦 Male'
+              : 'Not specified'}
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
         <span style={{ color: 'var(--text-muted)' }}>Status:</span>
         <span style={{ fontWeight: 600, color: isOnline ? '#10b981' : 'var(--text-muted)' }}>
           {isOnline ? '🟢 Online' : '⚪ Offline'}
@@ -623,6 +644,7 @@ function UserProfileModal({ targetUser, onClose, onStartCall, onOpenFullDp, mess
           ...(data.customBadge !== undefined && { customBadge: data.customBadge }),
           ...(data.displayName !== undefined && data.displayName !== '' && { displayName: data.displayName }),
           ...(data.avatar !== undefined && data.avatar !== '' && { avatar: data.avatar }),
+          ...(data.gender !== undefined && { gender: data.gender }),
           ...(data.status !== undefined && { status: data.status }),
           ...(data.vibeAura !== undefined && { vibeAura: data.vibeAura })
         }));

@@ -14,6 +14,7 @@ const getSafeUser = (u) => {
     displayName: u.displayName || u.username || 'PulseChat User',
     username: u.username || 'user',
     avatar: u.avatar || '',
+    gender: u.gender || '',
     status: u.status || 'Hey there! I am using PulseChat.',
     isEmailVerified: Boolean(u.isEmailVerified),
     isPro: Boolean(u.isPro),
@@ -70,7 +71,7 @@ router.get('/', authMiddleware, async (req, res) => {
         { _id: { $in: friendIds.filter(id => mongoose.Types.ObjectId.isValid(id)) } }
       ]
     })
-      .select('id displayName username avatar status isEmailVerified isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown')
+      .select('id displayName username avatar gender status isEmailVerified isPro proTier customBadge pulseSparks hasKingCrown hasSilverCrown hasStreakCrown')
       .lean();
 
     res.json({ friends: friends.map(getSafeUser) });
@@ -115,7 +116,7 @@ router.get('/requests', authMiddleware, async (req, res) => {
           ...(validObjIds.length > 0 ? [{ _id: { $in: validObjIds } }] : [])
         ]
       })
-        .select('id displayName username avatar status isEmailVerified isPro proTier customBadge pulseSparks')
+        .select('id displayName username avatar gender status isEmailVerified isPro proTier customBadge pulseSparks')
         .lean();
     }
 
@@ -144,7 +145,7 @@ router.get('/requests', authMiddleware, async (req, res) => {
           ...(validObjIds.length > 0 ? [{ _id: { $in: validObjIds } }] : [])
         ]
       })
-        .select('id displayName username avatar status isEmailVerified isPro proTier customBadge pulseSparks')
+        .select('id displayName username avatar gender status isEmailVerified isPro proTier customBadge pulseSparks')
         .lean();
     }
 

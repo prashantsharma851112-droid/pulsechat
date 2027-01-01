@@ -361,7 +361,7 @@ export const buildAdventureAvatar = ({ name, variant = 'host', gender = '', shad
 // Build Full Multi-Zone Tropical Adventure Island (NO Museum, NO Photos!)
 export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => {
   const geo = (g) => track(g);
-  const mat = (m) => track(m);
+  const mat = (m) => track(m && m.isMaterial ? m : new THREE.MeshStandardMaterial(m));
 
   const masonryMat = mat(new THREE.MeshStandardMaterial({
     map: assets.masonryTex.map,
@@ -817,15 +817,19 @@ export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => 
     return mesh;
   });
 
-  // 8. Glowing Hand-Holding Love Ribbon Arc (visible when holding hands near Partner!)
+  // 8. Glowing Hand-Holding Love Clasp & Ribbon (connects clasped hands cleanly)
   const ribbonMat = mat({
     color: 0xfb7185,
     emissive: 0xf43f5e,
-    emissiveIntensity: 1.4,
+    emissiveIntensity: 1.45,
     transparent: true,
-    opacity: 0.85
+    opacity: 0.88
   });
-  const holdRibbon = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.075, 0.075, 1, 8)), ribbonMat);
+  const holdRibbon = new THREE.Group();
+  const claspOrb = new THREE.Mesh(geo(new THREE.SphereGeometry(0.11, 10, 10)), ribbonMat);
+  const claspRing = new THREE.Mesh(geo(new THREE.TorusGeometry(0.16, 0.035, 8, 18)), mat({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.1 }));
+  claspRing.rotation.x = Math.PI / 2;
+  holdRibbon.add(claspOrb, claspRing);
   holdRibbon.visible = false;
   scene.add(holdRibbon);
 
@@ -833,7 +837,7 @@ export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => 
   const tx = -18.5;
   const tz = 4.5;
   const tBaseY = getHeightAt(tx, tz);
-  const tDeckY = tBaseY + 7.2;
+  const tDeckY = tBaseY + 7.35;
   const towerGroup = new THREE.Group();
   towerGroup.position.set(tx, tBaseY, tz);
 
@@ -889,40 +893,62 @@ export const buildIslandAdventureWorld = (scene, assets, getHeightAt, track) => 
   const ropeRingMat = mat({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.0, roughness: 0.25 });
   const climbPadRing = new THREE.Mesh(geo(new THREE.TorusGeometry(1.15, 0.1, 8, 22)), ropeRingMat);
   climbPadRing.rotation.x = Math.PI / 2;
-  climbPadRing.position.set(2.25, 0.12, 0);
+  const ropeGroundRelY = getHeightAt(ropeAnchorX, ropeAnchorZ) - tBaseY;
+  climbPadRing.position.set(2.25, ropeGroundRelY + 0.12, 0);
   towerGroup.add(climbPadRing);
   scene.add(towerGroup);
 
-  // 10. Couple Tandem Romantic Lagoon Boat Docked at Sunrise Beach Pier (4.8, 0.08, 30.8)
+  // 10. Couple Tandem Romantic Lagoon Boat Docked in Deep Water beside Sunrise Pier End (3.6, 0.34, 38.6)
   const boatGroup = new THREE.Group();
-  const boatStart = { x: 4.8, y: 0.1, z: 30.8 };
+  const boatStart = { x: 3.6, y: 0.34, z: 38.6 };
   boatGroup.position.set(boatStart.x, boatStart.y, boatStart.z);
 
-  const hullGeo = geo(new THREE.CapsuleGeometry(0.75, 2.5, 6, 14));
+  const hullGeo = geo(new THREE.CapsuleGeometry(0.92, 2.75, 8, 16));
   hullGeo.rotateX(Math.PI / 2);
-  hullGeo.scale(1.15, 0.42, 1.0);
-  const hullMat = mat({ color: 0x78350f, map: assets.barkTex.map, roughness: 0.65 });
+  hullGeo.scale(1.18, 0.56, 1.0);
+  const hullMat = mat({ color: 0x92400e, map: assets.barkTex.map, roughness: 0.58 });
   const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = -0.04;
   hull.castShadow = true;
   boatGroup.add(hull);
 
+  const boatDeckMat = mat({ color: 0xd97706, roughness: 0.6 });
+  const boatFloor = new THREE.Mesh(geo(new THREE.BoxGeometry(1.55, 0.14, 2.85)), boatDeckMat);
+  boatFloor.position.set(0, 0.24, 0);
+  boatGroup.add(boatFloor);
+
+  const gunwaleMat = mat({ color: 0xfef3c7, roughness: 0.45 });
+  [-0.86, 0.86].forEach((rx) => {
+    const sideRail = new THREE.Mesh(geo(new THREE.BoxGeometry(0.14, 0.24, 2.9)), gunwaleMat);
+    sideRail.position.set(rx, 0.38, 0);
+    sideRail.castShadow = true;
+    boatGroup.add(sideRail);
+  });
+  const prowTrim = new THREE.Mesh(geo(new THREE.ConeGeometry(0.9, 1.15, 6)), gunwaleMat);
+  prowTrim.rotation.x = -Math.PI / 2;
+  prowTrim.scale.set(1.0, 1.0, 0.32);
+  prowTrim.position.set(0, 0.36, -1.65);
+  const sternTrim = new THREE.Mesh(geo(new THREE.BoxGeometry(1.75, 0.26, 0.18)), gunwaleMat);
+  sternTrim.position.set(0, 0.38, 1.48);
+  boatGroup.add(prowTrim, sternTrim);
+
   const innerTrimMat = mat({ color: 0xfef3c7, roughness: 0.6 });
-  const seatFront = new THREE.Mesh(geo(new THREE.BoxGeometry(1.25, 0.12, 0.45)), mat({ color: 0xf43f5e, roughness: 0.5 }));
-  seatFront.position.set(0, 0.25, -0.58);
-  const seatBack = new THREE.Mesh(geo(new THREE.BoxGeometry(1.25, 0.12, 0.45)), mat({ color: 0x0ea5e9, roughness: 0.5 }));
-  seatBack.position.set(0, 0.25, 0.58);
+  const seatFront = new THREE.Mesh(geo(new THREE.BoxGeometry(1.38, 0.16, 0.52)), mat({ color: 0xf43f5e, roughness: 0.45 }));
+  seatFront.position.set(0, 0.34, -0.58);
+  const seatBack = new THREE.Mesh(geo(new THREE.BoxGeometry(1.38, 0.16, 0.52)), mat({ color: 0x0ea5e9, roughness: 0.45 }));
+  seatBack.position.set(0, 0.34, 0.58);
   boatGroup.add(seatFront, seatBack);
 
-  const lanternStem = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 8)), bronzeMat);
-  lanternStem.position.set(0, 0.55, -1.65);
+  const lanternStem = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.055, 0.055, 0.9, 8)), bronzeMat);
+  lanternStem.position.set(0, 0.72, -1.85);
   const boatLantern = new THREE.Mesh(
-    geo(new THREE.SphereGeometry(0.16, 10, 10)),
+    geo(new THREE.SphereGeometry(0.18, 10, 10)),
     mat({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.8 })
   );
-  boatLantern.position.set(0, 1.02, -1.65);
-  const boatGlow = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.4, 1.4)), innerTrimMat);
+  boatLantern.position.set(0, 1.2, -1.85);
+  const boatGlow = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.5, 1.5)), innerTrimMat);
   boatGlow.material = torchGlowMat;
-  boatGlow.position.set(0, 1.02, -1.65);
+  boatGlow.position.set(0, 1.2, -1.85);
   boatGroup.add(lanternStem, boatLantern, boatGlow);
   scene.add(boatGroup);
 

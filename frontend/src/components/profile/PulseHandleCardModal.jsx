@@ -296,8 +296,24 @@ export default function PulseHandleCardModal({ targetUser, currentUser, onClose,
                 </h3>
                 <span title="Verified Pulse Member" style={{ color: '#38bdf8', fontSize: '0.85rem' }}>✓</span>
               </div>
-              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#a5b4fc', marginTop: '1px' }}>
-                @{username}
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#a5b4fc', marginTop: '1px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <span>@{username}</span>
+                {(userData?.gender === 'male' || userData?.gender === 'female') && (
+                  <span
+                    data-testid="handle-card-gender"
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      padding: '1px 7px',
+                      borderRadius: '999px',
+                      color: userData.gender === 'female' ? '#fbcfe8' : '#bae6fd',
+                      background: userData.gender === 'female' ? 'rgba(236, 72, 153, 0.22)' : 'rgba(56, 189, 248, 0.2)',
+                      border: userData.gender === 'female' ? '1px solid rgba(244, 114, 182, 0.45)' : '1px solid rgba(56, 189, 248, 0.4)'
+                    }}
+                  >
+                    {userData.gender === 'female' ? '👧 Female' : '👦 Male'}
+                  </span>
+                )}
               </div>
 
               {/* Bio / Status */}

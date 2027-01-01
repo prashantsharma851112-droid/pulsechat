@@ -815,7 +815,7 @@ router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
         ...(isObjectId ? [{ _id: targetUserId }] : []),
         { username: targetUserId }
       ]
-    }).select('id _id username displayName avatar bio status isPro proTier proExpiresAt hasKingCrown hasSilverCrown hasStreakCrown gamingStreakCount createdAt').lean();
+    }).select('id _id username displayName avatar gender bio status isPro proTier proExpiresAt hasKingCrown hasSilverCrown hasStreakCrown gamingStreakCount createdAt').lean();
 
     if (!userDoc) {
       return res.status(404).json({ error: 'Player not found' });
@@ -1011,6 +1011,7 @@ router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
       username: userDoc.username || '',
       displayName: userDoc.displayName || userDoc.username || 'Player',
       avatar: userDoc.avatar || '',
+      gender: userDoc.gender || '',
       bio: userDoc.bio || userDoc.status || '',
       isPro: isGenuinelyPro,
       proTier: isGenuinelyPro ? (userDoc.proTier || 'pro') : 'none',

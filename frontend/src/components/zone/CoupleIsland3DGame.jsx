@@ -181,12 +181,14 @@ export default function CoupleIsland3DGame({
   const carryStateRef = useRef(carryState);
   const isClimbingRef = useRef(isClimbing);
   const inBoatRef = useRef(inBoat);
+  const boatLeaderRef = useRef('');
   const isSprintingRef = useRef(isSprinting);
   const padsActivatedRef = useRef(padsActivated);
   const zoomDistRef = useRef(13);
   const joystickKnobRef = useRef(null);
   const joystickPointerIdRef = useRef(null);
   const autoFsAttemptedRef = useRef(false);
+  const climbHoldRef = useRef(false);
 
   useEffect(() => { roomCodeRef.current = roomCode; }, [roomCode]);
   useEffect(() => { roleRef.current = role; }, [role]);
@@ -365,6 +367,24 @@ export default function CoupleIsland3DGame({
 
     const handleRoomReady = (data) => {
       if (partnerLeaveTimer) { clearTimeout(partnerLeaveTimer); partnerLeaveTimer = null; }
+      if (data.state) {
+        if (data.state.isHoldingHands !== undefined) {
+          setIsHoldingHands(Boolean(data.state.isHoldingHands));
+        }
+        if (data.state.carryState) {
+          setCarryState({
+            active: Boolean(data.state.carryState.active),
+            carrierRole: data.state.carryState.active ? (data.state.carryState.carrierRole || '') : ''
+          });
+        }
+        if (data.state.boatState && !inBoatRef.current) {
+          window.__coupleRemoteBoatSync = data.state.boatState;
+        }
+        const partnerBoatFlag = initialRole === 'host' ? data.state.partnerInBoat : data.state.hostInBoat;
+        if (partnerBoatFlag !== undefined) {
+          remotePosRef.current.inBoat = Boolean(partnerBoatFlag);
+        }
+      }
       if (data.host && data.partner) {
         const other = initialRole === 'host' ? data.partner : data.host;
         setPartner(other);
@@ -411,6 +431,20 @@ export default function CoupleIsland3DGame({
           carrierRole: payload.active ? (payload.carrierRole || '') : ''
         });
         if (payload.active && audioRef.current) audioRef.current.playHeartPop();
+      } else if (actionType === 'boat_sync') {
+        if (payload && typeof payload.x === 'number' && typeof payload.z === 'number') {
+          window.__coupleRemoteBoatSync = payload;
+        }
+        if (payload?.inBoat !== undefined) {
+          remotePosRef.current.inBoat = Boolean(payload.inBoat);
+          if (partnerAvatarRef.current) partnerAvatarRef.current.group.visible = true;
+        }
+        if (payload?.boardTogether && !inBoatRef.current && !isClimbingRef.current) {
+          setCarryState({ active: false, carrierRole: '' });
+          boatLeaderRef.current = 'partner';
+          setInBoat(true);
+          showToast('Joined partner in the Lagoon Boat! 🛶💖');
+        }
       } else if (actionType === 'bell_ring') {
         window.__coupleBellTrigger = true;
         if (audioRef.current) audioRef.current.playPadActive();
@@ -505,7 +539,7 @@ export default function CoupleIsland3DGame({
     let animId = null;
     let isDisposed = false;
     let frameCount = 0;
-    let lastSentSync = { x: 999, y: 999, z: 999, rot: 999, isMoving: false };
+    let lastSentSync = { x: 999, y: 999, z: 999, rot: 999, isMoving: false, inBoat: false, isClimbing: false };
 
     const disposables = [];
     const track = (res) => {
@@ -918,6 +952,7 @@ export default function CoupleIsland3DGame({
     let boatZ = world.boat.startZ;
     let boatRot = -Math.PI * 0.65;
     let lastNearMode = '';
+    let climbStepTimer = 0;
 
     const animate = (currentTime) => {
       if (isDisposed) return;
@@ -978,6 +1013,22 @@ export default function CoupleIsland3DGame({
       const isBeingCarried = Boolean(curCarry.active && curCarry.carrierRole && curCarry.carrierRole !== roleRef.current && partnerAvatar.group.visible);
       const isCarryingPartner = Boolean(curCarry.active && curCarry.carrierRole === roleRef.current && partnerAvatar.group.visible);
 
+      localAvatar.leftArm.rotation.z = 0;
+      localAvatar.rightArm.rotation.z = 0;
+      partnerAvatar.leftArm.rotation.z = 0;
+      partnerAvatar.rightArm.rotation.z = 0;
+
+      // Apply any direct remote boat snap ONLY when not actively captain/steering the boat
+      if (window.__coupleRemoteBoatSync) {
+        const rb = window.__coupleRemoteBoatSync;
+        window.__coupleRemoteBoatSync = null;
+        if (!inBoatRef.current || (!isMoving && remotePosRef.current.inBoat && remotePosRef.current.isMoving)) {
+          boatX = rb.x;
+          boatZ = rb.z;
+          if (typeof rb.rot === 'number') boatRot = rb.rot;
+        }
+      }
+
       if (isBeingCarried) {
         // Carried in partner's arms (Godi pose!): lock seamlessly onto carrier's chest cradle
         const cPos = partnerAvatar.group.position;
@@ -998,19 +1049,34 @@ export default function CoupleIsland3DGame({
         if (isClimbingRef.current) {
           // 🧗 Rope Climb Mode (vertical hand-over-hand climb on cliff watchtower rope!)
           const ct = world.climbTower;
-          localAvatar.group.position.x = ct.ropeX;
+          const ropeGroundY = getIslandHeightAt(ct.ropeX, ct.ropeZ);
+          if (window.__coupleClimbMount) {
+            window.__coupleClimbMount = false;
+            localAvatar.group.position.y = Math.max(localAvatar.group.position.y, ropeGroundY + 0.85);
+            climbStepTimer = 0.65;
+          }
+          if (window.__coupleJumpTrigger) {
+            window.__coupleJumpTrigger = false;
+            climbStepTimer = 0.55;
+          }
+          if (climbStepTimer > 0) climbStepTimer = Math.max(0, climbStepTimer - dt);
+
+          localAvatar.group.position.x = ct.ropeX + 0.18;
           localAvatar.group.position.z = ct.ropeZ;
           localAvatar.group.rotation.y = -Math.PI / 2;
-          const climbInput = -moveZ + (keys.space ? 0.8 : 0);
-          const climbVel = Math.abs(climbInput) > 0.08 ? Math.sign(climbInput) * 4.4 : 0;
+
+          const joyY = window.__coupleJoystick?.y || 0;
+          const upHeld = keys.w || keys.space || climbHoldRef.current || joyY < -0.15 || climbStepTimer > 0;
+          const downHeld = !upHeld && (keys.s || joyY > 0.2);
+          const climbVel = upHeld ? 5.4 : (downHeld ? -4.4 : 0);
           localAvatar.group.position.y += climbVel * dt;
           velocityY = 0;
 
           if (climbVel !== 0) {
-            walkCycle += dt * 15;
+            walkCycle += dt * 16;
             const cSwing = Math.sin(walkCycle);
-            localAvatar.leftArm.rotation.x = -2.1 + cSwing * 0.55;
-            localAvatar.rightArm.rotation.x = -2.1 - cSwing * 0.55;
+            localAvatar.leftArm.rotation.x = -2.15 + cSwing * 0.55;
+            localAvatar.rightArm.rotation.x = -2.15 - cSwing * 0.55;
             localAvatar.leftLeg.hip.rotation.x = -cSwing * 0.45;
             localAvatar.rightLeg.hip.rotation.x = cSwing * 0.45;
             localAvatar.leftLeg.knee.rotation.x = 0.55;
@@ -1018,55 +1084,79 @@ export default function CoupleIsland3DGame({
           } else {
             localAvatar.leftArm.rotation.x = -1.95;
             localAvatar.rightArm.rotation.x = -1.95;
+            localAvatar.leftLeg.knee.rotation.x = 0.35;
+            localAvatar.rightLeg.knee.rotation.x = 0.35;
           }
 
           if (localAvatar.group.position.y >= ct.topY) {
             // Arrived cleanly onto Lookout Summit Deck!
-            localAvatar.group.position.set(ct.x + 1.2, ct.topY + 0.05, ct.z);
+            localAvatar.group.position.set(ct.x + 0.8, ct.topY + 0.14, ct.z);
             isClimbingRef.current = false;
+            climbHoldRef.current = false;
+            climbStepTimer = 0;
             setIsClimbing(false);
             if (audioRef.current) audioRef.current.playCrystalCollect();
             showToast('Reached Cliff Lookout Deck! 🔔');
-          } else if (localAvatar.group.position.y <= ct.baseY - 0.15) {
-            localAvatar.group.position.set(ct.ropeX + 0.8, ct.baseY, ct.ropeZ);
+          } else if (downHeld && localAvatar.group.position.y <= ropeGroundY + 0.12) {
+            localAvatar.group.position.set(ct.ropeX + 0.9, ropeGroundY, ct.ropeZ);
             isClimbingRef.current = false;
+            climbHoldRef.current = false;
+            climbStepTimer = 0;
             setIsClimbing(false);
           }
         } else if (inBoatRef.current) {
-          // 🛶 Couple Tandem Lagoon Boat Sailing Mode
+          // 🛶 Couple Tandem Lagoon Boat Sailing Mode (360° around the island together!)
+          const boatMoveSpeed = sprinting ? 14.5 : 10.5;
           if (isMoving) {
+            boatLeaderRef.current = 'self';
             const normX = moveX / inputLen;
             const normZ = moveZ / inputLen;
             const worldX = normX * Math.cos(cameraAngle) + normZ * Math.sin(cameraAngle);
             const worldZ = -normX * Math.sin(cameraAngle) + normZ * Math.cos(cameraAngle);
-            boatX += worldX * 9.5 * dt;
-            boatZ += worldZ * 9.5 * dt;
+            boatX += worldX * boatMoveSpeed * dt;
+            boatZ += worldZ * boatMoveSpeed * dt;
             boatRot = Math.atan2(worldX, worldZ) + Math.PI;
-            // Keep boat safely in lagoon waters around island (r: 36..58) or dock cove
+            // Keep boat gliding cleanly in deep turquoise water all 360° around the island
             const boatR = Math.hypot(boatX, boatZ);
-            if (boatR < 33.5) {
-              const push = 33.5 / (boatR || 1);
+            if (boatR < 37.5) {
+              const push = 37.5 / (boatR || 1);
               boatX *= push;
               boatZ *= push;
-            } else if (boatR > 62) {
-              const pull = 62 / boatR;
+            } else if (boatR > 92) {
+              const pull = 92 / boatR;
               boatX *= pull;
               boatZ *= pull;
             }
+            // Steer clear of Sunrise Pier deck pilings (x: -2.4..2.4, z: 27..40.4)
+            if (Math.abs(boatX) < 2.6 && boatZ > 27 && boatZ < 40.4) {
+              if (boatZ > 38.2) boatZ = 40.4;
+              else boatX = boatX >= 0 ? 2.6 : -2.6;
+            }
             dustTimer -= dt;
             if (dustTimer <= 0) {
-              dustTimer = 0.22;
+              dustTimer = 0.2;
               spawnDust(boatX, 0.2, boatZ);
             }
+          } else if (remotePosRef.current.inBoat && remotePosRef.current.boat && (remotePosRef.current.isMoving || boatLeaderRef.current === 'partner')) {
+            if (remotePosRef.current.isMoving) boatLeaderRef.current = 'partner';
+            // Partner is driving (or last captained)! Ride smoothly alongside in the same boat
+            const rb = remotePosRef.current.boat;
+            boatX += (rb.x - boatX) * Math.min(1, dt * 12);
+            boatZ += (rb.z - boatZ) * Math.min(1, dt * 12);
+            let dRot = rb.rot - boatRot;
+            while (dRot > Math.PI) dRot -= Math.PI * 2;
+            while (dRot < -Math.PI) dRot += Math.PI * 2;
+            boatRot += dRot * Math.min(1, dt * 12);
           }
-          const bobY = 0.1 + Math.sin(elapsedSec * 2.4) * 0.06;
+
+          const bobY = 0.34 + Math.sin(elapsedSec * 2.4) * 0.06;
           world.boat.group.position.set(boatX, bobY, boatZ);
           world.boat.group.rotation.y = boatRot;
 
-          const seatOffset = roleRef.current === 'host' ? 0.55 : -0.55;
+          const seatOffset = roleRef.current === 'host' ? -0.56 : 0.56;
           localAvatar.group.position.set(
             boatX + Math.sin(boatRot) * seatOffset,
-            bobY + 0.18,
+            bobY + 0.06,
             boatZ + Math.cos(boatRot) * seatOffset
           );
           localAvatar.group.rotation.y = boatRot + Math.PI;
@@ -1074,67 +1164,138 @@ export default function CoupleIsland3DGame({
           localAvatar.rightLeg.hip.rotation.x = -1.2;
           localAvatar.leftLeg.knee.rotation.x = 1.1;
           localAvatar.rightLeg.knee.rotation.x = 1.1;
-          localAvatar.leftArm.rotation.x = -0.35 + (isMoving ? Math.sin(elapsedSec * 6) * 0.35 : 0);
-          localAvatar.rightArm.rotation.x = -0.35 - (isMoving ? Math.sin(elapsedSec * 6) * 0.35 : 0);
+          const boatMovingNow = isMoving || (remotePosRef.current.inBoat && remotePosRef.current.isMoving);
+          localAvatar.leftArm.rotation.x = -0.35 + (boatMovingNow ? Math.sin(elapsedSec * 6) * 0.35 : 0);
+          localAvatar.rightArm.rotation.x = -0.35 - (boatMovingNow ? Math.sin(elapsedSec * 6) * 0.35 : 0);
           velocityY = 0;
-        } else if (isMoving) {
-          const normX = moveX / inputLen;
-          const normZ = moveZ / inputLen;
-          const worldX = normX * Math.cos(cameraAngle) + normZ * Math.sin(cameraAngle);
-          const worldZ = -normX * Math.sin(cameraAngle) + normZ * Math.cos(cameraAngle);
-
-          localAvatar.group.position.x += worldX * moveSpeed * dt;
-          localAvatar.group.position.z += worldZ * moveSpeed * dt;
-          localAvatar.group.rotation.y = Math.atan2(worldX, worldZ);
-
-          walkCycle += dt * (sprinting ? 18 : 13);
-          const legSwing = Math.sin(walkCycle) * 0.72;
-          localAvatar.leftLeg.hip.rotation.x = legSwing;
-          localAvatar.rightLeg.hip.rotation.x = -legSwing;
-          localAvatar.leftLeg.knee.rotation.x = Math.max(0, -legSwing * 0.9);
-          localAvatar.rightLeg.knee.rotation.x = Math.max(0, legSwing * 0.9);
-          if (isCarryingPartner) {
-            localAvatar.leftArm.rotation.x = -1.35;
-            localAvatar.rightArm.rotation.x = -1.35;
-          } else {
-            localAvatar.leftArm.rotation.x = -legSwing * 0.75;
-            localAvatar.rightArm.rotation.x = legSwing * 0.75;
-          }
-
-          dustTimer -= dt;
-          if (dustTimer <= 0 && velocityY === 0) {
-            dustTimer = sprinting ? 0.14 : 0.28;
-            spawnDust(localAvatar.group.position.x, localAvatar.group.position.y, localAvatar.group.position.z);
-          }
-        } else if (isHoldingHandsRef.current && partnerAvatar.group.visible && remotePosRef.current.isMoving && localAvatar.group.position.distanceTo(partnerAvatar.group.position) < 8) {
-          // 🤝 Real Hand-in-Hand Walking Together! Follow cleanly beside moving partner
-          const pPos = partnerAvatar.group.position;
-          const pRot = partnerAvatar.group.rotation.y;
-          const sideX = pPos.x + Math.cos(pRot) * 1.05;
-          const sideZ = pPos.z - Math.sin(pRot) * 1.05;
-          localAvatar.group.position.x += (sideX - localAvatar.group.position.x) * Math.min(1, dt * 10);
-          localAvatar.group.position.z += (sideZ - localAvatar.group.position.z) * Math.min(1, dt * 10);
-          localAvatar.group.rotation.y += (pRot - localAvatar.group.rotation.y) * Math.min(1, dt * 10);
-          walkCycle += dt * 13;
-          const legSwing = Math.sin(walkCycle) * 0.65;
-          localAvatar.leftLeg.hip.rotation.x = legSwing;
-          localAvatar.rightLeg.hip.rotation.x = -legSwing;
-          localAvatar.leftArm.rotation.x = -0.75;
-          localAvatar.rightArm.rotation.x = legSwing * 0.5;
         } else {
-          localAvatar.leftLeg.hip.rotation.x = 0;
-          localAvatar.rightLeg.hip.rotation.x = 0;
-          localAvatar.leftLeg.knee.rotation.x = 0;
-          localAvatar.rightLeg.knee.rotation.x = 0;
-          if (isCarryingPartner) {
-            localAvatar.leftArm.rotation.x = -1.35;
-            localAvatar.rightArm.rotation.x = -1.35;
-          } else if (isHoldingHandsRef.current && partnerAvatar.group.visible && localAvatar.group.position.distanceTo(partnerAvatar.group.position) < 8) {
-            localAvatar.leftArm.rotation.x = -0.65;
-            localAvatar.rightArm.rotation.x = 0;
+          // If partner is moving the boat while we're ashore, mirror live boat position in the lagoon
+          if (remotePosRef.current.inBoat && remotePosRef.current.boat) {
+            const rb = remotePosRef.current.boat;
+            boatX += (rb.x - boatX) * Math.min(1, dt * 10);
+            boatZ += (rb.z - boatZ) * Math.min(1, dt * 10);
+            let dRot = rb.rot - boatRot;
+            while (dRot > Math.PI) dRot -= Math.PI * 2;
+            while (dRot < -Math.PI) dRot += Math.PI * 2;
+            boatRot += dRot * Math.min(1, dt * 10);
+          }
+          world.boat.group.position.set(boatX, 0.34 + Math.sin(elapsedSec * 2.4) * 0.05, boatZ);
+          world.boat.group.rotation.y = boatRot;
+
+          const pairDistOnFoot = partnerAvatar.group.visible
+            ? localAvatar.group.position.distanceTo(partnerAvatar.group.position)
+            : 999;
+          const canHoldNow = Boolean(
+            isHoldingHandsRef.current &&
+            partnerAvatar.group.visible &&
+            !isCarryingPartner &&
+            !remotePosRef.current.isClimbing &&
+            !remotePosRef.current.inBoat &&
+            pairDistOnFoot < 26
+          );
+
+          if (isMoving) {
+            const normX = moveX / inputLen;
+            const normZ = moveZ / inputLen;
+            const worldX = normX * Math.cos(cameraAngle) + normZ * Math.sin(cameraAngle);
+            const worldZ = -normX * Math.sin(cameraAngle) + normZ * Math.cos(cameraAngle);
+
+            localAvatar.group.position.x += worldX * moveSpeed * dt;
+            localAvatar.group.position.z += worldZ * moveSpeed * dt;
+            localAvatar.group.rotation.y = Math.atan2(worldX, worldZ);
+
+            walkCycle += dt * (sprinting ? 18 : 13);
+            const legSwing = Math.sin(walkCycle) * 0.72;
+            localAvatar.leftLeg.hip.rotation.x = legSwing;
+            localAvatar.rightLeg.hip.rotation.x = -legSwing;
+            localAvatar.leftLeg.knee.rotation.x = Math.max(0, -legSwing * 0.9);
+            localAvatar.rightLeg.knee.rotation.x = Math.max(0, legSwing * 0.9);
+            if (isCarryingPartner) {
+              localAvatar.leftArm.rotation.x = -1.35;
+              localAvatar.rightArm.rotation.x = -1.35;
+            } else if (canHoldNow) {
+              if (roleRef.current === 'host') {
+                localAvatar.rightArm.rotation.x = -0.48;
+                localAvatar.rightArm.rotation.z = 0.24;
+                localAvatar.leftArm.rotation.x = -legSwing * 0.75;
+              } else {
+                localAvatar.leftArm.rotation.x = -0.48;
+                localAvatar.leftArm.rotation.z = -0.24;
+                localAvatar.rightArm.rotation.x = legSwing * 0.75;
+              }
+            } else {
+              localAvatar.leftArm.rotation.x = -legSwing * 0.75;
+              localAvatar.rightArm.rotation.x = legSwing * 0.75;
+            }
+
+            dustTimer -= dt;
+            if (dustTimer <= 0 && velocityY === 0) {
+              dustTimer = sprinting ? 0.14 : 0.28;
+              spawnDust(localAvatar.group.position.x, localAvatar.group.position.y, localAvatar.group.position.z);
+            }
+          } else if (canHoldNow) {
+            // 🤝 Real Hand-in-Hand! Partner glides cleanly beside Host (+localX) & clasp hands directly!
+            const pPos = partnerAvatar.group.position;
+            const pRot = partnerAvatar.group.rotation.y;
+            const targetSideSign = roleRef.current === 'host' ? -1 : 1;
+            const shouldFollowPartner =
+              remotePosRef.current.isMoving ||
+              (roleRef.current === 'partner' && pairDistOnFoot > 0.96);
+
+            if (shouldFollowPartner) {
+              const sideX = pPos.x + Math.cos(pRot) * (0.86 * targetSideSign);
+              const sideZ = pPos.z - Math.sin(pRot) * (0.86 * targetSideSign);
+              const dx = sideX - localAvatar.group.position.x;
+              const dz = sideZ - localAvatar.group.position.z;
+              const stepDist = Math.hypot(dx, dz);
+              localAvatar.group.position.x += dx * Math.min(1, dt * 10);
+              localAvatar.group.position.z += dz * Math.min(1, dt * 10);
+              let dRot = pRot - localAvatar.group.rotation.y;
+              while (dRot > Math.PI) dRot -= Math.PI * 2;
+              while (dRot < -Math.PI) dRot += Math.PI * 2;
+              localAvatar.group.rotation.y += dRot * Math.min(1, dt * 10);
+
+              if (stepDist > 0.12 || remotePosRef.current.isMoving) {
+                walkCycle += dt * 13;
+                const legSwing = Math.sin(walkCycle) * 0.65;
+                localAvatar.leftLeg.hip.rotation.x = legSwing;
+                localAvatar.rightLeg.hip.rotation.x = -legSwing;
+                localAvatar.leftLeg.knee.rotation.x = Math.max(0, -legSwing * 0.9);
+                localAvatar.rightLeg.knee.rotation.x = Math.max(0, legSwing * 0.9);
+              } else {
+                localAvatar.leftLeg.hip.rotation.x = 0;
+                localAvatar.rightLeg.hip.rotation.x = 0;
+                localAvatar.leftLeg.knee.rotation.x = 0;
+                localAvatar.rightLeg.knee.rotation.x = 0;
+              }
+            } else {
+              localAvatar.leftLeg.hip.rotation.x = 0;
+              localAvatar.rightLeg.hip.rotation.x = 0;
+              localAvatar.leftLeg.knee.rotation.x = 0;
+              localAvatar.rightLeg.knee.rotation.x = 0;
+            }
+
+            if (roleRef.current === 'host') {
+              localAvatar.rightArm.rotation.x = -0.48;
+              localAvatar.rightArm.rotation.z = 0.24;
+              localAvatar.leftArm.rotation.x = 0;
+            } else {
+              localAvatar.leftArm.rotation.x = -0.48;
+              localAvatar.leftArm.rotation.z = -0.24;
+              localAvatar.rightArm.rotation.x = 0;
+            }
           } else {
-            localAvatar.leftArm.rotation.x = 0;
-            localAvatar.rightArm.rotation.x = 0;
+            localAvatar.leftLeg.hip.rotation.x = 0;
+            localAvatar.rightLeg.hip.rotation.x = 0;
+            localAvatar.leftLeg.knee.rotation.x = 0;
+            localAvatar.rightLeg.knee.rotation.x = 0;
+            if (isCarryingPartner) {
+              localAvatar.leftArm.rotation.x = -1.35;
+              localAvatar.rightArm.rotation.x = -1.35;
+            } else {
+              localAvatar.leftArm.rotation.x = 0;
+              localAvatar.rightArm.rotation.x = 0;
+            }
           }
         }
       }
@@ -1151,11 +1312,11 @@ export default function CoupleIsland3DGame({
       const px = localAvatar.group.position.x;
       const pz = localAvatar.group.position.z;
       let groundY = getIslandHeightAt(px, pz);
-      if (Math.abs(px) < 1.9 && pz >= 27.5 && pz <= 39.2) {
+      if (Math.abs(px) < 1.9 && pz >= 27.5 && pz <= 40.6) {
         groundY = Math.max(groundY, 1.03); // Sunrise Beach Pier deck
       }
       const ctFloor = world.climbTower;
-      if (Math.abs(px - ctFloor.x) < 2.2 && Math.abs(pz - ctFloor.z) < 2.2 && localAvatar.group.position.y >= ctFloor.topY - 0.8) {
+      if (Math.abs(px - ctFloor.x) < 2.35 && Math.abs(pz - ctFloor.z) < 2.35 && localAvatar.group.position.y >= ctFloor.topY - 1.2) {
         groundY = Math.max(groundY, ctFloor.topY);
       }
 
@@ -1187,11 +1348,11 @@ export default function CoupleIsland3DGame({
         }
 
         // Island Radial Clamp (allows walking right along Sunrise Pier & beach shallows)
-        const inPier = Math.abs(px) < 1.9 && pz > 27 && pz <= 38.8;
+        const inPier = Math.abs(px) < 1.9 && pz > 27 && pz <= 40.5;
         if (!inPier) {
           const distFromCenter = Math.hypot(px, pz);
-          if (distFromCenter > 34.5) {
-            const ratio = 34.5 / distFromCenter;
+          if (distFromCenter > 35.0) {
+            const ratio = 35.0 / distFromCenter;
             localAvatar.group.position.x *= ratio;
             localAvatar.group.position.z *= ratio;
           }
@@ -1205,11 +1366,13 @@ export default function CoupleIsland3DGame({
           nextNear = 'exit_rope';
         } else if (inBoatRef.current) {
           nextNear = 'exit_boat';
-        } else if (Math.hypot(px - world.climbTower.ropeX, pz - world.climbTower.ropeZ) < 2.2 && localAvatar.group.position.y < world.climbTower.topY - 0.5) {
+        } else if (Math.hypot(px - world.climbTower.ropeX, pz - world.climbTower.ropeZ) < 2.8 && localAvatar.group.position.y < world.climbTower.topY - 0.5) {
           nextNear = 'climb_rope';
-        } else if (Math.hypot(px - world.climbTower.x, pz - world.climbTower.z) < 2.2 && localAvatar.group.position.y >= world.climbTower.topY - 0.5) {
+        } else if (Math.hypot(px - world.climbTower.x, pz - world.climbTower.z) < 2.4 && localAvatar.group.position.y >= world.climbTower.topY - 0.6) {
           nextNear = 'ring_bell';
-        } else if (Math.hypot(px - boatX, pz - boatZ) < 3.4) {
+        } else if (partnerAvatar.group.visible && remotePosRef.current.inBoat) {
+          nextNear = 'join_boat';
+        } else if (Math.hypot(px - boatX, pz - boatZ) < 5.5) {
           nextNear = 'ride_boat';
         }
         if (nextNear !== lastNearMode) {
@@ -1218,8 +1381,22 @@ export default function CoupleIsland3DGame({
         }
       }
 
-      // Store refs for boat/tower helpers
-      window.__coupleWorldLive = { boatX, boatZ, tower: world.climbTower };
+      // Store live state & tower/boat coordinates
+      window.__coupleWorldLive = {
+        boatX,
+        boatZ,
+        boatRot,
+        inBoat: inBoatRef.current,
+        isClimbing: isClimbingRef.current,
+        holdVisible: world.holdRibbon.visible,
+        localPos: { x: px, y: localAvatar.group.position.y, z: pz },
+        partnerPos: {
+          x: partnerAvatar.group.position.x,
+          y: partnerAvatar.group.position.y,
+          z: partnerAvatar.group.position.z
+        },
+        tower: world.climbTower
+      };
 
       // Floating Heart Crests & Sun Sanctuary Crystal
       localAvatar.floatingHeart.rotation.y = elapsedSec * 2.2;
@@ -1326,32 +1503,98 @@ export default function CoupleIsland3DGame({
           partnerAvatar.rightLeg.knee.rotation.x = 0.72;
           partnerAvatar.leftArm.rotation.x = -0.65;
           partnerAvatar.rightArm.rotation.x = -0.65;
+        } else if (remotePosRef.current.inBoat) {
+          // Partner is sitting in the tandem Lagoon Boat! Snap cleanly to partner's boat seat
+          partnerAvatar.rig.rotation.z = 0;
+          const bY = world.boat.group.position.y;
+          const pSeatOffset = roleRef.current === 'host' ? 0.56 : -0.56;
+          partnerAvatar.group.position.set(
+            boatX + Math.sin(boatRot) * pSeatOffset,
+            bY + 0.06,
+            boatZ + Math.cos(boatRot) * pSeatOffset
+          );
+          partnerAvatar.group.rotation.y = boatRot + Math.PI;
+          partnerAvatar.leftLeg.hip.rotation.x = -1.2;
+          partnerAvatar.rightLeg.hip.rotation.x = -1.2;
+          partnerAvatar.leftLeg.knee.rotation.x = 1.1;
+          partnerAvatar.rightLeg.knee.rotation.x = 1.1;
+          const boatMoving = isMoving || remotePosRef.current.isMoving;
+          partnerAvatar.leftArm.rotation.x = -0.35 + (boatMoving ? Math.sin(elapsedSec * 6) * 0.35 : 0);
+          partnerAvatar.rightArm.rotation.x = -0.35 - (boatMoving ? Math.sin(elapsedSec * 6) * 0.35 : 0);
         } else {
           partnerAvatar.rig.rotation.z = 0;
           partnerAvatar.leftLeg.knee.rotation.x = 0;
           partnerAvatar.rightLeg.knee.rotation.x = 0;
-          partnerAvatar.group.position.x += (remotePosRef.current.x - partnerAvatar.group.position.x) * syncLerp;
-          partnerAvatar.group.position.y += (remotePosRef.current.y - partnerAvatar.group.position.y) * syncLerp;
-          partnerAvatar.group.position.z += (remotePosRef.current.z - partnerAvatar.group.position.z) * syncLerp;
-          partnerAvatar.group.rotation.y += (remotePosRef.current.rot - partnerAvatar.group.rotation.y) * syncLerp;
 
-          if (remotePosRef.current.isMoving) {
+          const pDistCheck = localAvatar.group.position.distanceTo(partnerAvatar.group.position);
+          const pHoldActive = Boolean(
+            isHoldingHandsRef.current &&
+            !isClimbingRef.current &&
+            !inBoatRef.current &&
+            !remotePosRef.current.isClimbing &&
+            pDistCheck < 26
+          );
+
+          if (pHoldActive && roleRef.current === 'host' && !remotePosRef.current.isMoving) {
+            // Mirror Partner standing/walking cleanly alongside Host's right hand (+localX)
+            const hPos = localAvatar.group.position;
+            const hRot = localAvatar.group.rotation.y;
+            const tx = hPos.x + Math.cos(hRot) * 0.86;
+            const tz = hPos.z - Math.sin(hRot) * 0.86;
+            const ty = Math.max(getIslandHeightAt(tx, tz), hPos.y);
+            partnerAvatar.group.position.x += (tx - partnerAvatar.group.position.x) * Math.min(1, dt * 12);
+            partnerAvatar.group.position.y += (ty - partnerAvatar.group.position.y) * Math.min(1, dt * 12);
+            partnerAvatar.group.position.z += (tz - partnerAvatar.group.position.z) * Math.min(1, dt * 12);
+            let dRot = hRot - partnerAvatar.group.rotation.y;
+            while (dRot > Math.PI) dRot -= Math.PI * 2;
+            while (dRot < -Math.PI) dRot += Math.PI * 2;
+            partnerAvatar.group.rotation.y += dRot * Math.min(1, dt * 12);
+          } else {
+            partnerAvatar.group.position.x += (remotePosRef.current.x - partnerAvatar.group.position.x) * syncLerp;
+            partnerAvatar.group.position.y += (remotePosRef.current.y - partnerAvatar.group.position.y) * syncLerp;
+            partnerAvatar.group.position.z += (remotePosRef.current.z - partnerAvatar.group.position.z) * syncLerp;
+            partnerAvatar.group.rotation.y += (remotePosRef.current.rot - partnerAvatar.group.rotation.y) * syncLerp;
+          }
+
+          const pMoveAnim = remotePosRef.current.isMoving || (pHoldActive && roleRef.current === 'host' && isMoving);
+          if (pMoveAnim) {
             const pSwing = Math.sin(walkCycle) * 0.7;
             partnerAvatar.leftLeg.hip.rotation.x = pSwing;
             partnerAvatar.rightLeg.hip.rotation.x = -pSwing;
-            partnerAvatar.leftArm.rotation.x = -pSwing * 0.7;
-            partnerAvatar.rightArm.rotation.x = pSwing * 0.7;
+            if (pHoldActive) {
+              if (roleRef.current === 'host') {
+                // Partner is 'partner': holds with leftArm
+                partnerAvatar.leftArm.rotation.x = -0.48;
+                partnerAvatar.leftArm.rotation.z = -0.24;
+                partnerAvatar.rightArm.rotation.x = pSwing * 0.7;
+              } else {
+                // Partner is 'host': holds with rightArm
+                partnerAvatar.rightArm.rotation.x = -0.48;
+                partnerAvatar.rightArm.rotation.z = 0.24;
+                partnerAvatar.leftArm.rotation.x = -pSwing * 0.7;
+              }
+            } else {
+              partnerAvatar.leftArm.rotation.x = -pSwing * 0.7;
+              partnerAvatar.rightArm.rotation.x = pSwing * 0.7;
+            }
           } else {
             partnerAvatar.leftLeg.hip.rotation.x = 0;
             partnerAvatar.rightLeg.hip.rotation.x = 0;
             partnerAvatar.leftArm.rotation.x = 0;
             partnerAvatar.rightArm.rotation.x = 0;
+            if (pHoldActive) {
+              if (roleRef.current === 'host') {
+                partnerAvatar.leftArm.rotation.x = -0.48;
+                partnerAvatar.leftArm.rotation.z = -0.24;
+              } else {
+                partnerAvatar.rightArm.rotation.x = -0.48;
+                partnerAvatar.rightArm.rotation.z = 0.24;
+              }
+            }
           }
           if (isBeingCarried) {
             partnerAvatar.leftArm.rotation.x = -1.35;
             partnerAvatar.rightArm.rotation.x = -1.35;
-          } else if (isHoldingHandsRef.current) {
-            partnerAvatar.rightArm.rotation.x = -0.65;
           }
         }
         if (partnerAvatar.ponytail) {
@@ -1359,14 +1602,25 @@ export default function CoupleIsland3DGame({
         }
 
         const pDist = localAvatar.group.position.distanceTo(partnerAvatar.group.position);
-        if (isHoldingHandsRef.current && pDist < 12) {
+        if (
+          isHoldingHandsRef.current &&
+          !isClimbingRef.current &&
+          !inBoatRef.current &&
+          !remotePosRef.current.isClimbing &&
+          !remotePosRef.current.inBoat &&
+          pDist < 2.4
+        ) {
           world.holdRibbon.visible = true;
           const pA = localAvatar.group.position;
           const pB = partnerAvatar.group.position;
-          world.holdRibbon.position.set((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5 + 1.15, (pA.z + pB.z) * 0.5);
-          world.holdRibbon.scale.set(1, Math.max(0.2, pDist), 1);
-          world.holdRibbon.lookAt(pB.x, pB.y + 1.15, pB.z);
-          world.holdRibbon.rotateX(Math.PI / 2);
+          const claspRot = localAvatar.group.rotation.y;
+          world.holdRibbon.position.set(
+            (pA.x + pB.x) * 0.5 + Math.sin(claspRot) * 0.26,
+            (pA.y + pB.y) * 0.5 + 1.08,
+            (pA.z + pB.z) * 0.5 + Math.cos(claspRot) * 0.26
+          );
+          world.holdRibbon.rotation.y += dt * 2.5;
+          world.holdRibbon.scale.setScalar(1 + Math.sin(elapsedSec * 5.5) * 0.12);
         } else {
           world.holdRibbon.visible = false;
         }
@@ -1395,7 +1649,9 @@ export default function CoupleIsland3DGame({
       const stateChanged =
         Math.hypot(curState.x - lastSentSync.x, curState.y - lastSentSync.y, curState.z - lastSentSync.z) > 0.015 ||
         Math.abs(localAvatar.group.rotation.y - lastSentSync.rot) > 0.02 ||
-        isMoving !== lastSentSync.isMoving;
+        isMoving !== lastSentSync.isMoving ||
+        inBoatRef.current !== lastSentSync.inBoat ||
+        isClimbingRef.current !== lastSentSync.isClimbing;
       const minInterval = stateChanged ? 45 : 1200;
 
       if (socket && currentTime - lastSyncTimeRef.current >= minInterval) {
@@ -1405,7 +1661,10 @@ export default function CoupleIsland3DGame({
           y: curState.y,
           z: curState.z,
           rot: localAvatar.group.rotation.y,
-          isMoving
+          isMoving,
+          inBoat: inBoatRef.current,
+          isClimbing: isClimbingRef.current,
+          boat: inBoatRef.current ? { x: boatX, z: boatZ, rot: boatRot } : null
         };
         lastSentSync = pState;
         if (roomCode) socket.emit('couple_player_sync', { roomCode, playerState: pState });
@@ -1575,6 +1834,13 @@ export default function CoupleIsland3DGame({
   const toggleHoldHands = () => {
     const next = !isHoldingHands;
     setIsHoldingHands(next);
+    if (next && carryState.active) {
+      const offCarry = { active: false, carrierRole: '' };
+      setCarryState(offCarry);
+      if (socket && roomCode) {
+        socket.emit('couple_action_sync', { roomCode, actionType: 'carry_partner', payload: offCarry });
+      }
+    }
     if (socket && roomCode) {
       socket.emit('couple_action_sync', { roomCode, actionType: 'hold_hands', payload: { active: next } });
     }
@@ -1589,7 +1855,12 @@ export default function CoupleIsland3DGame({
     const nextActive = !carryState.active;
     const nextState = { active: nextActive, carrierRole: nextActive ? role : '' };
     setCarryState(nextState);
-    if (nextActive && isHoldingHands) setIsHoldingHands(false);
+    if (nextActive && isHoldingHands) {
+      setIsHoldingHands(false);
+      if (socket && roomCode) {
+        socket.emit('couple_action_sync', { roomCode, actionType: 'hold_hands', payload: { active: false } });
+      }
+    }
     if (audioRef.current) audioRef.current.playHeartPop();
     showToast(nextActive ? 'Picked partner up in arms! 🫶' : 'Set partner down gently');
     if (socket && roomCode) {
@@ -1601,12 +1872,31 @@ export default function CoupleIsland3DGame({
     }
   };
 
+  const releaseMutualCarryAndHold = (clearHold = false) => {
+    if (carryState.active) {
+      const offCarry = { active: false, carrierRole: '' };
+      setCarryState(offCarry);
+      if (socket && roomCode) {
+        socket.emit('couple_action_sync', { roomCode, actionType: 'carry_partner', payload: offCarry });
+      }
+    }
+    if (clearHold && isHoldingHands) {
+      setIsHoldingHands(false);
+      if (socket && roomCode) {
+        socket.emit('couple_action_sync', { roomCode, actionType: 'hold_hands', payload: { active: false } });
+      }
+    }
+  };
+
   const handleWorldInteract = () => {
     if (nearInteract === 'climb_rope') {
+      releaseMutualCarryAndHold(true);
+      window.__coupleClimbMount = true;
       setInBoat(false);
       setIsClimbing(true);
-      showToast('Climbing Cliff Rope! Use ↑/↓ or Joystick 🧗');
+      showToast('Climbing Cliff Rope! Hold ⬆️ CLIMB or W / Joystick 🧗');
     } else if (nearInteract === 'exit_rope') {
+      climbHoldRef.current = false;
       setIsClimbing(false);
     } else if (nearInteract === 'ring_bell') {
       window.__coupleBellTrigger = true;
@@ -1615,12 +1905,42 @@ export default function CoupleIsland3DGame({
       if (socket && roomCode) {
         socket.emit('couple_action_sync', { roomCode, actionType: 'bell_ring', payload: {} });
       }
-    } else if (nearInteract === 'ride_boat') {
+    } else if (nearInteract === 'ride_boat' || nearInteract === 'join_boat') {
       setIsClimbing(false);
+      releaseMutualCarryAndHold(false);
+      if (nearInteract === 'join_boat' && remotePosRef.current?.boat) {
+        window.__coupleRemoteBoatSync = remotePosRef.current.boat;
+        boatLeaderRef.current = 'partner';
+      } else {
+        boatLeaderRef.current = nearInteract === 'join_boat' ? 'partner' : 'self';
+      }
       setInBoat(true);
-      showToast('Sailing Couple Boat across the Lagoon! 🛶');
+      if (nearInteract === 'ride_boat' && socket && roomCode) {
+        const liveBoat = window.__coupleWorldLive || {};
+        socket.emit('couple_action_sync', {
+          roomCode,
+          actionType: 'boat_sync',
+          payload: {
+            x: liveBoat.boatX ?? 3.6,
+            z: liveBoat.boatZ ?? 38.6,
+            rot: liveBoat.boatRot,
+            inBoat: true,
+            boardTogether: isHoldingHandsRef.current
+          }
+        });
+      }
+      showToast(nearInteract === 'join_boat' ? 'Joined Partner on the Lagoon Boat! 🛶💖' : 'Sailing Couple Boat around the Island! 🛶');
     } else if (nearInteract === 'exit_boat') {
+      boatLeaderRef.current = '';
       setInBoat(false);
+      if (socket && roomCode) {
+        const liveBoat = window.__coupleWorldLive || {};
+        socket.emit('couple_action_sync', {
+          roomCode,
+          actionType: 'boat_sync',
+          payload: { x: liveBoat.boatX ?? 3.6, z: liveBoat.boatZ ?? 38.6, rot: liveBoat.boatRot, inBoat: false }
+        });
+      }
       showToast('Stepped ashore safely');
     }
   };
@@ -1963,6 +2283,7 @@ export default function CoupleIsland3DGame({
               {nearInteract === 'exit_rope' && '⬇️ Drop'}
               {nearInteract === 'ring_bell' && '🔔 Ring Bell'}
               {nearInteract === 'ride_boat' && '🛶 Sail Boat'}
+              {nearInteract === 'join_boat' && '🛶 Join Boat'}
               {nearInteract === 'exit_boat' && '🏝️ Shore'}
             </button>
           )}
@@ -2066,15 +2387,22 @@ export default function CoupleIsland3DGame({
 
           <button
             onClick={triggerJump}
+            onPointerDown={() => { if (isClimbing) climbHoldRef.current = true; }}
+            onPointerUp={() => { climbHoldRef.current = false; }}
+            onPointerLeave={() => { climbHoldRef.current = false; }}
+            onPointerCancel={() => { climbHoldRef.current = false; }}
             style={{
               width: '58px', height: '58px', borderRadius: '50%',
-              background: 'linear-gradient(135deg, #10b981, #059669)', border: '2px solid #6ee7b7',
-              color: '#fff', fontSize: '0.82rem', fontWeight: 900,
-              display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-              boxShadow: '0 0 16px rgba(16, 185, 129, 0.6)'
+              background: isClimbing
+                ? 'linear-gradient(135deg, #f59e0b, #ea580c)'
+                : 'linear-gradient(135deg, #10b981, #059669)',
+              border: isClimbing ? '2px solid #fef08a' : '2px solid #6ee7b7',
+              color: '#fff', fontSize: isClimbing ? '0.68rem' : '0.82rem', fontWeight: 900,
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+              boxShadow: isClimbing ? '0 0 18px rgba(245, 158, 11, 0.7)' : '0 0 16px rgba(16, 185, 129, 0.6)'
             }}
           >
-            JUMP
+            {isClimbing ? '⬆️ CLIMB' : 'JUMP'}
           </button>
         </div>
       </div>

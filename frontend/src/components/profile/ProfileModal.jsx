@@ -591,7 +591,7 @@ export default function ProfileModal({ onClose, onOpenFullDp }) {
               />
             </div>
 
-            <GenderSelectorPill value={gender} onChange={setGender} label="Character Gender (Couple 3D Avatar)" />
+            <GenderSelectorPill value={gender} onChange={setGender} label="Gender (Profile & 3D Avatar)" />
 
             {/* Status / Bio */}
             <div style={{ marginBottom: '1.5rem' }}>
