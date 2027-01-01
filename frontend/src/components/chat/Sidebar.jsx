@@ -1030,24 +1030,33 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
 
   const sortedRecentChats = useMemo(() => {
     const hiddenSet = new Set(hiddenChatIdsState);
-    const visibleRecent = recentChats.filter(c => {
-      if (!c || c.isGroup || String(c.id || '').startsWith('group_')) return false;
-      const cid = user?.id ? [user.id, c.id || c._id].sort().join('_') : (c.id || c._id);
-      const rawId = c.id || c._id;
-      if (hiddenSet.has(cid) || isChatHidden(cid)) return false;
-      const isArchived = isChatArchived(currentUid, rawId) || isChatArchived(currentUid, cid);
-      if (isArchivedView) {
-        return isArchived;
-      } else {
-        return !isArchived;
-      }
-    });
+    const mergedMap = new Map();
 
-    if (!pinnedChatIds.length) return visibleRecent;
+    const addIfVisible = (rawItem, forceGroup = false) => {
+      if (!rawItem) return;
+      const isGrp = Boolean(forceGroup || rawItem.isGroup || String(rawItem.id || '').startsWith('group_'));
+      const rawId = String(rawItem.id || rawItem._id || '');
+      if (!rawId) return;
+      const cid = isGrp ? rawId : (user?.id ? [user.id, rawId].sort().join('_') : rawId);
+      if (hiddenSet.has(cid) || isChatHidden(cid)) return;
+      const isArchived = isGrp
+        ? isChatArchived(currentUid, rawId)
+        : (isChatArchived(currentUid, rawId) || isChatArchived(currentUid, cid));
+      if (isArchivedView ? !isArchived : isArchived) return;
+      if (!mergedMap.has(rawId)) {
+        mergedMap.set(rawId, isGrp && !rawItem.isGroup ? { ...rawItem, isGroup: true } : rawItem);
+      }
+    };
+
+    recentChats.forEach(c => addIfVisible(c, false));
+    groups.forEach(g => addIfVisible(g, true));
+
+    const visibleAll = Array.from(mergedMap.values());
     const pinnedSet = new Set(pinnedChatIds);
     const pinned = [];
     const unpinned = [];
-    visibleRecent.forEach(c => {
+
+    visibleAll.forEach(c => {
       const cid = c.id || c._id;
       if (pinnedSet.has(cid)) {
         pinned.push(c);
@@ -1055,36 +1064,15 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         unpinned.push(c);
       }
     });
-    pinned.sort((a, b) => pinnedChatIds.indexOf(a.id || a._id) - pinnedChatIds.indexOf(b.id || b._id));
-    return [...pinned, ...unpinned];
-  }, [recentChats, pinnedChatIds, hiddenChatIdsState, user?.id, isArchivedView, archivedChatIdsState, currentUid]);
 
-  const sortedGroups = useMemo(() => {
-    const visibleGroups = groups.filter(g => {
-      const gid = g.id || g._id;
-      const isArchived = isChatArchived(currentUid, gid);
-      if (isArchivedView) {
-        return isArchived;
-      } else {
-        return !isArchived;
-      }
-    });
-
-    if (!pinnedChatIds.length) return visibleGroups;
-    const pinnedSet = new Set(pinnedChatIds);
-    const pinned = [];
-    const unpinned = [];
-    visibleGroups.forEach(g => {
-      const gid = g.id || g._id;
-      if (pinnedSet.has(gid)) {
-        pinned.push(g);
-      } else {
-        unpinned.push(g);
-      }
-    });
     pinned.sort((a, b) => pinnedChatIds.indexOf(a.id || a._id) - pinnedChatIds.indexOf(b.id || b._id));
+    unpinned.sort((a, b) => {
+      const tA = new Date(a.lastMessageTimestamp || a.lastMessageTime || a.updatedAt || a.createdAt || 0).getTime();
+      const tB = new Date(b.lastMessageTimestamp || b.lastMessageTime || b.updatedAt || b.createdAt || 0).getTime();
+      return tB - tA;
+    });
     return [...pinned, ...unpinned];
-  }, [groups, pinnedChatIds, isArchivedView, archivedChatIdsState, currentUid]);
+  }, [recentChats, groups, pinnedChatIds, hiddenChatIdsState, user?.id, isArchivedView, archivedChatIdsState, currentUid]);
 
   const handleListScroll = useCallback(() => {
     isScrollingRef.current = true;
@@ -1465,9 +1453,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     if (isArchivedView) {
       const ids = allArchivedConversations.map(c => c.id || c._id);
       setSelectedChatIds(ids);
-    } else if (activeTab === 'groups') {
-      const ids = sortedGroups.map(g => g.id || g._id);
-      setSelectedChatIds(ids);
     } else {
       const ids = sortedRecentChats.map(c => c.id || c._id);
       setSelectedChatIds(ids);
@@ -1755,6 +1740,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         }
         if (e.detail.tab === 'friends') {
           setActiveTab('synced');
+        } else if (e.detail.tab === 'groups') {
+          setActiveTab('chats');
         } else {
           setActiveTab(e.detail.tab);
         }
@@ -2401,7 +2388,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
     );
     if (hasOpenModal || touchStartRef.current.blockedSwipe) return;
 
-    const tabOrder = ['chats', 'groups', 'game', 'synced', 'support'];
+    const tabOrder = ['chats', 'game', 'synced', 'support'];
     if (Math.abs(deltaX) > 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 750) {
       const idx = tabOrder.indexOf(activeTab);
       if (idx !== -1) {
@@ -4559,6 +4546,17 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
                 }}
               />
 
+              {/* Create New Group */}
+              <SidebarMenuItem
+                icon={Users}
+                iconColor="#10b981"
+                label="New Group"
+                onClick={() => {
+                  setShowTopMenu(false);
+                  setShowCreateGroupModal(true);
+                }}
+              />
+
               {/* Refer & Earn (Directly below Feature Tour Guide, heading name only, no description) */}
               <SidebarMenuItem
                 icon={Sparkles}
@@ -4626,8 +4624,8 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
         </div>
       )}
 
-      {/* WhatsApp-Style Search Input (Shown only on Chats & Groups tabs) */}
-      {(activeTab === 'chats' || activeTab === 'groups') && (() => {
+      {/* WhatsApp-Style Search Input (Shown on Chats tab) */}
+      {activeTab === 'chats' && (() => {
         const isCustomTheme = Boolean(theme && !['midnight_amoled', 'dark', 'light', 'default'].includes(theme));
         return (
           <div style={{ padding: '0.65rem 1rem', background: 'var(--bg-sidebar)' }}>
@@ -4665,7 +4663,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       })()}
 
       {/* WhatsApp-Style Archived Row — positioned right below Search Input */}
-      {!isArchivedView && totalArchivedCount > 0 && (activeTab === 'chats' || activeTab === 'groups') && (
+      {!isArchivedView && totalArchivedCount > 0 && activeTab === 'chats' && (
         <div
           onClick={() => {
             setSelectedChatIds([]);
@@ -5028,61 +5026,40 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             <DirectSupportPanel />
           </React.Suspense>
 
-        ) : activeTab === 'groups' ? (
-          /* GROUPS TAB */
+        ) : (
+          /* CHATS & GROUPS MERGED TAB */
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0.75rem' }}>
-              <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', margin: 0, letterSpacing: '0.03em' }}>GROUPS ({groups.length})</p>
-              <button
-                onClick={() => setShowCreateGroupModal(true)}
-                style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: '0.85rem', cursor: 'pointer', fontWeight: 600 }}
-              >
-                + New Group
-              </button>
-            </div>
-
-            {sortedGroups.length > 0 ? (
-              sortedGroups.map(g => {
-                const gid = g.id || g._id;
-                return (
-                  <GroupItemRow
-                    key={gid}
-                    group={g}
-                    isPinned={pinnedChatIdSet.has(gid)}
-                    isSelected={selectedChatIdSet.has(gid)}
-                    isActive={activeChat?.id === g.id}
-                    onClick={stableGroupRowClick}
-                    onTouchStart={stableRowTouchStart}
-                    onTouchMove={stableRowTouchMove}
-                    onTouchEnd={stableRowTouchEnd}
-                    onTouchCancel={stableRowTouchCancel}
-                    onMouseDown={stableRowMouseDown}
-                    onMouseMove={stableRowMouseMove}
-                    onMouseUp={stableRowMouseUp}
-                    onContextMenu={stableRowContextMenu}
-                  />
-                );
-              })
-            ) : (
-              <div style={{ textAlign: 'center', padding: '3rem 1.5rem', color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-                <Users size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
-                <p style={{ margin: 0 }}>No groups yet.</p>
+            {/* Compact Chats Header + New Group Action */}
+            {!searchQuery.trim() && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.15rem 0.9rem 0.35rem' }}>
+                <p style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', margin: 0, letterSpacing: '0.04em' }}>
+                  CHATS & GROUPS
+                </p>
                 <button
+                  type="button"
+                  data-testid="chats-new-group-btn"
                   onClick={() => setShowCreateGroupModal(true)}
-                  className="btn-primary"
-                  style={{ marginTop: '1rem', padding: '0.6rem 1.2rem', fontSize: '0.88rem' }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--accent)',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    padding: '2px 4px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
                 >
-                  + Create First Group
+                  <Users size={13} />
+                  <span>+ New Group</span>
                 </button>
               </div>
             )}
-          </div>
 
-        ) : (
-          /* CHATS TAB */
-          <div>
-            {/* Solo User Viral Launchpad — shown ONLY when 0 conversations & not searching */}
-            {recentChats.length === 0 && !searchQuery.trim() && (
+            {/* Solo User Viral Launchpad — shown ONLY when 0 conversations/groups & not searching */}
+            {recentChats.length === 0 && groups.length === 0 && !searchQuery.trim() && (
               <div style={{
                 margin: '0.65rem 0.75rem 0.5rem 0.75rem',
                 padding: '0.95rem',
@@ -5204,20 +5181,42 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
               </div>
             )}
 
-            {/* Recent Conversations */}
+            {/* Recent Conversations (1-on-1 Chats & Groups Unified) */}
             {sortedRecentChats.length > 0 && (
               <>
                 {(chatsExpanded || sortedRecentChats.length <= 28 ? sortedRecentChats : sortedRecentChats.slice(0, 28)).map(u => {
-                  const friendAura = resolveUserAura(u, vibeAuras);
                   const cid = u.id || u._id;
                   const isPinned = pinnedChatIdSet.has(cid);
                   const isSelected = selectedChatIdSet.has(cid);
                   const isActive = activeChat?.id === u.id;
-                  const contactChatId = u.isGroup ? u.id : (user?.id ? [user.id, u.id].sort().join('_') : u.id);
+
+                  if (u.isGroup) {
+                    return (
+                      <GroupItemRow
+                        key={cid}
+                        group={u}
+                        isPinned={isPinned}
+                        isSelected={isSelected}
+                        isActive={isActive}
+                        onClick={stableGroupRowClick}
+                        onTouchStart={stableRowTouchStart}
+                        onTouchMove={stableRowTouchMove}
+                        onTouchEnd={stableRowTouchEnd}
+                        onTouchCancel={stableRowTouchCancel}
+                        onMouseDown={stableRowMouseDown}
+                        onMouseMove={stableRowMouseMove}
+                        onMouseUp={stableRowMouseUp}
+                        onContextMenu={stableRowContextMenu}
+                      />
+                    );
+                  }
+
+                  const friendAura = resolveUserAura(u, vibeAuras);
+                  const contactChatId = user?.id ? [user.id, u.id].sort().join('_') : u.id;
                   const isLocked = isChatLocked(contactChatId);
                   const isMuted = isChatMuted(contactChatId);
                   const isOnline = !silentMode && Boolean(u.id && onlineUsersLookup.exact.has(String(u.id)));
-                  const isContactOnline = !u.isGroup && (
+                  const isContactOnline = (
                     (u.id && onlineUsersLookup.exact.has(String(u.id))) ||
                     (u._id && onlineUsersLookup.exact.has(String(u._id))) ||
                     (u.username && onlineUsersLookup.lower.has(String(u.username).toLowerCase()))
@@ -5259,9 +5258,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             {/* Contacts Section — shown when there are cached users to start a new chat */}
             {contactsNotInRecent.length > 0 && (
               <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: recentChats.length > 0 ? '0.75rem 0.75rem 0.5rem' : '0.5rem 0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: (recentChats.length > 0 || groups.length > 0) ? '0.75rem 0.75rem 0.5rem' : '0.5rem 0.75rem' }}>
                   <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.03em', margin: 0 }}>
-                    {recentChats.length > 0 ? 'DISCOVER PULSES' : 'PULSES'}
+                    {(recentChats.length > 0 || groups.length > 0) ? 'DISCOVER PULSES' : 'PULSES'}
                   </p>
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                     ⚡ Sync to connect
@@ -5296,7 +5295,7 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       </div>
       </div>
 
-      {/* WhatsApp-Style Fixed Bottom 6-Tab Navigation Bar (Chats, Groups, Games, Watch, Synced, Support) */}
+      {/* WhatsApp-Style Fixed Bottom 5-Tab Navigation Bar (Chats, Games, Watch, Synced, Support) */}
       {!isArchivedView && (
       <nav
         className="sidebar-tabs sidebar-bottom-nav"
@@ -5317,14 +5316,9 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
             key: 'chats',
             label: 'Chats',
             Icon: MessageCircle,
-            badge: recentChats.reduce((acc, c) => (!c?.isGroup && !String(c?.id || '').startsWith('group_') ? acc + (Number(c?.unreadCount) || 0) : acc), 0),
-            badgeClass: 'unread-badge'
-          },
-          {
-            key: 'groups',
-            label: 'Groups',
-            Icon: Users,
-            badge: groups.reduce((acc, g) => acc + (Number(g?.unreadCount) || 0), 0),
+            badge:
+              recentChats.reduce((acc, c) => (!c?.isGroup && !String(c?.id || '').startsWith('group_') ? acc + (Number(c?.unreadCount) || 0) : acc), 0) +
+              groups.reduce((acc, g) => acc + (Number(g?.unreadCount) || 0), 0),
             badgeClass: 'unread-badge'
           },
           {
@@ -5456,29 +5450,6 @@ export default function Sidebar({ activeChat, setActiveChat, openProfileModal, o
       {/* Clean Minimal Floating Camera & Music Buttons (Fixed above Bottom Nav) */}
       {activeTab !== 'support' && (
       <div className="bottom-floating-actions">
-        {activeTab === 'groups' && (
-          <button
-            onClick={() => setShowCreateGroupModal(true)}
-            title="Create New Group"
-            className="icon-btn-ghost"
-            style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '50%',
-              background: 'var(--bg-card)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
-              cursor: 'pointer'
-            }}
-          >
-            <Users size={21} strokeWidth={2} />
-          </button>
-        )}
-
         {/* Clean Minimal Snap Camera Button */}
         <button
           type="button"

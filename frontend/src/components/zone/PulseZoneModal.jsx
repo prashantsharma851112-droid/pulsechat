@@ -275,12 +275,7 @@ export const ZoneLeaderboardRow = React.memo(function ZoneLeaderboardRow({
 const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode = false }) {
   const { user, token, updateUserProfile } = useContext(AuthContext);
   const { socket } = useContext(SocketContext);
-  const [activeTab, setActiveTab] = useState(() => {
-    if (typeof window !== 'undefined' && window.__pendingCoupleRoomCode) {
-      return 'couples';
-    }
-    return 'games';
-  });
+  const [activeTab, setActiveTab] = useState('couples');
   const [isCoupleGameActive, setIsCoupleGameActive] = useState(false);
   const [selectedGame, setSelectedGame] = useState(null); // null = games launcher hub, 'racer' | 'arrow' | 'tapper'
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
@@ -671,27 +666,6 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
             }}>
               <button
                 type="button"
-                onClick={() => { setActiveTab('games'); setSelectedPlayerId(null); }}
-                title="Mini-Games"
-                aria-label="Mini-Games"
-                style={{
-                  flex: 1,
-                  padding: '9px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: activeTab === 'games' ? 'linear-gradient(90deg, #2563eb, #3b82f6)' : 'transparent',
-                  color: activeTab === 'games' ? '#fff' : 'rgba(255,255,255,0.7)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                <Gamepad2 size={19} />
-              </button>
-
-              <button
-                type="button"
                 onClick={() => { setActiveTab('couples'); setSelectedPlayerId(null); setSelectedGame(null); }}
                 title="Couples"
                 aria-label="Couples"
@@ -709,6 +683,27 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                 }}
               >
                 <Heart size={19} color={activeTab === 'couples' ? '#fff' : '#f43f5e'} fill={activeTab === 'couples' ? '#fff' : '#f43f5e'} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setActiveTab('games'); setSelectedPlayerId(null); }}
+                title="Mini-Games"
+                aria-label="Mini-Games"
+                style={{
+                  flex: 1,
+                  padding: '9px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: activeTab === 'games' ? 'linear-gradient(90deg, #2563eb, #3b82f6)' : 'transparent',
+                  color: activeTab === 'games' ? '#fff' : 'rgba(255,255,255,0.7)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Gamepad2 size={19} />
               </button>
 
               <button
