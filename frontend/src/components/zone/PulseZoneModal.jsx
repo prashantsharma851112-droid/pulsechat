@@ -35,11 +35,121 @@ export const ZoneGameLauncherCard = React.memo(function ZoneGameLauncherCard({
   icon,
   iconBg,
   title,
+  subtitle,
+  badge,
+  variant = 'row',
   cardBg,
   cardBorder,
   cardShadow,
   onPlay
 }) {
+  if (variant === 'tile') {
+    return (
+      <div
+        onClick={onPlay}
+        className="interactive-tap"
+        style={{
+          background: cardBg,
+          border: cardBorder,
+          borderRadius: '18px',
+          padding: '13px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '10px',
+          minHeight: '142px',
+          cursor: 'pointer',
+          transform: 'translateZ(0)',
+          willChange: 'transform',
+          transition: 'transform 0.12s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease',
+          boxShadow: cardShadow
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+            <div style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: '12px',
+              background: iconBg,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1.35rem',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+              flexShrink: 0
+            }}>
+              {icon}
+            </div>
+            {badge && (
+              <span style={{
+                fontSize: '0.58rem',
+                fontWeight: 800,
+                letterSpacing: '0.4px',
+                color: '#cbd5e1',
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                padding: '2px 7px',
+                borderRadius: '999px',
+                whiteSpace: 'nowrap'
+              }}>
+                {badge}
+              </span>
+            )}
+          </div>
+          <div style={{
+            fontWeight: 800,
+            fontSize: '0.9rem',
+            color: '#f8fafc',
+            marginTop: '10px',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}>
+            {title}
+          </div>
+          {subtitle && (
+            <div style={{
+              fontSize: '0.68rem',
+              color: '#94a3b8',
+              marginTop: '2px',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis'
+            }}>
+              {subtitle}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onPlay(); }}
+          className="interactive-tap"
+          style={{
+            width: '100%',
+            background: iconBg,
+            color: '#fff',
+            border: 'none',
+            borderRadius: '10px',
+            padding: '7px 10px',
+            fontWeight: 900,
+            fontSize: '0.74rem',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '5px',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+            willChange: 'transform',
+            transform: 'translateZ(0)'
+          }}
+        >
+          <Play size={12} fill="#fff" /> PLAY
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       onClick={onPlay}
@@ -47,11 +157,12 @@ export const ZoneGameLauncherCard = React.memo(function ZoneGameLauncherCard({
       style={{
         background: cardBg,
         border: cardBorder,
-        borderRadius: '16px',
-        padding: '12px 14px',
+        borderRadius: '18px',
+        padding: '13px 14px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '10px',
         cursor: 'pointer',
         transform: 'translateZ(0)',
         willChange: 'transform',
@@ -68,45 +179,79 @@ export const ZoneGameLauncherCard = React.memo(function ZoneGameLauncherCard({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          fontSize: '1.6rem',
+          fontSize: '1.55rem',
           boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
           flexShrink: 0
         }}>
           {icon}
         </div>
-        <span style={{
-          fontWeight: 800,
-          fontSize: '0.98rem',
-          color: '#fff',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis'
-        }}>
-          {title}
-        </span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{
+            fontWeight: 900,
+            fontSize: '0.96rem',
+            color: '#fff',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}>
+            {title}
+          </div>
+          {(badge || subtitle) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
+              {badge && (
+                <span style={{
+                  fontSize: '0.56rem',
+                  fontWeight: 800,
+                  background: 'rgba(251, 191, 36, 0.2)',
+                  color: '#fcd34d',
+                  border: '1px solid rgba(251, 191, 36, 0.4)',
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
+                }}>
+                  {badge}
+                </span>
+              )}
+              {subtitle && (
+                <span style={{
+                  fontSize: '0.68rem',
+                  color: '#cbd5e1',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}>
+                  {subtitle}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
       <button
+        type="button"
         onClick={(e) => { e.stopPropagation(); onPlay(); }}
         className="interactive-tap"
         style={{
           background: iconBg,
           color: '#fff',
           border: 'none',
-          borderRadius: '12px',
-          padding: '8px 18px',
+          borderRadius: '11px',
+          padding: '8px 15px',
           fontWeight: 900,
-          fontSize: '0.82rem',
+          fontSize: '0.78rem',
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
-          gap: '6px',
+          gap: '5px',
           boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
           willChange: 'transform',
           transform: 'translateZ(0)',
+          whiteSpace: 'nowrap',
           flexShrink: 0
         }}
       >
-        <Play size={13} fill="#fff" /> PLAY
+        <Play size={12} fill="#fff" /> PLAY
       </button>
     </div>
   );
@@ -750,29 +895,47 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           {/* Daily Task & 7-Day Gaming Streak Card - only shown on hub, never inside an open game */}
           {!selectedPlayerId && activeTab !== 'couples' && !isAnyGameActive && (
             <div style={{
-              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(99, 102, 241, 0.12) 100%)',
+              background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.92) 0%, rgba(120, 53, 15, 0.28) 100%)',
               borderRadius: '18px',
-              border: '1px solid rgba(245, 158, 11, 0.35)',
-              padding: '14px',
-              marginBottom: '14px',
+              border: '1px solid rgba(245, 158, 11, 0.32)',
+              padding: '13px',
+              marginBottom: '12px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px'
+              gap: '10px',
+              boxShadow: '0 8px 22px rgba(0, 0, 0, 0.24)'
             }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Flame size={20} color="#f59e0b" />
-                <span style={{ fontSize: '0.92rem', fontWeight: 900, color: 'var(--text-main)' }}>
-                  7-Day Gaming Streak Quest
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0, flex: 1 }}>
+                <Flame size={17} color="#f59e0b" style={{ flexShrink: 0 }} />
+                <span style={{
+                  fontSize: '0.86rem',
+                  fontWeight: 800,
+                  color: 'var(--text-main)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}>
+                  7-Day Gaming Streak
                 </span>
               </div>
-              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24', background: 'rgba(251, 191, 36, 0.2)', padding: '3px 10px', borderRadius: '12px' }}>
+              <span style={{
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                color: '#fbbf24',
+                background: 'rgba(251, 191, 36, 0.16)',
+                border: '1px solid rgba(251, 191, 36, 0.3)',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                whiteSpace: 'nowrap',
+                flexShrink: 0
+              }}>
                 Day {dailyTask?.streakDays || 0}/7 🔥
               </span>
             </div>
 
             {/* 7 Streak Day Badges */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px', margin: '2px 0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px', margin: '1px 0' }}>
               {[1, 2, 3, 4, 5, 6, 7].map(day => {
                 const isDone = (dailyTask?.streakDays || 0) >= day;
                 const isDay7 = day === 7;
@@ -785,24 +948,24 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     gap: '4px'
                   }}>
                     <div style={{
-                      width: '32px',
-                      height: '32px',
+                      width: '30px',
+                      height: '30px',
                       borderRadius: '50%',
                       background: isDone
                         ? (isDay7 ? 'linear-gradient(135deg, #fbbf24, #f59e0b)' : 'linear-gradient(135deg, #10b981, #059669)')
-                        : 'rgba(255,255,255,0.08)',
-                      border: isDay7 ? '2px solid #fbbf24' : '1px solid rgba(255,255,255,0.18)',
+                        : 'rgba(255,255,255,0.07)',
+                      border: isDay7 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.16)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontSize: isDay7 ? '1.1rem' : '0.82rem',
+                      fontSize: isDay7 ? '1rem' : '0.78rem',
                       fontWeight: 900,
                       color: '#fff',
-                      boxShadow: isDone ? (isDay7 ? '0 0 12px rgba(251, 191, 36, 0.8)' : '0 0 8px rgba(16, 185, 129, 0.5)') : 'none'
+                      boxShadow: isDone ? (isDay7 ? '0 0 12px rgba(251, 191, 36, 0.7)' : '0 0 8px rgba(16, 185, 129, 0.45)') : 'none'
                     }}>
                       {isDay7 ? '👑' : (isDone ? '✓' : day)}
                     </div>
-                    <span style={{ fontSize: '0.62rem', color: isDone ? '#10b981' : 'var(--text-muted)', fontWeight: 700 }}>
+                    <span style={{ fontSize: '0.6rem', color: isDone ? '#10b981' : 'var(--text-muted)', fontWeight: 700, whiteSpace: 'nowrap' }}>
                       Day {day}
                     </span>
                   </div>
@@ -812,9 +975,9 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
             {dailyTask?.hasKingCrown && (
               <div style={{
-                fontSize: '0.78rem',
+                fontSize: '0.76rem',
                 color: '#fbbf24',
-                fontWeight: 900,
+                fontWeight: 800,
                 background: 'rgba(0,0,0,0.3)',
                 padding: '6px 12px',
                 borderRadius: '10px',
@@ -832,91 +995,117 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
           {activeTab === 'games' && (
             <div style={isAnyGameActive ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%' } : { display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
-              {/* When no game is selected: Clean Arcade Launcher Cards */}
+              {/* When no game is selected: Featured 3D Runner + 2-Column Clean Arcade Bento Grid */}
               {selectedGame === null ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {/* Arrow Puzzle Card */}
-                  <ZoneGameLauncherCard
-                    icon="🎯"
-                    iconBg="linear-gradient(135deg, #3b82f6, #8b5cf6)"
-                    title="Arrow Puzzle"
-                    cardBg="linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(139, 92, 246, 0.14))"
-                    cardBorder="1.5px solid rgba(59, 130, 246, 0.5)"
-                    cardShadow="0 4px 14px rgba(59, 130, 246, 0.2)"
-                    onPlay={() => setSelectedGame('arrow')}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingBottom: '96px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
+                    <span style={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', color: '#94a3b8' }}>
+                      Arcade &amp; Skill Games
+                    </span>
+                    <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#64748b' }}>
+                      7 playable modes
+                    </span>
+                  </div>
 
-                  {/* Pulse Runner 3D Card */}
+                  {/* Featured Full-Width Hero Card: Pulse Runner 3D */}
                   <ZoneGameLauncherCard
                     icon="🗿"
                     iconBg="linear-gradient(135deg, #f59e0b, #ea580c)"
                     title="Pulse Runner"
-                    cardBg="linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(234, 88, 12, 0.14))"
-                    cardBorder="1.5px solid rgba(245, 158, 11, 0.5)"
-                    cardShadow="0 4px 14px rgba(245, 158, 11, 0.18)"
+                    subtitle="3D endless run"
+                    badge="PRO 3D"
+                    cardBg="linear-gradient(135deg, rgba(180, 83, 9, 0.28) 0%, rgba(15, 23, 42, 0.92) 70%)"
+                    cardBorder="1px solid rgba(245, 158, 11, 0.42)"
+                    cardShadow="0 8px 20px rgba(245, 158, 11, 0.14)"
                     onPlay={() => setSelectedGame('temple')}
                   />
 
-                  {/* Gem Rush Pop Card */}
-                  <ZoneGameLauncherCard
-                    icon="💎"
-                    iconBg="linear-gradient(135deg, #ec4899, #f43f5e)"
-                    title="Gem Rush"
-                    cardBg="linear-gradient(135deg, rgba(236, 72, 153, 0.2), rgba(168, 85, 247, 0.14))"
-                    cardBorder="1.5px solid rgba(236, 72, 153, 0.5)"
-                    cardShadow="0 4px 14px rgba(236, 72, 153, 0.2)"
-                    onPlay={() => setSelectedGame('candy')}
-                  />
+                  {/* 2-Column Bento Tile Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="🎯"
+                      iconBg="linear-gradient(135deg, #3b82f6, #6366f1)"
+                      title="Arrow Puzzle"
+                      subtitle="Directional logic"
+                      badge="PUZZLE"
+                      cardBg="linear-gradient(160deg, rgba(37, 99, 235, 0.22) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(59, 130, 246, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('arrow')}
+                    />
 
-                  {/* 3D Chess Card */}
-                  <ZoneGameLauncherCard
-                    icon="♟️"
-                    iconBg="linear-gradient(135deg, #f59e0b, #b45309)"
-                    title="3D Chess"
-                    cardBg="linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(180, 83, 9, 0.14))"
-                    cardBorder="1.5px solid rgba(245, 158, 11, 0.5)"
-                    cardShadow="0 4px 14px rgba(245, 158, 11, 0.2)"
-                    onPlay={() => setSelectedGame('chess')}
-                  />
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="💎"
+                      iconBg="linear-gradient(135deg, #ec4899, #f43f5e)"
+                      title="Gem Rush"
+                      subtitle="Cascade match-3"
+                      badge="POP"
+                      cardBg="linear-gradient(160deg, rgba(219, 39, 119, 0.22) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(236, 72, 153, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('candy')}
+                    />
 
-                  {/* Speed Tapper Card */}
-                  <ZoneGameLauncherCard
-                    icon="⚡"
-                    iconBg="linear-gradient(135deg, #f59e0b, #ef4444)"
-                    title="Speed Tapper"
-                    cardBg="linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(239, 68, 68, 0.1))"
-                    cardBorder="1.5px solid rgba(245, 158, 11, 0.35)"
-                    cardShadow="0 4px 14px rgba(245, 158, 11, 0.12)"
-                    onPlay={() => setSelectedGame('tapper')}
-                  />
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="♟️"
+                      iconBg="linear-gradient(135deg, #f59e0b, #b45309)"
+                      title="3D Chess"
+                      subtitle="Smart AI duel"
+                      badge="STRATEGY"
+                      cardBg="linear-gradient(160deg, rgba(180, 83, 9, 0.22) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(245, 158, 11, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('chess')}
+                    />
 
-                  {/* Tic-Tac-Toe Card */}
-                  <ZoneGameLauncherCard
-                    icon={(
-                      <svg width="28" height="28" viewBox="0 0 36 36" fill="none">
-                        <line x1="7" y1="9" x2="19" y2="27" stroke="#38bdf8" strokeWidth="4.2" strokeLinecap="round" />
-                        <line x1="19" y1="9" x2="7" y2="27" stroke="#38bdf8" strokeWidth="4.2" strokeLinecap="round" />
-                        <circle cx="27" cy="18" r="7.2" stroke="#ec4899" strokeWidth="4.2" />
-                      </svg>
-                    )}
-                    iconBg="linear-gradient(135deg, #a855f7, #6366f1)"
-                    title="Tic-Tac-Toe"
-                    cardBg="linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(99, 102, 241, 0.12))"
-                    cardBorder="1.5px solid rgba(168, 85, 247, 0.45)"
-                    cardShadow="0 4px 14px rgba(168, 85, 247, 0.15)"
-                    onPlay={() => setSelectedGame('tictactoe')}
-                  />
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="⚡"
+                      iconBg="linear-gradient(135deg, #f97316, #ef4444)"
+                      title="Speed Tapper"
+                      subtitle="10s reflex sprint"
+                      badge="REFLEX"
+                      cardBg="linear-gradient(160deg, rgba(234, 88, 12, 0.2) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(249, 115, 22, 0.34)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('tapper')}
+                    />
 
-                  {/* Whiteboard Studio Card */}
-                  <ZoneGameLauncherCard
-                    icon="🎨"
-                    iconBg="linear-gradient(135deg, #38bdf8, #6366f1)"
-                    title="Whiteboard"
-                    cardBg="linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(99, 102, 241, 0.12))"
-                    cardBorder="1.5px solid rgba(56, 189, 248, 0.45)"
-                    cardShadow="0 4px 14px rgba(56, 189, 248, 0.16)"
-                    onPlay={() => setSelectedGame('draw')}
-                  />
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon={(
+                        <svg width="24" height="24" viewBox="0 0 36 36" fill="none">
+                          <line x1="7" y1="9" x2="19" y2="27" stroke="#e0f2fe" strokeWidth="4.2" strokeLinecap="round" />
+                          <line x1="19" y1="9" x2="7" y2="27" stroke="#e0f2fe" strokeWidth="4.2" strokeLinecap="round" />
+                          <circle cx="27" cy="18" r="7.2" stroke="#fbcfe8" strokeWidth="4.2" />
+                        </svg>
+                      )}
+                      iconBg="linear-gradient(135deg, #8b5cf6, #6366f1)"
+                      title="Tic-Tac-Toe"
+                      subtitle="Arena 3-in-row"
+                      badge="CLASSIC"
+                      cardBg="linear-gradient(160deg, rgba(139, 92, 246, 0.2) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(168, 85, 247, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('tictactoe')}
+                    />
+
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="🎨"
+                      iconBg="linear-gradient(135deg, #0ea5e9, #6366f1)"
+                      title="Whiteboard"
+                      subtitle="Sketch & export"
+                      badge="STUDIO"
+                      cardBg="linear-gradient(160deg, rgba(14, 165, 233, 0.2) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(56, 189, 248, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('draw')}
+                    />
+                  </div>
                 </div>
               ) : (
                 /* When a game is selected: Full-Page / Full-Screen Game Only */
