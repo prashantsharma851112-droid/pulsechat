@@ -566,13 +566,13 @@ input, textarea {
   display: flex;
   flex-direction: column !important;
   align-items: center;
-  justify-content: center !important;
+  justify-content: flex-start !important;
   background: var(--bg-main, #0b0c10);
   background-image: 
     radial-gradient(at 20% 20%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
     radial-gradient(at 80% 80%, rgba(168, 85, 247, 0.12) 0px, transparent 50%),
     radial-gradient(at 50% 0%, rgba(236, 72, 153, 0.1) 0px, transparent 50%);
-  padding: max(0.65rem, env(safe-area-inset-top, 0px)) 1rem calc(0.65rem + env(safe-area-inset-bottom, 8px)) 1rem !important;
+  padding: max(0.75rem, env(safe-area-inset-top, 0px)) 1rem calc(1rem + env(safe-area-inset-bottom, 8px)) 1rem !important;
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch !important;
   box-sizing: border-box;
@@ -585,7 +585,7 @@ input, textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   margin: auto 0 !important;
   padding: 0 !important;
   box-sizing: border-box;
@@ -610,10 +610,10 @@ input, textarea {
 
 @media (max-width: 480px) {
   .auth-page-container {
-    padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom, 6px)) 0.75rem !important;
+    padding: max(0.75rem, env(safe-area-inset-top, 0px)) 0.75rem calc(1rem + env(safe-area-inset-bottom, 8px)) 0.75rem !important;
   }
   .auth-card {
-    padding: 1.05rem 1rem !important;
+    padding: 1rem 0.95rem !important;
     border-radius: 18px !important;
   }
   .auth-wrapper {

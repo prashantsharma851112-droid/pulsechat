@@ -4,10 +4,51 @@
 // 2. Official YouTube Public Search + Embed IFrame (youtube-nocookie.com)
 // 3. Apple iTunes Official 30-Second Preview Search API
 
-function fetchWithTimeout(url, opts = {}, ms = 6000) {
-  return fetch(url, {
-    ...opts,
-    signal: opts.signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined)
+const http = require('http');
+const https = require('https');
+
+function fetchWithTimeout(url, opts = {}, ms = 6000, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (e) {
+      return reject(e);
+    }
+    const client = parsed.protocol === 'http:' ? http : https;
+    const req = client.get(
+      parsed,
+      {
+        family: 4,
+        headers: {
+          'Accept-Encoding': 'identity',
+          ...(opts.headers || {})
+        },
+        timeout: ms
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, parsed).toString();
+          return fetchWithTimeout(nextUrl, opts, ms, redirectsLeft - 1).then(resolve, reject);
+        }
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: async () => body,
+            json: async () => JSON.parse(body)
+          });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timeout after ${ms}ms`));
+    });
+    req.on('error', reject);
   });
 }
 
@@ -86,7 +127,10 @@ async function searchYouTubeTracks(query, isVideoMode = false) {
         'Accept-Language': 'en-US,en;q=0.9'
       }
     }, 6500);
-    if (!response.ok) return [];
+    if (!response.ok) {
+      console.warn('[legalMusic] YouTube HTTP status:', response.status);
+      return [];
+    }
     const html = await response.text();
 
     // Fast path: parse rich metadata + real duration from ytInitialData
@@ -134,6 +178,9 @@ async function searchYouTubeTracks(query, isVideoMode = false) {
       } catch {}
     }
 
+    if (!initialMatch) {
+      console.warn('[legalMusic] YouTube ytInitialData missing, htmlLen=', html.length, 'sample=', html.slice(0, 120).replace(/\s+/g, ' '));
+    }
     // Fallback: regex videoId scan + oEmbed metadata
     const matches = [...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)];
     const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, 8);
@@ -161,7 +208,8 @@ async function searchYouTubeTracks(query, isVideoMode = false) {
     }));
 
     return ytItems.filter(Boolean);
-  } catch {
+  } catch (err) {
+    console.warn('[legalMusic] YouTube search error:', err?.message || err);
     return [];
   }
 }
@@ -218,6 +266,7 @@ async function searchLegalMusicTracks(query, options = {}) {
     itunesTracks.forEach(t => combined.push(t));
   } else if (combined.length < 3) {
     // Only backfill with iTunes metadata if YouTube + Audius returned fewer than 3 tracks
+    console.warn('[legalMusic] Full tracks < 3:', { yt: ytTracks.length, audius: audiusTracks.length, q });
     const backfill = await searchItunesSongs(q, 4).catch(() => []);
     backfill.forEach(t => combined.push(t));
   }
