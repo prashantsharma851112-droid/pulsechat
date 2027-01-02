@@ -46,8 +46,8 @@ const ChatE2eeNotice = React.memo(function ChatE2eeNotice({
 
   return (
     <>
-      {/* Top-of-chat Compact Header-Width E2EE Notice Strip */}
-      <div style={{ width: 'calc(100% + 2rem)', margin: '-1rem -1rem 2px -1rem', boxSizing: 'border-box' }}>
+      {/* Top-of-chat Compact Centered E2EE Notice */}
+      <div style={{ display: 'flex', justifyContent: 'center', width: '100%', margin: '-6px auto 4px auto', boxSizing: 'border-box' }}>
         <button
           type="button"
           data-testid="chat-e2ee-notice-btn"
@@ -56,17 +56,18 @@ const ChatE2eeNotice = React.memo(function ChatE2eeNotice({
             setShowDetails(true);
           }}
           style={{
-            background: 'rgba(17, 27, 33, 0.72)',
+            background: 'rgba(17, 27, 33, 0.78)',
             backdropFilter: 'blur(8px)',
             WebkitBackdropFilter: 'blur(8px)',
-            border: 'none',
-            borderBottom: '1px solid rgba(245, 196, 81, 0.16)',
-            borderRadius: 0,
-            padding: '5px 12px',
-            width: '100%',
+            border: '1px solid rgba(245, 196, 81, 0.16)',
+            borderRadius: '10px',
+            padding: '5px 10px',
+            width: '64%',
+            maxWidth: '260px',
+            minWidth: '215px',
             color: '#f5c451',
             fontSize: '0.67rem',
-            lineHeight: 1.25,
+            lineHeight: 1.28,
             textAlign: 'center',
             cursor: 'pointer',
             transition: 'background 0.14s ease'
