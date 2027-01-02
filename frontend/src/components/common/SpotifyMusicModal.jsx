@@ -141,7 +141,7 @@ export default function SpotifyMusicModal() {
     setLoading(true);
     setError('');
     try {
-      const results = await searchMusicCatalog(clean, { signal: ctrl.signal });
+      const results = await searchMusicCatalog(clean, { signal: ctrl.signal, fullOnly: true });
       if (!ctrl.signal.aborted) {
         setSongs(results);
       }
@@ -203,7 +203,7 @@ export default function SpotifyMusicModal() {
     const t = setTimeout(async () => {
       setPlaylistAddLoading(true);
       try {
-        const res = await searchMusicCatalog(playlistAddQuery);
+        const res = await searchMusicCatalog(playlistAddQuery, { fullOnly: true });
         setPlaylistAddResults(res.slice(0, 6));
       } catch {
         setPlaylistAddResults([]);
@@ -274,7 +274,7 @@ export default function SpotifyMusicModal() {
           if (active) {
             togglePlayPause();
           } else {
-            playTrack(song, '', listContext);
+            playTrack(song, '', listContext, { preferFullSong: true });
           }
         }}
         style={{
@@ -531,7 +531,7 @@ export default function SpotifyMusicModal() {
                 Pulse Music
               </div>
               <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.58)' }}>
-                Search, Queue & Playlists
+                Full Songs, Playlists & Queue
               </div>
             </div>
           </div>

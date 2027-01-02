@@ -1300,9 +1300,10 @@ router.get('/youtube-search', authMiddleware, async (req, res) => {
     const q = req.query.q || '';
     if (!q.trim()) return res.json([]);
     const isVideoMode = req.query.mode === 'video';
+    const fullOnly = req.query.fullOnly === '1' || req.query.fullOnly === 'true';
 
     if (!isVideoMode) {
-      const tracks = await searchLegalMusicTracks(q.trim());
+      const tracks = await searchLegalMusicTracks(q.trim(), { fullOnly });
       return res.json(tracks);
     }
 

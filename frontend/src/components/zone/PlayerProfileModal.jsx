@@ -6,6 +6,7 @@ import {
 import { BACKEND_URL } from '../../utils/config';
 import { AuthContext } from '../../context/AuthContext';
 import { useBackHandler } from '../../utils/backNavigation';
+import { getLocalGameProfile } from '../../utils/gameStorage';
 
 export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
   const handleBack = onBack || onClose;
@@ -50,13 +51,51 @@ export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
 
       const data = await res.json();
       if (data && data.player) {
-        setProfile(data.player);
+        const myId = authCtx?.user?.id || authCtx?.user?._id;
+        const isSelf = Boolean(myId && String(myId) === String(data.player.userId || userId));
+        if (isSelf) {
+          const localProf = getLocalGameProfile();
+          setProfile({
+            ...data.player,
+            totalScore: Math.max(data.player.totalScore || 0, localProf.totalScore || 0),
+            gamesPlayed: Math.max(data.player.gamesPlayed || 0, localProf.gamesPlayed || 0),
+            arrowLevel: Math.max(data.player.arrowLevel || 1, localProf.gameStats?.arrow?.maxLevel || 1),
+            gamingStreakCount: Math.max(data.player.gamingStreakCount || 0, localProf.dailyStreak?.streakDays || 0),
+            gameStats: {
+              ...data.player.gameStats,
+              ...localProf.gameStats
+            }
+          });
+        } else {
+          setProfile(data.player);
+        }
       } else {
         setError('Player data unavailable');
       }
     } catch (err) {
       if (err.name === 'AbortError') return;
-      setError(err.message || 'Error connecting to server');
+      const myUser = authCtx?.user;
+      const myId = myUser?.id || myUser?._id;
+      if (myId && String(myId) === String(userId)) {
+        const localProf = getLocalGameProfile();
+        setProfile({
+          userId: String(myId),
+          username: myUser.username || '',
+          displayName: myUser.displayName || myUser.username || 'You',
+          avatar: myUser.avatar || '',
+          bio: myUser.bio || myUser.status || '',
+          isPro: Boolean(myUser.isPro),
+          globalRank: 1,
+          totalScore: localProf.totalScore || 0,
+          arrowLevel: localProf.gameStats?.arrow?.maxLevel || 1,
+          gamesPlayed: localProf.gamesPlayed || 0,
+          gamingStreakCount: localProf.dailyStreak?.streakDays || 0,
+          gameStats: localProf.gameStats || {},
+          achievements: []
+        });
+      } else {
+        setError(err.message || 'Error connecting to server');
+      }
     } finally {
       setLoading(false);
     }
@@ -476,6 +515,30 @@ export default function PlayerProfileModal({ userId, onClose, onBack, token }) {
                   <span style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>Best Match</span>
                   <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#fbcfe8' }}>
                     {Number(profile.gameStats?.candy?.bestScore || 0).toLocaleString()} pts
+                  </span>
+                </div>
+              </div>
+
+              {/* Pulse Blocks 8x8 */}
+              <div className="player-profile-record-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '4px' }}>
+                  <span>🧩 Pulse Blocks</span>
+                  {profile.gameStats?.blocks?.gamesPlayed ? (
+                    <span style={{ fontSize: '0.64rem', color: '#22d3ee', background: 'rgba(34, 211, 238, 0.12)', padding: '1px 6px', borderRadius: '6px' }}>
+                      {profile.gameStats.blocks.gamesPlayed} plays
+                    </span>
+                  ) : null}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted, #94a3b8)' }}>Level</span>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#22d3ee' }}>
+                    Lvl {profile.gameStats?.blocks?.maxLevel || 1}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: '2px' }}>
+                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>Best Run</span>
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#a5f3fc' }}>
+                    {Number(profile.gameStats?.blocks?.bestScore || 0).toLocaleString()} pts
                   </span>
                 </div>
               </div>

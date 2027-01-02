@@ -11,12 +11,15 @@ import PlayerProfileModal from './PlayerProfileModal';
 import {
   recordLocalGameScore,
   syncPendingScores,
+  syncLocalProfileToLiveRelay,
+  mergeSelfAndLiveLeaderboard,
   removePendingScores,
   cacheLeaderboard,
   getCachedLeaderboard,
   formatCacheAge,
   getGamePersonalBest,
-  getLocalGameBests
+  getLocalGameBests,
+  getLocalGameProfile
 } from '../../utils/gameStorage';
 
 // Core arcade games imported directly for instant offline gameplay
@@ -26,6 +29,7 @@ import OfflineWhiteboardGame from './OfflineWhiteboardGame';
 const TempleRunGame = lazyWithRetry(() => import('./TempleRunGame'));
 const CandyCrushGame = lazyWithRetry(() => import('./CandyCrushGame'));
 const PulseChessGame = lazyWithRetry(() => import('./PulseChessGame'));
+const PulseBlockPuzzleGame = lazyWithRetry(() => import('./PulseBlockPuzzleGame'));
 const CoupleGamesHub = lazyWithRetry(() => import('./CoupleGamesHub'));
 // =========================================================================
 // ATOMIC ISOLATED ARCADE & LEADERBOARD COMPONENTS (React.memo + 0ms GPU Tap Feedback)
@@ -436,7 +440,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   const [targetPos, setTargetPos] = useState({ top: '40%', left: '40%' });
   const [gameResult, setGameResult] = useState(null);
 
-  // Leaderboard State & Daily Task
+  // Leaderboard State & Mobile Local Profile
   const [leaderboard, setLeaderboard] = useState([]);
   const [dailyTask, setDailyTask] = useState(null);
   const [leaderboardCategory, setLeaderboardCategory] = useState('all');
@@ -444,9 +448,16 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [localBests, setLocalBests] = useState(() => getLocalGameBests());
+  const [localProfile, setLocalProfile] = useState(() => getLocalGameProfile());
 
   const leaderboardCategoryRef = useRef(leaderboardCategory);
   leaderboardCategoryRef.current = leaderboardCategory;
+  const localProfileRef = useRef(localProfile);
+  localProfileRef.current = localProfile;
+  const scoreRef = useRef(score);
+  scoreRef.current = score;
+  const userRef = useRef(user);
+  userRef.current = user;
 
   const fetchDailyTask = async () => {
     const authToken = token || (typeof localStorage !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('pulsechat_token')) : null);
@@ -468,14 +479,15 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   };
 
   const fetchLeaderboard = useCallback(async (cat = leaderboardCategoryRef.current) => {
-    // 1. Instant offline cached display
+    // 1. Instant local-first display (cached leaderboard merged with phone's live localStorage progress)
     const cached = getCachedLeaderboard(cat);
-    if (cached && cached.list) {
-      setLeaderboard(cached.list);
+    const initialMerged = mergeSelfAndLiveLeaderboard(cached?.list || [], cat, userRef.current, localProfileRef.current);
+    setLeaderboard(initialMerged);
+    if (cached) {
       setCacheInfo({ cachedAt: cached.cachedAt, ageMs: cached.ageMs });
     }
 
-    // 2. Fresh server fetch if online and authenticated
+    // 2. Fetch live RAM leaderboard from server & merge smoothly
     const authToken = token || (typeof localStorage !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('pulsechat_token')) : null);
     if (authToken && (typeof navigator === 'undefined' || navigator.onLine)) {
       setIsRefreshing(true);
@@ -486,13 +498,14 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
         if (res.ok) {
           const serverList = await res.json();
           if (Array.isArray(serverList)) {
-            setLeaderboard(serverList);
-            cacheLeaderboard(cat, serverList);
+            const merged = mergeSelfAndLiveLeaderboard(serverList, cat, userRef.current, localProfileRef.current);
+            setLeaderboard(merged);
+            cacheLeaderboard(cat, merged);
             setCacheInfo({ cachedAt: Date.now(), ageMs: 0 });
           }
         }
       } catch (e) {
-        console.warn('Leaderboard fetch network notice, using cached:', e.message);
+        console.warn('Leaderboard fetch network notice, using local cache:', e.message);
       } finally {
         setIsRefreshing(false);
       }
@@ -509,7 +522,18 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       fetchLeaderboard(leaderboardCategoryRef.current);
     };
     const handleOffline = () => setIsOnline(false);
-    const handleScoreUpdated = () => setLocalBests(getLocalGameBests());
+    const handleScoreUpdated = (e) => {
+      const nextProf = e?.detail?.profile || getLocalGameProfile();
+      setLocalBests(getLocalGameBests());
+      setLocalProfile(nextProf);
+      localProfileRef.current = nextProf;
+      const cat = leaderboardCategoryRef.current;
+      setLeaderboard(prev => {
+        const merged = mergeSelfAndLiveLeaderboard(prev, cat, userRef.current, nextProf);
+        cacheLeaderboard(cat, merged);
+        return merged;
+      });
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -523,6 +547,16 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   }, [token, fetchLeaderboard]);
 
   useEffect(() => {
+    const authToken = token || (typeof localStorage !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('pulsechat_token')) : null);
+    if (authToken) {
+      syncLocalProfileToLiveRelay(authToken).then((syncRes) => {
+        if (syncRes && Array.isArray(syncRes.leaderboard) && leaderboardCategoryRef.current === 'all') {
+          const merged = mergeSelfAndLiveLeaderboard(syncRes.leaderboard, 'all', userRef.current, localProfileRef.current);
+          setLeaderboard(merged);
+          cacheLeaderboard('all', merged);
+        }
+      }).catch(() => {});
+    }
     fetchDailyTask();
     fetchLeaderboard(leaderboardCategory);
 
@@ -530,21 +564,22 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       const handleSocketLbUpdate = (data) => {
         const currentCat = leaderboardCategoryRef.current;
         if (data && typeof data === 'object' && !Array.isArray(data)) {
-          // Structured broadcast: { category, gameCategory, leaderboard, categoryLeaderboard }
           if (currentCat === 'all' && Array.isArray(data.leaderboard)) {
-            setLeaderboard(data.leaderboard);
-            cacheLeaderboard('all', data.leaderboard);
+            const merged = mergeSelfAndLiveLeaderboard(data.leaderboard, 'all', userRef.current, localProfileRef.current);
+            setLeaderboard(merged);
+            cacheLeaderboard('all', merged);
           } else if (data.gameCategory === currentCat && Array.isArray(data.categoryLeaderboard)) {
-            setLeaderboard(data.categoryLeaderboard);
-            cacheLeaderboard(currentCat, data.categoryLeaderboard);
+            const merged = mergeSelfAndLiveLeaderboard(data.categoryLeaderboard, currentCat, userRef.current, localProfileRef.current);
+            setLeaderboard(merged);
+            cacheLeaderboard(currentCat, merged);
           } else {
-            // Live update for another or current game: refresh active tab data
             fetchLeaderboard(currentCat);
           }
         } else if (Array.isArray(data)) {
           if (currentCat === 'all') {
-            setLeaderboard(data);
-            cacheLeaderboard('all', data);
+            const merged = mergeSelfAndLiveLeaderboard(data, 'all', userRef.current, localProfileRef.current);
+            setLeaderboard(merged);
+            cacheLeaderboard('all', merged);
           } else {
             fetchLeaderboard(currentCat);
           }
@@ -577,6 +612,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
   }, [tapperState]);
 
   const startTapperGame = () => {
+    scoreRef.current = 0;
     setScore(0);
     setTimeLeft(15);
     setGameResult(null);
@@ -593,59 +629,68 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
   const handleTargetTap = () => {
     if (tapperState !== 'playing') return;
-    setScore(s => s + 10);
+    setScore(s => {
+      const next = s + 10;
+      scoreRef.current = next;
+      return next;
+    });
     playSound('pop');
     moveTarget();
   };
 
   const endTapperGame = async () => {
+    const finalTapScore = scoreRef.current || 0;
+    const tapperLevel = Math.max(1, Math.floor(finalTapScore / 50) + 1);
     setTapperState('ended');
     playSound('success');
 
     const localRes = recordLocalGameScore({
       gameName: 'Pulse Speed Tapper',
-      score,
-      level: 1,
-      stats: { bestScore: score }
+      score: finalTapScore,
+      level: tapperLevel,
+      stats: { bestScore: finalTapScore }
     });
     setLocalBests(getLocalGameBests());
+    setLocalProfile(localRes.profile);
+    localProfileRef.current = localRes.profile;
 
-    if (token && (typeof navigator === 'undefined' || navigator.onLine)) {
+    const authToken = token || (typeof localStorage !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('pulsechat_token')) : null);
+    if (authToken && (typeof navigator === 'undefined' || navigator.onLine)) {
       try {
         const res = await fetch(`${BACKEND_URL}/api/zone/game-score`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${authToken}`
           },
           body: JSON.stringify({
             submissionId: localRes.submissionId,
             gameName: 'Pulse Speed Tapper',
-            score,
-            level: 1,
-            stats: { bestScore: score }
+            score: finalTapScore,
+            level: tapperLevel,
+            stats: { bestScore: finalTapScore },
+            localProfile: localRes.profile
           })
         });
         const data = await res.json();
         if (data.success) {
           removePendingScores([localRes.submissionId]);
-          if (data.newSparksBalance !== undefined && updateUserProfile) {
-            updateUserProfile({ ...user, pulseSparks: data.newSparksBalance });
-          }
           setGameResult({
-            rewardSparks: data.rewardSparks,
-            score,
-            unlockedKingCrown: data.unlockedKingCrown
+            rewardSparks: 0,
+            score: finalTapScore,
+            unlockedKingCrown: data.hasKingCrown
           });
-          fetchDailyTask();
+          if (Array.isArray(data.leaderboard)) {
+            cacheLeaderboard('all', data.leaderboard);
+          }
         }
       } catch (e) {}
     }
-    fetchLeaderboard(leaderboardCategory);
+    fetchLeaderboard(leaderboardCategoryRef.current);
   };
 
   const handleGameScoreUpdate = useCallback(async (gameName, pts, lvl = 1, stats = {}) => {
-    // 1. Record locally first: personal best + offline sync queue
+    // 1. Save strictly in mobile localStorage & dispatch immediate local leaderboard update
     const localRes = recordLocalGameScore({
       gameName,
       score: pts,
@@ -653,38 +698,58 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
       stats
     });
     setLocalBests(getLocalGameBests());
+    setLocalProfile(localRes.profile);
+    localProfileRef.current = localRes.profile;
 
-    // 2. Attempt server sync if online
-    if (token && (typeof navigator === 'undefined' || navigator.onLine)) {
+    // 2. Relay snapshot in real time to server RAM & broadcast over Socket.IO (Zero MongoDB write)
+    const authToken = token || (typeof localStorage !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('pulsechat_token')) : null);
+    if (authToken && (typeof navigator === 'undefined' || navigator.onLine)) {
       try {
         const res = await fetch(`${BACKEND_URL}/api/zone/game-score`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${authToken}`
           },
           body: JSON.stringify({
             submissionId: localRes.submissionId,
             gameName,
             score: pts,
             level: lvl,
-            stats
+            stats,
+            localProfile: {
+              totalScore: localRes.profile.totalScore,
+              gamesPlayed: localRes.profile.gamesPlayed,
+              maxLevel: localRes.profile.maxLevel,
+              streakDays: localRes.profile.dailyStreak?.streakDays || 0,
+              gameStats: localRes.profile.gameStats
+            }
           })
         });
         const data = await res.json();
         if (data.success) {
           removePendingScores([localRes.submissionId]);
-          if (data.newSparksBalance !== undefined && updateUserProfile) {
-            updateUserProfile({ ...user, pulseSparks: data.newSparksBalance });
+          const activeCat = leaderboardCategoryRef.current;
+          const rawTargetList = activeCat === 'all'
+            ? data.leaderboard
+            : (data.gameCategory === activeCat || activeCat === localRes.gameKey ? data.categoryLeaderboard : null);
+          if (Array.isArray(rawTargetList)) {
+            const merged = mergeSelfAndLiveLeaderboard(rawTargetList, activeCat, userRef.current, localRes.profile);
+            setLeaderboard(merged);
+            cacheLeaderboard(activeCat, merged);
           }
-          fetchDailyTask();
+          if (Array.isArray(data.leaderboard)) {
+            cacheLeaderboard('all', mergeSelfAndLiveLeaderboard(data.leaderboard, 'all', userRef.current, localRes.profile));
+          }
+          if (Array.isArray(data.categoryLeaderboard)) {
+            cacheLeaderboard(localRes.gameKey, mergeSelfAndLiveLeaderboard(data.categoryLeaderboard, localRes.gameKey, userRef.current, localRes.profile));
+          }
         }
       } catch (e) {
-        console.warn('Game score queued for background sync:', e.message);
+        console.warn('Game score queued in localStorage for live sync:', e.message);
       }
     }
-    fetchLeaderboard(leaderboardCategory);
-  }, [token, user, updateUserProfile, leaderboardCategory, fetchLeaderboard]);
+  }, [token]);
 
   const handleBackFromGame = useCallback(() => {
     try {
@@ -919,25 +984,39 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                   7-Day Gaming Streak
                 </span>
               </div>
-              <span style={{
-                fontSize: '0.72rem',
-                fontWeight: 800,
-                color: '#fbbf24',
-                background: 'rgba(251, 191, 36, 0.16)',
-                border: '1px solid rgba(251, 191, 36, 0.3)',
-                padding: '3px 9px',
-                borderRadius: '999px',
-                whiteSpace: 'nowrap',
-                flexShrink: 0
-              }}>
-                Day {dailyTask?.streakDays || 0}/7 🔥
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                <span style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  color: '#34d399',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  padding: '3px 8px',
+                  borderRadius: '999px',
+                  whiteSpace: 'nowrap'
+                }}>
+                  {(localProfile?.totalScore || 0).toLocaleString()} pts · Lv {localProfile?.maxLevel || 1}
+                </span>
+                <span style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  color: '#fbbf24',
+                  background: 'rgba(251, 191, 36, 0.16)',
+                  border: '1px solid rgba(251, 191, 36, 0.3)',
+                  padding: '3px 9px',
+                  borderRadius: '999px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
+                }}>
+                  Day {Math.max(dailyTask?.streakDays || 0, localProfile?.dailyStreak?.streakDays || 0)}/7 🔥
+                </span>
+              </div>
             </div>
 
             {/* 7 Streak Day Badges */}
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px', margin: '1px 0' }}>
               {[1, 2, 3, 4, 5, 6, 7].map(day => {
-                const isDone = (dailyTask?.streakDays || 0) >= day;
+                const isDone = Math.max(dailyTask?.streakDays || 0, localProfile?.dailyStreak?.streakDays || 0) >= day;
                 const isDay7 = day === 7;
                 return (
                   <div key={day} style={{
@@ -1003,7 +1082,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                       Arcade &amp; Skill Games
                     </span>
                     <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#64748b' }}>
-                      7 playable modes
+                      8 playable modes
                     </span>
                   </div>
 
@@ -1033,6 +1112,19 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                       cardBorder="1px solid rgba(59, 130, 246, 0.36)"
                       cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
                       onPlay={() => setSelectedGame('arrow')}
+                    />
+
+                    <ZoneGameLauncherCard
+                      variant="tile"
+                      icon="🧩"
+                      iconBg="linear-gradient(135deg, #06b6d4, #3b82f6)"
+                      title="Pulse Blocks"
+                      subtitle="8×8 block puzzle"
+                      badge="PUZZLE"
+                      cardBg="linear-gradient(160deg, rgba(6, 182, 212, 0.22) 0%, rgba(15, 23, 42, 0.92) 100%)"
+                      cardBorder="1px solid rgba(34, 211, 238, 0.36)"
+                      cardShadow="0 6px 16px rgba(0, 0, 0, 0.22)"
+                      onPlay={() => setSelectedGame('blocks')}
                     />
 
                     <ZoneGameLauncherCard
@@ -1141,6 +1233,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                       </button>
                       <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {selectedGame === 'candy' && <span>💎 Gem Rush Pop</span>}
+                        {selectedGame === 'blocks' && <span>🧩 Pulse Blocks 8×8</span>}
                         {selectedGame === 'chess' && <span>♟️ 3D Chess</span>}
                         {selectedGame === 'arrow' && <span>🎯 Arrow Puzzle</span>}
                         {selectedGame === 'tapper' && <span>⚡ Speed Tapper</span>}
@@ -1196,6 +1289,13 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
 
                     {selectedGame === 'arrow' && (
                       <ArrowPuzzleGame
+                        onScoreUpdate={handleGameScoreUpdate}
+                        onBack={handleBackFromGame}
+                      />
+                    )}
+
+                    {selectedGame === 'blocks' && (
+                      <PulseBlockPuzzleGame
                         onScoreUpdate={handleGameScoreUpdate}
                         onBack={handleBackFromGame}
                       />
@@ -1426,6 +1526,7 @@ const PulseZoneModal = React.memo(function PulseZoneModal({ onClose, inlineMode 
                     { id: 'temple', label: '🗿 Runner' },
                     { id: 'chess', label: '♟️ Chess' },
                     { id: 'arrow', label: '🎯 Arrow' },
+                    { id: 'blocks', label: '🧩 Blocks' },
                     { id: 'candy', label: '💎 Gem Rush' },
                     { id: 'tapper', label: '⚡ Tapper' },
                     { id: 'tictactoe', label: '❌ Tic-Tac-Toe' }

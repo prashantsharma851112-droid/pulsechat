@@ -167,7 +167,7 @@ async function searchItunesFallback(q, limit = 10, signal) {
   }
 }
 
-export async function searchMusicCatalog(searchTerm, { signal } = {}) {
+export async function searchMusicCatalog(searchTerm, { signal, fullOnly = false } = {}) {
   const q = String(searchTerm || '').trim();
   if (!q) return [];
 
@@ -175,7 +175,7 @@ export async function searchMusicCatalog(searchTerm, { signal } = {}) {
 
   try {
     const res = await fetch(
-      `${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}`,
+      `${BACKEND_URL}/api/messages/youtube-search?q=${encodeURIComponent(q)}${fullOnly ? '&fullOnly=1' : ''}`,
       { headers: authHeader, signal }
     );
     if (res.ok) {
@@ -192,17 +192,29 @@ export async function searchMusicCatalog(searchTerm, { signal } = {}) {
   // Fallback to legal client-side open audio & official iTunes previews
   const [audius, itunes] = await Promise.all([
     searchAudiusDirect(q, 8, signal),
-    searchItunesFallback(q, 8, signal)
+    fullOnly ? Promise.resolve([]) : searchItunesFallback(q, 8, signal)
   ]);
+  if (fullOnly && audius.length < 3) {
+    const fallbackPreviews = await searchItunesFallback(q, 4, signal);
+    return [...audius, ...fallbackPreviews];
+  }
   return [...audius, ...itunes];
 }
 
-export async function upgradeTrackToFullAudio(track, { signal } = {}) {
+export async function upgradeTrackToFullAudio(track, { signal, excludeYoutubeIds = [] } = {}) {
   if (!track || !track.songTitle) return null;
   if (isDirectFullTrack(track)) return normalizeMusicTrack(track);
-  const q = `${track.songTitle} ${track.artistName || ''}`.trim();
-  const candidates = await searchMusicCatalog(q, { signal });
-  return candidates.find(t => t.youtubeId || isDirectFullTrack(t)) || candidates[0] || null;
+  const excluded = new Set((excludeYoutubeIds || []).filter(Boolean));
+  const cleanTitle = String(track.songTitle || '').replace(/\s*\(.*?\)\s*/g, ' ').trim();
+  const cleanArtist = String(track.artistName || '').trim();
+  const q = `${cleanTitle || track.songTitle} ${cleanArtist !== 'PulseChat Music' ? cleanArtist : ''}`.trim();
+  const candidates = await searchMusicCatalog(q, { signal, fullOnly: true });
+  return (
+    candidates.find(t => t.youtubeId && !excluded.has(t.youtubeId)) ||
+    candidates.find(t => isDirectFullTrack(t)) ||
+    candidates[0] ||
+    null
+  );
 }
 
 export async function fetchMusicSuggestions(searchTerm, { signal } = {}) {

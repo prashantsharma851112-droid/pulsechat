@@ -1,46 +1,328 @@
 const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
-const authMiddleware = require('../middleware/authMiddleware');
 const User = require('../models/User');
-const GameScore = require('../models/GameScore');
+const authMiddleware = require('../middleware/authMiddleware');
 const chessMatchManager = require('../chat/chessMatchManager');
 
-// Daily trivia poll state
+/**
+ * Zero-DB-Persistence Real-Time Zone Engine
+ * All scores, levels, and streaks live strictly in mobile localStorage on the client
+ * and are relayed through this bounded RAM Map purely for live multi-user leaderboards.
+ * Zero game data is stored in MongoDB.
+ */
+const MAX_LIVE_PLAYERS = 500;
+const livePlayersMap = new Map(); // userId -> { userId, username, displayName, avatar, bio, gender, score, level, maxUnlockedLevel, gamesPlayed, gameStats, streakDays, processedSubmissionIds, updatedAt }
+
+// Daily Trivia Poll (In-memory daily question)
 let currentDailyTrivia = {
-  id: 'trivia_today',
-  question: '🔥 Daily Pulse Poll: What gives you the best vibe during chat sessions?',
+  id: 'trivia_' + new Date().toISOString().split('T')[0],
+  question: 'What is the #1 secret to keeping friendships strong in college?',
   options: [
-    { id: 'opt_1', text: '🎵 Lofi Soundscapes & 4K Live Wallpapers', votes: [] },
-    { id: 'opt_2', text: '⚡ 3D Floating Emoji Bursts & Dust Notes', votes: [] },
-    { id: 'opt_3', text: '🎮 Playing Pulse Zone Mini-Games', votes: [] },
-    { id: 'opt_4', text: '👑 Unlocking VIP Pro Themes & Auras', votes: [] }
+    { id: 'a', text: 'Late night chats & gaming', votes: [] },
+    { id: 'b', text: 'Memes & food runs', votes: [] },
+    { id: 'c', text: 'Supporting through stress', votes: [] }
   ]
 };
 
-// Concurrency & Idempotency Safeguards
-const activeScoreLocks = new Set();
-const MAX_SUBMISSION_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14-day durable idempotency window
-
-function parseSubmissionTimestamp(subId) {
-  if (!subId || typeof subId !== 'string') return null;
-  const match = subId.match(/^sub_(\d{10,14})_/);
-  if (!match) return null;
-  const ts = parseInt(match[1], 10);
-  return isNaN(ts) ? null : ts;
-}
-
-// Helper: Normalize Game Identifier
 function normalizeGameKey(name) {
   const n = String(name || '').toLowerCase();
   if (n.includes('temple') || n.includes('pulse runner')) return 'temple';
   if (n.includes('candy') || n.includes('gem rush')) return 'candy';
+  if (n.includes('block') || n.includes('8x8')) return 'blocks';
   if (n.includes('chess')) return 'chess';
   if (n.includes('arrow')) return 'arrow';
   if (n.includes('tapper') || n.includes('speed')) return 'tapper';
   if (n.includes('tic') || n.includes('toe')) return 'tictactoe';
   if (n.includes('draw') || n.includes('whiteboard') || n.includes('creative') || n.includes('artist')) return 'draw';
   return 'arrow';
+}
+
+function createEmptyGameStats() {
+  return {
+    arrow: { bestScore: 0, maxLevel: 1, gamesPlayed: 0 },
+    temple: { bestScore: 0, bestDistance: 0, totalCoins: 0, maxLevel: 1, gamesPlayed: 0 },
+    candy: { bestScore: 0, maxLevel: 1, gamesPlayed: 0 },
+    blocks: { bestScore: 0, maxLevel: 1, gamesPlayed: 0 },
+    tapper: { bestScore: 0, maxLevel: 1, gamesPlayed: 0 },
+    tictactoe: { bestScore: 0, maxLevel: 1, wins: 0, draws: 0, losses: 0, gamesPlayed: 0 },
+    chess: { bestScore: 0, maxLevel: 1, wins: 0, draws: 0, losses: 0, gamesPlayed: 0 }
+  };
+}
+
+function getOrCreateLiveRecord(user, resolvedUserId) {
+  if (livePlayersMap.has(resolvedUserId)) {
+    const rec = livePlayersMap.get(resolvedUserId);
+    if (user) {
+      rec.username = user.username || rec.username || '';
+      rec.displayName = user.displayName || user.username || rec.displayName || 'Player';
+      rec.avatar = user.avatar || rec.avatar || '';
+      rec.bio = user.bio || user.status || rec.bio || '';
+      rec.isPro = Boolean(user.isPro);
+      rec.proTier = user.proTier || 'none';
+    }
+    return rec;
+  }
+
+  // LRU eviction when exceeding RAM cap
+  if (livePlayersMap.size >= MAX_LIVE_PLAYERS) {
+    const oldestKey = livePlayersMap.keys().next().value;
+    if (oldestKey) livePlayersMap.delete(oldestKey);
+  }
+
+  const fresh = {
+    userId: resolvedUserId,
+    username: user?.username || '',
+    displayName: user?.displayName || user?.username || 'Player',
+    avatar: user?.avatar || '',
+    bio: user?.bio || user?.status || '',
+    gender: user?.gender || '',
+    isPro: Boolean(user?.isPro),
+    proTier: user?.proTier || 'none',
+    score: 0,
+    level: 1,
+    maxUnlockedLevel: 1,
+    gamesPlayed: 0,
+    streakDays: 0,
+    gameStats: createEmptyGameStats(),
+    processedSubmissionIds: [],
+    createdAt: user?.createdAt || new Date(),
+    updatedAt: new Date()
+  };
+  livePlayersMap.set(resolvedUserId, fresh);
+  return fresh;
+}
+
+function computeTopLevelFromStats(rec) {
+  const gs = rec?.gameStats || {};
+  return Math.max(
+    1,
+    Number(rec?.level) || 1,
+    Number(gs.arrow?.maxLevel) || 1,
+    Number(gs.candy?.maxLevel) || 1,
+    Number(gs.blocks?.maxLevel) || 1,
+    Number(gs.temple?.maxLevel) || 1,
+    Number(gs.chess?.maxLevel) || 1,
+    Number(gs.tapper?.maxLevel) || 1,
+    Number(gs.tictactoe?.maxLevel) || 1
+  );
+}
+
+function mergeLocalSnapshotIntoRecord(rec, snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const totalScore = Math.max(0, Number(snapshot.totalScore) || 0);
+  const gamesPlayed = Math.max(0, Number(snapshot.gamesPlayed) || 0);
+  const streakDays = Math.min(7, Math.max(0, Number(snapshot.streakDays) || 0));
+
+  rec.score = Math.max(rec.score || 0, totalScore);
+  rec.gamesPlayed = Math.max(rec.gamesPlayed || 0, gamesPlayed);
+  rec.streakDays = Math.max(rec.streakDays || 0, streakDays);
+
+  if (snapshot.gameStats && typeof snapshot.gameStats === 'object') {
+    const incoming = snapshot.gameStats;
+    const keys = ['arrow', 'temple', 'candy', 'blocks', 'tapper', 'tictactoe', 'chess'];
+    keys.forEach((k) => {
+      const s = incoming[k];
+      if (!s || typeof s !== 'object') return;
+      const target = rec.gameStats[k] || {};
+      target.bestScore = Math.max(Number(target.bestScore) || 0, Number(s.bestScore) || 0);
+      target.maxLevel = Math.max(1, Number(target.maxLevel) || 1, Number(s.maxLevel) || 1);
+      target.gamesPlayed = Math.max(Number(target.gamesPlayed) || 0, Number(s.gamesPlayed) || 0);
+      if (k === 'temple') {
+        target.bestDistance = Math.max(Number(target.bestDistance) || 0, Number(s.bestDistance) || 0);
+        target.totalCoins = Math.max(Number(target.totalCoins) || 0, Number(s.totalCoins) || 0);
+      }
+      if (k === 'chess' || k === 'tictactoe') {
+        target.wins = Math.max(Number(target.wins) || 0, Number(s.wins) || 0);
+        target.draws = Math.max(Number(target.draws) || 0, Number(s.draws) || 0);
+        target.losses = Math.max(Number(target.losses) || 0, Number(s.losses) || 0);
+      }
+      rec.gameStats[k] = target;
+    });
+  }
+
+  rec.level = computeTopLevelFromStats(rec);
+  rec.maxUnlockedLevel = Math.max(rec.maxUnlockedLevel || 1, rec.level);
+  rec.updatedAt = new Date();
+}
+
+function getRankedIds() {
+  const sortedAll = Array.from(livePlayersMap.values()).sort((a, b) => {
+    const scoreDiff = (b.score || 0) - (a.score || 0);
+    if (scoreDiff !== 0) return scoreDiff;
+    const lvlDiff = computeTopLevelFromStats(b) - computeTopLevelFromStats(a);
+    if (lvlDiff !== 0) return lvlDiff;
+    return (b.gamesPlayed || 0) - (a.gamesPlayed || 0);
+  });
+  return {
+    rank1UserId: sortedAll[0]?.userId || null,
+    rank2UserId: sortedAll[1]?.userId || null
+  };
+}
+
+function getLeaderboardList(gameCategory = 'all', rank1UserId = null, rank2UserId = null) {
+  const allRecords = Array.from(livePlayersMap.values());
+
+  const rows = allRecords.map((rec) => {
+    let displayScore = rec.score || 0;
+    let displayLevel = computeTopLevelFromStats(rec);
+    let displayDetail = `Level ${displayLevel}`;
+    let include = (displayScore > 0 || displayLevel > 1 || (rec.gamesPlayed || 0) > 0);
+
+    if (gameCategory === 'temple') {
+      const t = rec.gameStats?.temple || {};
+      displayScore = Number(t.bestScore) || 0;
+      displayLevel = Math.max(1, Number(t.maxLevel) || 1);
+      displayDetail = `${Number(t.bestDistance || displayScore)}m run`;
+      include = displayScore > 0 || (Number(t.bestDistance) || 0) > 0;
+    } else if (gameCategory === 'arrow') {
+      const a = rec.gameStats?.arrow || {};
+      displayScore = Number(a.bestScore) || 0;
+      displayLevel = Math.max(1, Number(a.maxLevel) || 1);
+      displayDetail = `Level ${displayLevel}`;
+      include = displayScore > 0 || displayLevel > 1;
+    } else if (gameCategory === 'candy') {
+      const c = rec.gameStats?.candy || {};
+      displayScore = Number(c.bestScore) || 0;
+      displayLevel = Math.max(1, Number(c.maxLevel) || 1);
+      displayDetail = `Level ${displayLevel}`;
+      include = displayScore > 0 || displayLevel > 1;
+    } else if (gameCategory === 'blocks') {
+      const b = rec.gameStats?.blocks || {};
+      displayScore = Number(b.bestScore) || 0;
+      displayLevel = Math.max(1, Number(b.maxLevel) || 1);
+      displayDetail = `Level ${displayLevel}`;
+      include = displayScore > 0 || displayLevel > 1;
+    } else if (gameCategory === 'tapper') {
+      const tp = rec.gameStats?.tapper || {};
+      displayScore = Number(tp.bestScore) || 0;
+      displayLevel = Math.max(1, Number(tp.maxLevel) || 1);
+      displayDetail = `${displayScore} taps/15s`;
+      include = displayScore > 0;
+    } else if (gameCategory === 'tictactoe') {
+      const ttt = rec.gameStats?.tictactoe || {};
+      const wins = Number(ttt.wins) || 0;
+      displayScore = Number(ttt.bestScore) || (wins * 25);
+      displayLevel = Math.max(1, Number(ttt.maxLevel) || wins + 1);
+      displayDetail = `${wins} Wins`;
+      include = wins > 0 || displayScore > 0 || (Number(ttt.gamesPlayed) || 0) > 0;
+    } else if (gameCategory === 'chess') {
+      const ch = rec.gameStats?.chess || {};
+      const wins = Number(ch.wins) || 0;
+      displayScore = Number(ch.bestScore) || (wins * 100);
+      displayLevel = Math.max(1, Number(ch.maxLevel) || 1);
+      displayDetail = `Level ${displayLevel} • ${wins}W`;
+      include = displayScore > 0 || wins > 0;
+    }
+
+    return {
+      include,
+      rec,
+      displayScore,
+      displayLevel,
+      displayDetail
+    };
+  })
+    .filter((entry) => entry.include)
+    .sort((a, b) => {
+      const scoreDiff = b.displayScore - a.displayScore;
+      if (scoreDiff !== 0) return scoreDiff;
+      const lvlDiff = b.displayLevel - a.displayLevel;
+      if (lvlDiff !== 0) return lvlDiff;
+      return (b.rec.gamesPlayed || 0) - (a.rec.gamesPlayed || 0);
+    })
+    .slice(0, 30);
+
+  return rows.map((entry, idx) => {
+    const r = entry.rec;
+    const isRank1 = idx === 0 || (gameCategory === 'all' && r.userId === rank1UserId);
+    const isRank2 = idx === 1 || (gameCategory === 'all' && r.userId === rank2UserId);
+
+    return {
+      id: r.userId,
+      userId: r.userId,
+      displayName: r.displayName,
+      username: r.username,
+      avatar: r.avatar,
+      gameName: gameCategory,
+      score: entry.displayScore,
+      totalScore: r.score || 0,
+      level: entry.displayLevel,
+      detail: entry.displayDetail,
+      gamesPlayed: r.gamesPlayed || 0,
+      gameStats: r.gameStats,
+      hasKingCrown: isRank1,
+      hasSilverCrown: isRank2,
+      hasStreakCrown: Boolean((r.streakDays || 0) >= 7),
+      isDailyChampion: isRank1,
+      timestamp: r.updatedAt
+    };
+  });
+}
+
+function applyLiveScoreUpdate({ user, resolvedUserId, gameName, score, level, stats, submissionId, localProfile }) {
+  const rawScore = Math.max(0, parseInt(score || '0', 10) || 0);
+  const rawLevel = Math.max(1, parseInt(level || '1', 10) || 1);
+  const gameKey = normalizeGameKey(gameName);
+
+  const rec = getOrCreateLiveRecord(user, resolvedUserId);
+
+  if (submissionId && rec.processedSubmissionIds.includes(submissionId)) {
+    return {
+      duplicate: true,
+      currentScore: rec.score,
+      level: rec.level
+    };
+  }
+
+  if (localProfile) {
+    mergeLocalSnapshotIntoRecord(rec, localProfile);
+  } else {
+    const entry = rec.gameStats[gameKey] || { bestScore: 0, maxLevel: 1, gamesPlayed: 0 };
+    const runBestCandidate = Math.max(rawScore, parseInt(stats?.runBestScore || '0', 10) || 0);
+    entry.bestScore = Math.max(entry.bestScore || 0, runBestCandidate);
+    entry.maxLevel = Math.max(entry.maxLevel || 1, rawLevel);
+    if (!stats?.skipPlayIncrement) {
+      entry.gamesPlayed = (entry.gamesPlayed || 0) + 1;
+      rec.gamesPlayed = (rec.gamesPlayed || 0) + 1;
+    }
+
+    if (gameKey === 'temple') {
+      const dist = Math.max(0, Math.floor(stats?.distance ?? stats?.bestDistance ?? rawScore));
+      const coins = Math.max(0, Math.floor(stats?.coins ?? stats?.totalCoins ?? 0));
+      entry.bestDistance = Math.max(entry.bestDistance || 0, dist);
+      entry.totalCoins = (entry.totalCoins || 0) + coins;
+    } else if (gameKey === 'chess' || gameKey === 'tictactoe') {
+      if (stats?.outcome === 'win' || (gameKey === 'tictactoe' && !stats?.outcome && rawScore > 0)) {
+        entry.wins = (entry.wins || 0) + 1;
+      } else if (stats?.outcome === 'draw') {
+        entry.draws = (entry.draws || 0) + 1;
+      } else if (stats?.outcome === 'loss') {
+        entry.losses = (entry.losses || 0) + 1;
+      }
+    }
+
+    rec.gameStats[gameKey] = entry;
+    rec.score = Math.max(0, (rec.score || 0) + rawScore);
+  }
+
+  if (submissionId) {
+    rec.processedSubmissionIds.push(submissionId);
+    if (rec.processedSubmissionIds.length > 100) rec.processedSubmissionIds.shift();
+  }
+
+  rec.level = computeTopLevelFromStats(rec);
+  rec.maxUnlockedLevel = Math.max(rec.maxUnlockedLevel || 1, rec.level);
+  rec.updatedAt = new Date();
+
+  return {
+    duplicate: false,
+    rec,
+    newTotalScore: rec.score,
+    newLevel: rec.level,
+    newMax: rec.maxUnlockedLevel,
+    newGamesCount: rec.gamesPlayed
+  };
 }
 
 // Get Daily Trivia Poll
@@ -54,12 +336,7 @@ router.get('/daily-trivia', authMiddleware, async (req, res) => {
     const formattedOptions = currentDailyTrivia.options.map(opt => {
       const votesCount = opt.votes.length;
       const percentage = totalVotes > 0 ? Math.round((votesCount / totalVotes) * 100) : 0;
-      return {
-        id: opt.id,
-        text: opt.text,
-        votesCount,
-        percentage
-      };
+      return { id: opt.id, text: opt.text, votesCount, percentage };
     });
 
     res.json({
@@ -82,315 +359,76 @@ router.post('/daily-trivia/vote', authMiddleware, async (req, res) => {
     const userId = req.userId || req.user?.id || req.user?.userId;
 
     const hasVoted = currentDailyTrivia.options.some(opt => opt.votes.includes(userId));
-    if (hasVoted) {
-      return res.status(400).json({ error: 'Already voted today' });
-    }
+    if (hasVoted) return res.status(400).json({ error: 'Already voted today' });
 
     const targetOpt = currentDailyTrivia.options.find(opt => opt.id === optionId);
-    if (!targetOpt) {
-      return res.status(404).json({ error: 'Option not found' });
-    }
+    if (!targetOpt) return res.status(404).json({ error: 'Option not found' });
 
     targetOpt.votes.push(userId);
-
-    const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-    const updatedUser = await User.findOne({
-      $or: [
-        { id: userId },
-        ...(isObjectId ? [{ _id: userId }] : []),
-        { username: userId }
-      ]
-    }).select('id pulseSparks').lean();
-
-    res.json({
-      success: true,
-      rewardSparks: 0,
-      newSparksBalance: updatedUser?.pulseSparks || 0
-    });
+    res.json({ success: true, rewardSparks: 0 });
   } catch (err) {
     res.status(500).json({ error: 'Failed to submit vote' });
   }
 });
 
-// Fetch Daily Task & 7-Day Streak Status
+// Read-only Daily Task check (mobile localStorage holds streak truth)
 router.get('/daily-task', authMiddleware, async (req, res) => {
   try {
     const userId = req.userId || req.user?.id || req.user?.userId;
-    const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-    const user = await User.findOne({
-      $or: [
-        { id: userId },
-        ...(isObjectId ? [{ _id: userId }] : []),
-        { username: userId }
-      ]
-    }).lean();
-
-    if (!user) return res.status(404).json({ error: 'User not found' });
-
-    const todayStr = new Date().toISOString().split('T')[0];
-    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-
-    let streakDays = user.gamingStreakCount || 0;
-    const lastDate = user.lastGamingTaskDate || '';
-    if (lastDate !== todayStr && lastDate !== yesterdayStr) {
-      streakDays = 0;
-    }
-
-    const hasCrown = Boolean(
-      user.hasKingCrown &&
-      user.kingCrownExpiresAt &&
-      new Date(user.kingCrownExpiresAt) > new Date()
-    );
-
+    const rec = livePlayersMap.get(userId);
+    const { rank1UserId } = getRankedIds();
     res.json({
-      taskCompletedToday: lastDate === todayStr,
-      streakDays,
-      hasKingCrown: hasCrown,
-      kingCrownExpiresAt: user.kingCrownExpiresAt || null,
-      pulseSparks: user.pulseSparks || 0
+      storageMode: 'localStorage',
+      taskCompletedToday: false,
+      streakDays: rec?.streakDays || 0,
+      hasKingCrown: Boolean(rank1UserId && rank1UserId === userId)
     });
   } catch (err) {
-    console.error('Error fetching daily task:', err);
     res.status(500).json({ error: 'Failed to fetch daily task' });
   }
 });
 
-// Helper: Evaluate and sync Leaderboard Rank 1 (Gold Crown) & Rank 2 (Silver Crown)
-async function syncLeaderboardRankCrowns(io) {
-  let rank1UserId = null;
-  let rank2UserId = null;
-  try {
-    const top2Docs = await GameScore.find({})
-      .sort({ score: -1, level: -1, gamesPlayed: -1 })
-      .limit(2)
-      .lean();
-
-    if (top2Docs[0] && top2Docs[0].userId) rank1UserId = top2Docs[0].userId;
-    if (top2Docs[1] && top2Docs[1].userId) rank2UserId = top2Docs[1].userId;
-
-    const rankUserIds = [rank1UserId, rank2UserId].filter(Boolean);
-
-    // 1. Remove crowns from users no longer in Rank 1 or Rank 2
-    await User.updateMany(
-      { id: { $nin: rankUserIds }, $or: [{ hasKingCrown: true }, { hasSilverCrown: true }] },
-      { $set: { hasKingCrown: false, hasSilverCrown: false } }
-    );
-
-    // 2. Assign Rank 1 Gold Crown
-    if (rank1UserId) {
-      const u1 = await User.findOneAndUpdate(
-        { id: rank1UserId },
-        { $set: { hasKingCrown: true, hasSilverCrown: false, kingCrownExpiresAt: new Date(Date.now() + 365 * 24 * 3600 * 1000) } },
-        { new: true }
-      ).lean();
-      if (io && u1) {
-        io.emit('user_profile_updated', { userId: rank1UserId, updates: { hasKingCrown: true, hasSilverCrown: false } });
-      }
-    }
-
-    // 3. Assign Rank 2 Silver/Bronze Crown
-    if (rank2UserId) {
-      const u2 = await User.findOneAndUpdate(
-        { id: rank2UserId },
-        { $set: { hasKingCrown: false, hasSilverCrown: true } },
-        { new: true }
-      ).lean();
-      if (io && u2) {
-        io.emit('user_profile_updated', { userId: rank2UserId, updates: { hasKingCrown: false, hasSilverCrown: true } });
-      }
-    }
-  } catch (err) {
-    console.error('Error syncing leaderboard crowns:', err);
-  }
-  return { rank1UserId, rank2UserId };
-}
-
-// Helper: Query and Format Leaderboard by Category
-async function getLeaderboardList(gameCategory = 'all', rank1UserId, rank2UserId) {
-  let query = {};
-  let sort = { score: -1, level: -1, gamesPlayed: -1, updatedAt: 1 };
-
-  if (gameCategory === 'temple') {
-    query = {
-      $or: [
-        { 'gameStats.temple.bestScore': { $gt: 0 } },
-        { 'gameStats.temple.bestDistance': { $gt: 0 } },
-        { gameName: /temple/i }
-      ]
-    };
-    sort = { 'gameStats.temple.bestScore': -1, 'gameStats.temple.bestDistance': -1, score: -1, updatedAt: 1 };
-  } else if (gameCategory === 'arrow') {
-    query = {
-      $or: [
-        { 'gameStats.arrow.bestScore': { $gt: 0 } },
-        { 'gameStats.arrow.maxLevel': { $gt: 0 } },
-        { level: { $gt: 1 } },
-        { gameName: /arrow/i }
-      ]
-    };
-    sort = { 'gameStats.arrow.maxLevel': -1, 'gameStats.arrow.bestScore': -1, level: -1, updatedAt: 1 };
-  } else if (gameCategory === 'candy') {
-    query = {
-      $or: [
-        { 'gameStats.candy.bestScore': { $gt: 0 } },
-        { 'gameStats.candy.maxLevel': { $gt: 0 } },
-        { gameName: /candy/i }
-      ]
-    };
-    sort = { 'gameStats.candy.bestScore': -1, 'gameStats.candy.maxLevel': -1, updatedAt: 1 };
-  } else if (gameCategory === 'tapper') {
-    query = {
-      $or: [
-        { 'gameStats.tapper.bestScore': { $gt: 0 } },
-        { gameName: /tapper/i }
-      ]
-    };
-    sort = { 'gameStats.tapper.bestScore': -1, updatedAt: 1 };
-  } else if (gameCategory === 'tictactoe') {
-    query = {
-      $or: [
-        { 'gameStats.tictactoe.wins': { $gt: 0 } },
-        { 'gameStats.tictactoe.bestScore': { $gt: 0 } },
-        { 'gameStats.tictactoe.gamesPlayed': { $gt: 0 } },
-        { gameName: /tic.*toe/i }
-      ]
-    };
-    sort = { 'gameStats.tictactoe.wins': -1, 'gameStats.tictactoe.draws': -1, 'gameStats.tictactoe.bestScore': -1, updatedAt: 1 };
-  } else if (gameCategory === 'chess') {
-    query = {
-      $or: [
-        { 'gameStats.chess.bestScore': { $gt: 0 } },
-        { 'gameStats.chess.wins': { $gt: 0 } },
-        { gameName: /chess/i }
-      ]
-    };
-    sort = { 'gameStats.chess.bestScore': -1, 'gameStats.chess.maxLevel': -1, updatedAt: 1 };
-  }
-
-  let scores = await GameScore.find(query)
-    .sort(sort)
-    .limit(30)
-    .lean();
-
-  const userIds = scores.map(s => s.userId).filter(Boolean);
-  const validObjectIds = userIds.filter(id => mongoose.Types.ObjectId.isValid(id));
-  const usersList = await User.find({
-    $or: [
-      { id: { $in: userIds } },
-      ...(validObjectIds.length > 0 ? [{ _id: { $in: validObjectIds } }] : [])
-    ]
-  })
-    .select('id _id hasKingCrown hasSilverCrown hasStreakCrown avatar displayName username')
-    .lean();
-
-  const userMap = new Map();
-  usersList.forEach(u => {
-    if (u.id) userMap.set(u.id, u);
-    if (u._id) userMap.set(u._id.toString(), u);
-  });
-
-  return scores.map((s, idx) => {
-    const uDoc = userMap.get(s.userId);
-    const isRank1 = idx === 0 || (gameCategory === 'all' && s.userId === rank1UserId);
-    const isRank2 = idx === 1 || (gameCategory === 'all' && s.userId === rank2UserId);
-    const hasCrown = isRank1 || Boolean(uDoc && uDoc.hasKingCrown);
-    const hasSilverCrown = isRank2 || Boolean(uDoc && uDoc.hasSilverCrown);
-    const hasStreakCrown = Boolean(uDoc && uDoc.hasStreakCrown);
-
-    let displayScore = s.score || 0;
-    let displayDetail = `Level ${s.level || 1}`;
-
-    if (gameCategory === 'temple') {
-      displayScore = s.gameStats?.temple?.bestScore || s.score || 0;
-      displayDetail = `${s.gameStats?.temple?.bestDistance || displayScore}m run`;
-    } else if (gameCategory === 'candy') {
-      displayScore = s.gameStats?.candy?.bestScore || s.score || 0;
-      displayDetail = `Level ${s.gameStats?.candy?.maxLevel || s.level || 1}`;
-    } else if (gameCategory === 'arrow') {
-      displayScore = s.gameStats?.arrow?.bestScore || s.score || 0;
-      displayDetail = `Level ${s.gameStats?.arrow?.maxLevel || s.level || 1}`;
-    } else if (gameCategory === 'tapper') {
-      displayScore = s.gameStats?.tapper?.bestScore || s.score || 0;
-      displayDetail = `${displayScore} taps/15s`;
-    } else if (gameCategory === 'tictactoe') {
-      displayScore = s.gameStats?.tictactoe?.bestScore || ((s.gameStats?.tictactoe?.wins || 0) * 50) || s.score || 0;
-      displayDetail = `${s.gameStats?.tictactoe?.wins || 0} Wins`;
-    } else if (gameCategory === 'chess') {
-      displayScore = s.gameStats?.chess?.bestScore || ((s.gameStats?.chess?.wins || 0) * 100) || s.score || 0;
-      displayDetail = `Level ${s.gameStats?.chess?.maxLevel || s.level || 1} • ${s.gameStats?.chess?.wins || 0}W`;
-    }
-
-    return {
-      id: s.userId || `score_${idx}`,
-      userId: s.userId,
-      displayName: s.displayName,
-      username: uDoc?.username || '',
-      avatar: uDoc?.avatar || s.avatar || '',
-      gameName: s.gameName,
-      score: displayScore,
-      totalScore: s.score || 0,
-      level: s.level || 1,
-      detail: displayDetail,
-      gamesPlayed: s.gamesPlayed || 1,
-      gameStats: s.gameStats || {},
-      hasKingCrown: hasCrown,
-      hasSilverCrown,
-      hasStreakCrown,
-      isDailyChampion: isRank1,
-      timestamp: s.updatedAt
-    };
-  });
-}
-
-// Fetch Mini-Games Leaderboard (Supports ?game=all|temple|arrow|candy|tapper|tictactoe)
+// Fetch Live RAM Leaderboard (Zero MongoDB GameScore reads/writes)
 router.get('/leaderboard', authMiddleware, async (req, res) => {
   try {
-    const io = req.app.get('io');
-    const { rank1UserId, rank2UserId } = await syncLeaderboardRankCrowns(io);
-    const category = req.query.game || 'all';
-
-    const leaderboardList = await getLeaderboardList(category, rank1UserId, rank2UserId);
-    res.json(leaderboardList);
+    const { rank1UserId, rank2UserId } = getRankedIds();
+    const category = normalizeGameKeyOrAll(req.query.game);
+    const list = getLeaderboardList(category, rank1UserId, rank2UserId);
+    res.json(list);
   } catch (err) {
     console.error('Error fetching leaderboard:', err);
     res.status(500).json({ error: 'Failed to fetch leaderboard' });
   }
 });
 
-// Fetch Current User's Saved Game Score & Max Level
+function normalizeGameKeyOrAll(raw) {
+  if (!raw || raw === 'all') return 'all';
+  return normalizeGameKey(raw);
+}
+
+// Legacy compatibility stub (mobile stores game levels strictly in localStorage)
 router.get('/my-score', authMiddleware, async (req, res) => {
-  try {
-    const userId = req.userId || req.user?.id || req.user?.userId;
-    const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-    const user = await User.findOne({
-      $or: [
-        { id: userId },
-        ...(isObjectId ? [{ _id: userId }] : []),
-        { username: userId }
-      ]
-    }).lean();
-
-    const resolvedUserId = user ? (user.id || (user._id ? user._id.toString() : userId)) : userId;
-    const scoreDoc = await GameScore.findOne({ userId: resolvedUserId }).lean();
-
-    res.json({
-      success: true,
-      level: scoreDoc?.level || 1,
-      maxUnlockedLevel: scoreDoc?.maxUnlockedLevel || scoreDoc?.level || 1,
-      score: scoreDoc?.score || 0,
-      gamesPlayed: scoreDoc?.gamesPlayed || 0,
-      gameStats: scoreDoc?.gameStats || {}
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch personal game score' });
-  }
+  const userId = req.userId || req.user?.id || req.user?.userId;
+  const rec = livePlayersMap.get(userId);
+  res.json({
+    success: true,
+    storageMode: 'localStorage',
+    level: rec?.level || 1,
+    maxUnlockedLevel: rec?.maxUnlockedLevel || 1,
+    score: rec?.score || 0,
+    gamesPlayed: rec?.gamesPlayed || 0,
+    gameStats: rec?.gameStats || createEmptyGameStats()
+  });
 });
 
-// Set / Restore User's Level in Database (Strictly verified and capped to max verified unlocked level)
 router.post('/set-level', authMiddleware, async (req, res) => {
+  const requestedLevel = Math.max(1, parseInt(req.body?.level || '1', 10));
+  res.json({ success: true, level: requestedLevel, maxUnlockedLevel: requestedLevel });
+});
+
+// Sync full mobile localStorage snapshot into live RAM relay & broadcast over Socket.IO
+router.post('/sync-local-profile', authMiddleware, async (req, res) => {
   try {
-    const { level } = req.body;
-    const requestedLevel = Math.max(1, parseInt(level || '1', 10));
     const userId = req.userId || req.user?.id || req.user?.userId;
     const isObjectId = mongoose.Types.ObjectId.isValid(userId);
     const user = await User.findOne({
@@ -399,166 +437,39 @@ router.post('/set-level', authMiddleware, async (req, res) => {
         ...(isObjectId ? [{ _id: userId }] : []),
         { username: userId }
       ]
-    }).lean();
+    }).select('id _id username displayName avatar bio status gender isPro proTier createdAt').lean();
 
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const resolvedUserId = user.id || (user._id ? user._id.toString() : userId);
+    const resolvedUserId = user ? (user.id || (user._id ? user._id.toString() : userId)) : userId;
+    const rec = getOrCreateLiveRecord(user, resolvedUserId);
+    mergeLocalSnapshotIntoRecord(rec, req.body || {});
 
-    const existingScoreDoc = await GameScore.findOne({ userId: resolvedUserId }).lean();
-    const maxUnlocked = existingScoreDoc ? Math.max(1, existingScoreDoc.maxUnlockedLevel || existingScoreDoc.level || 1) : 1;
-
-    // Anti-cheat verification: User CANNOT jump beyond their verified unlocked level
-    if (requestedLevel > maxUnlocked) {
-      return res.status(403).json({
-        error: `Aap sirf apne verified unlocked level (${maxUnlocked}) tak hi select/restore kar sakte hain! Aage ke level khel kar unlock karein.`,
-        maxUnlocked
-      });
-    }
-
-    const doc = await GameScore.findOneAndUpdate(
-      { userId: resolvedUserId },
-      {
-        $set: {
-          displayName: user.displayName || user.username || 'Player',
-          gameName: 'Arrow Puzzle',
-          level: requestedLevel,
-          maxUnlockedLevel: maxUnlocked,
-          updatedAt: new Date()
-        }
-      },
-      { upsert: true, new: true }
-    );
+    const { rank1UserId, rank2UserId } = getRankedIds();
+    const leaderboardList = getLeaderboardList('all', rank1UserId, rank2UserId);
 
     const io = req.app.get('io');
     if (io) {
-      await syncLeaderboardRankCrowns(io);
+      io.emit('leaderboard_updated', {
+        category: 'all',
+        leaderboard: leaderboardList
+      });
     }
 
-    res.json({ success: true, level: doc.level, maxUnlockedLevel: doc.maxUnlockedLevel || maxUnlocked });
+    res.json({
+      success: true,
+      storageMode: 'localStorage',
+      totalScore: rec.score,
+      level: rec.level,
+      leaderboard: leaderboardList
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to update level' });
+    res.status(500).json({ error: 'Failed to sync local profile' });
   }
 });
 
-// Helper: Apply Single Score Update with Idempotency & Game-Specific Stats
-async function applyScoreUpdate({ user, resolvedUserId, gameName, score, level, stats, submissionId }) {
-  const rawScore = Math.max(0, parseInt(score || '0', 10));
-  const rawLevel = Math.max(1, parseInt(level || '1', 10));
-  const gameKey = normalizeGameKey(gameName);
-  const isArrowGame = gameKey === 'arrow';
-
-  let existingScoreDoc = await GameScore.findOne({ userId: resolvedUserId });
-
-  // Idempotency: Prevent replaying or duplicate awarding of the exact same score session
-  if (submissionId && existingScoreDoc?.processedSubmissionIds?.includes(submissionId)) {
-    return {
-      duplicate: true,
-      currentScore: existingScoreDoc.score,
-      level: existingScoreDoc.level
-    };
-  }
-
-  let newTotalScore = rawScore;
-  let newLevel = isArrowGame ? rawLevel : 1;
-  let newMax = newLevel;
-  let newGamesCount = 1;
-
-  // Initialize or inherit game-specific statistics
-  const currentStats = (existingScoreDoc && existingScoreDoc.gameStats) ? existingScoreDoc.gameStats : {};
-  const gameEntry = currentStats[gameKey] || { bestScore: 0, gamesPlayed: 0 };
-
-  gameEntry.bestScore = Math.max(gameEntry.bestScore || 0, rawScore);
-  gameEntry.gamesPlayed = (gameEntry.gamesPlayed || 0) + 1;
-
-  if (gameKey === 'temple') {
-    gameEntry.bestDistance = Math.max(gameEntry.bestDistance || 0, Math.floor(stats?.distance || rawScore));
-    gameEntry.totalCoins = (gameEntry.totalCoins || 0) + (stats?.coins || 0);
-  } else if (gameKey === 'arrow') {
-    gameEntry.maxLevel = Math.max(gameEntry.maxLevel || 1, rawLevel);
-  } else if (gameKey === 'candy') {
-    gameEntry.maxLevel = Math.max(gameEntry.maxLevel || 1, rawLevel);
-  } else if (gameKey === 'chess') {
-    gameEntry.maxLevel = Math.max(gameEntry.maxLevel || 1, rawLevel);
-    if (stats?.outcome === 'win') gameEntry.wins = (gameEntry.wins || 0) + 1;
-    else if (stats?.outcome === 'draw') gameEntry.draws = (gameEntry.draws || 0) + 1;
-    else if (stats?.outcome === 'loss') gameEntry.losses = (gameEntry.losses || 0) + 1;
-  } else if (gameKey === 'tictactoe') {
-    if (stats?.outcome === 'win' || (!stats?.outcome && rawScore > 0)) gameEntry.wins = (gameEntry.wins || 0) + 1;
-    else if (stats?.outcome === 'draw') gameEntry.draws = (gameEntry.draws || 0) + 1;
-    else if (stats?.outcome === 'loss') gameEntry.losses = (gameEntry.losses || 0) + 1;
-  }
-
-  currentStats[gameKey] = gameEntry;
-
-  if (existingScoreDoc) {
-    const currentMax = Math.max(existingScoreDoc.maxUnlockedLevel || 1, existingScoreDoc.level || 1);
-
-    if (isArrowGame) {
-      const maxAllowedLevel = currentMax + 1;
-      newLevel = Math.min(Math.max(existingScoreDoc.level || 1, rawLevel), maxAllowedLevel);
-      newMax = Math.max(currentMax, newLevel);
-    } else {
-      newLevel = existingScoreDoc.level || 1;
-      newMax = currentMax;
-    }
-
-    newTotalScore = (existingScoreDoc.score || 0) + rawScore;
-    newGamesCount = (existingScoreDoc.gamesPlayed || 0) + 1;
-
-    const submissionQueue = Array.isArray(existingScoreDoc.processedSubmissionIds)
-      ? existingScoreDoc.processedSubmissionIds
-      : [];
-    if (submissionId) {
-      submissionQueue.push(submissionId);
-      if (submissionQueue.length > 100) submissionQueue.shift();
-    }
-
-    existingScoreDoc.displayName = user.displayName || user.username || 'Player';
-    existingScoreDoc.avatar = user.avatar || '';
-    existingScoreDoc.gameName = gameName || existingScoreDoc.gameName || 'Arrow Puzzle';
-    existingScoreDoc.score = newTotalScore;
-    existingScoreDoc.level = newLevel;
-    existingScoreDoc.maxUnlockedLevel = newMax;
-    existingScoreDoc.gamesPlayed = newGamesCount;
-    existingScoreDoc.gameStats = currentStats;
-    existingScoreDoc.processedSubmissionIds = submissionQueue;
-    existingScoreDoc.updatedAt = new Date();
-
-    await existingScoreDoc.save();
-    await GameScore.deleteMany({ userId: resolvedUserId, _id: { $ne: existingScoreDoc._id } });
-  } else {
-    newMax = isArrowGame ? newLevel : 1;
-    const submissionQueue = submissionId ? [submissionId] : [];
-
-    existingScoreDoc = await GameScore.create({
-      userId: resolvedUserId,
-      displayName: user.displayName || user.username || 'Player',
-      avatar: user.avatar || '',
-      gameName: gameName || 'Arrow Puzzle',
-      score: newTotalScore,
-      level: newLevel,
-      maxUnlockedLevel: newMax,
-      gamesPlayed: 1,
-      gameStats: currentStats,
-      processedSubmissionIds: submissionQueue,
-      updatedAt: new Date()
-    });
-  }
-
-  return {
-    duplicate: false,
-    scoreDoc: existingScoreDoc,
-    newTotalScore,
-    newLevel,
-    newMax,
-    newGamesCount
-  };
-}
-
-// Submit Mini-Game Score, Level & Earn Rewards / Streaks
+// Live Game Score Relay -> Updates RAM map & broadcasts via Socket.IO immediately (Zero MongoDB write)
 router.post('/game-score', authMiddleware, async (req, res) => {
   try {
-    const { gameName, score, level, stats, submissionId, matchId, chatId, gameMode } = req.body;
+    const { gameName, score, level, stats, submissionId, matchId, chatId, gameMode, localProfile } = req.body;
     const userId = req.userId || req.user?.id || req.user?.userId;
 
     // Enforce trusted match context: prohibit submitting Chat Games as competitive scores
@@ -589,7 +500,6 @@ router.post('/game-score', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Invalid score' });
     }
 
-    // Anti-cheat verification for Computer Chess: score cannot exceed level * 100
     if (gameKey === 'chess') {
       const maxAllowedForLevel = rawLevel * 100;
       if (rawScore > maxAllowedForLevel) {
@@ -601,100 +511,35 @@ router.post('/game-score', authMiddleware, async (req, res) => {
     }
 
     const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-    let user = await User.findOne({
+    const user = await User.findOne({
       $or: [
         { id: userId },
         ...(isObjectId ? [{ _id: userId }] : []),
         { username: userId }
       ]
-    });
+    }).select('id _id username displayName avatar bio status gender isPro proTier pulseSparks createdAt').lean();
 
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const resolvedUserId = user.id || (user._id ? user._id.toString() : userId);
+    const resolvedUserId = user ? (user.id || (user._id ? user._id.toString() : userId)) : userId;
 
-    const updateResult = await applyScoreUpdate({
+    const updateResult = applyLiveScoreUpdate({
       user,
       resolvedUserId,
       gameName,
       score: rawScore,
-      level: parseInt(level || '1', 10),
+      level: rawLevel,
       stats,
-      submissionId
+      submissionId,
+      localProfile
     });
 
-    if (updateResult.duplicate) {
-      return res.json({
-        success: true,
-        duplicate: true,
-        message: 'Score already submitted and verified',
-        currentScore: updateResult.currentScore
-      });
-    }
-
-    const io = req.app.get('io');
-    const { rank1UserId, rank2UserId } = await syncLeaderboardRankCrowns(io);
+    const { rank1UserId, rank2UserId } = getRankedIds();
     const isNowRank1 = rank1UserId === resolvedUserId;
     const isNowRank2 = rank2UserId === resolvedUserId;
 
-    // Daily Gaming Task & 7-Day Streak Evaluation
-    const todayStr = new Date().toISOString().split('T')[0];
-    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+    const leaderboardList = getLeaderboardList('all', rank1UserId, rank2UserId);
+    const categoryLeaderboard = getLeaderboardList(gameKey, rank1UserId, rank2UserId);
 
-    let taskCompletedToday = user.lastGamingTaskDate === todayStr;
-    let newStreak = user.gamingStreakCount || 0;
-    let unlocked7DayStreakReward = false;
-
-    if (!taskCompletedToday) {
-      taskCompletedToday = true;
-
-      if (user.lastGamingTaskDate === yesterdayStr) {
-        newStreak = (user.gamingStreakCount || 0) + 1;
-      } else {
-        newStreak = 1;
-      }
-
-      if (newStreak >= 7) {
-        newStreak = 7;
-        unlocked7DayStreakReward = true;
-        user.isPro = true;
-        user.proExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
-        user.proTier = 'streak_1day';
-        user.hasStreakCrown = true;
-        user.streakCrownExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
-      }
-
-      user.lastGamingTaskDate = todayStr;
-      user.gamingStreakCount = newStreak;
-    }
-
-    if (user.hasStreakCrown && user.streakCrownExpiresAt && new Date(user.streakCrownExpiresAt) <= new Date()) {
-      user.hasStreakCrown = false;
-    }
-    if (user.isPro && user.proExpiresAt && new Date(user.proExpiresAt) <= new Date()) {
-      user.isPro = false;
-      user.proTier = 'none';
-    }
-
-    if (isNowRank1) {
-      user.hasKingCrown = true;
-      user.hasSilverCrown = false;
-    } else if (isNowRank2) {
-      user.hasKingCrown = false;
-      user.hasSilverCrown = true;
-    } else {
-      user.hasKingCrown = false;
-      user.hasSilverCrown = false;
-    }
-
-    if (isNowRank1 && user.claimedDailyFirstReward !== todayStr) {
-      user.claimedDailyFirstReward = todayStr;
-    }
-
-    await user.save();
-
-    const leaderboardList = await getLeaderboardList('all', rank1UserId, rank2UserId);
-    const categoryLeaderboard = await getLeaderboardList(gameKey, rank1UserId, rank2UserId);
-
+    const io = req.app.get('io');
     if (io) {
       io.emit('leaderboard_updated', {
         category: 'all',
@@ -703,97 +548,81 @@ router.post('/game-score', authMiddleware, async (req, res) => {
         categoryLeaderboard
       });
       io.emit('leaderboard_list', leaderboardList);
-      io.to(`user_${resolvedUserId}`).emit('user_profile_updated', {
-        userId: resolvedUserId,
-        pulseSparks: user.pulseSparks,
-        isPro: user.isPro,
-        proTier: user.proTier,
-        hasKingCrown: isNowRank1,
-        hasSilverCrown: isNowRank2,
-        hasStreakCrown: user.hasStreakCrown,
-        gamingStreakCount: user.gamingStreakCount
-      });
     }
 
     res.json({
       success: true,
+      storageMode: 'localStorage',
+      duplicate: Boolean(updateResult.duplicate),
       rewardSparks: 0,
-      newSparksBalance: user.pulseSparks || 0,
-      streakDays: user.gamingStreakCount,
-      unlocked7DayStreakReward,
-      isPro: user.isPro,
+      newSparksBalance: user?.pulseSparks || 0,
+      streakDays: updateResult.rec?.streakDays || 0,
       hasKingCrown: isNowRank1,
       hasSilverCrown: isNowRank2,
-      hasStreakCrown: user.hasStreakCrown,
-      totalScore: updateResult.newTotalScore,
-      leaderboard: leaderboardList
+      totalScore: updateResult.newTotalScore || updateResult.currentScore || 0,
+      level: updateResult.newLevel || updateResult.level || 1,
+      leaderboard: leaderboardList,
+      categoryLeaderboard
     });
   } catch (err) {
-    console.error('Error submitting game score:', err);
+    console.error('Error relaying live game score:', err);
     res.status(500).json({ error: 'Failed to submit game score' });
   }
 });
 
-// Batch Synchronization for Locally Queued Offline Game Sessions
+// Batch live sync for offline queue & mobile localStorage profile
 router.post('/sync-offline-scores', authMiddleware, async (req, res) => {
   try {
-    const { submissions } = req.body;
-    if (!Array.isArray(submissions) || submissions.length === 0) {
-      return res.json({ success: true, syncedCount: 0, message: 'No submissions to sync' });
-    }
-
+    const { submissions, localProfile } = req.body || {};
     const userId = req.userId || req.user?.id || req.user?.userId;
     const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-    let user = await User.findOne({
+    const user = await User.findOne({
       $or: [
         { id: userId },
         ...(isObjectId ? [{ _id: userId }] : []),
         { username: userId }
       ]
-    });
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const resolvedUserId = user.id || (user._id ? user._id.toString() : userId);
+    }).select('id _id username displayName avatar bio status gender isPro proTier createdAt').lean();
+
+    const resolvedUserId = user ? (user.id || (user._id ? user._id.toString() : userId)) : userId;
+    const rec = getOrCreateLiveRecord(user, resolvedUserId);
 
     let syncedCount = 0;
-    let duplicateCount = 0;
-
-    for (const sub of submissions) {
-      if (!sub || typeof sub !== 'object') continue;
-      const resUpdate = await applyScoreUpdate({
-        user,
-        resolvedUserId,
-        gameName: sub.gameName,
-        score: sub.score,
-        level: sub.level,
-        stats: sub.stats,
-        submissionId: sub.submissionId
-      });
-      if (resUpdate.duplicate) {
-        duplicateCount++;
-      } else {
-        syncedCount++;
+    if (localProfile) {
+      mergeLocalSnapshotIntoRecord(rec, localProfile);
+      syncedCount = Array.isArray(submissions) ? submissions.length : 1;
+    } else if (Array.isArray(submissions)) {
+      for (const sub of submissions) {
+        if (!sub || typeof sub !== 'object') continue;
+        const r = applyLiveScoreUpdate({
+          user,
+          resolvedUserId,
+          gameName: sub.gameName,
+          score: sub.score,
+          level: sub.level,
+          stats: sub.stats,
+          submissionId: sub.submissionId
+        });
+        if (!r.duplicate) syncedCount++;
       }
     }
 
-    const io = req.app.get('io');
-    const { rank1UserId, rank2UserId } = await syncLeaderboardRankCrowns(io);
-    const updatedLeaderboard = await getLeaderboardList('all', rank1UserId, rank2UserId);
+    const { rank1UserId, rank2UserId } = getRankedIds();
+    const updatedLeaderboard = getLeaderboardList('all', rank1UserId, rank2UserId);
 
+    const io = req.app.get('io');
     if (io && syncedCount > 0) {
       io.emit('leaderboard_updated', {
         category: 'all',
         leaderboard: updatedLeaderboard
       });
-      io.emit('leaderboard_list', updatedLeaderboard);
     }
-
-    const updatedDoc = await GameScore.findOne({ userId: resolvedUserId }).lean();
 
     res.json({
       success: true,
+      storageMode: 'localStorage',
       syncedCount,
-      duplicateCount,
-      totalScore: updatedDoc?.score || 0,
+      totalScore: rec.score || 0,
       leaderboard: updatedLeaderboard
     });
   } catch (err) {
@@ -802,7 +631,7 @@ router.post('/sync-offline-scores', authMiddleware, async (req, res) => {
   }
 });
 
-// Accessible Public Player Gaming Profile (Privacy-Safe)
+// Accessible Public Player Gaming Profile (Reads User identity + Live RAM stats)
 router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
   try {
     const { targetUserId } = req.params;
@@ -815,263 +644,72 @@ router.get('/profile/:targetUserId', authMiddleware, async (req, res) => {
         ...(isObjectId ? [{ _id: targetUserId }] : []),
         { username: targetUserId }
       ]
-    }).select('id _id username displayName avatar gender bio status isPro proTier proExpiresAt hasKingCrown hasSilverCrown hasStreakCrown gamingStreakCount createdAt').lean();
+    }).select('id _id username displayName avatar gender bio status isPro proTier proExpiresAt createdAt').lean();
 
     if (!userDoc) {
       return res.status(404).json({ error: 'Player not found' });
     }
 
     const resolvedId = userDoc.id || (userDoc._id ? userDoc._id.toString() : targetUserId);
-    const scoreDoc = await GameScore.findOne({
-      $or: [
-        { userId: resolvedId },
-        { userId: targetUserId },
-        ...(userDoc.username ? [{ userId: userDoc.username }] : [])
-      ]
-    }).lean();
+    const liveRec = livePlayersMap.get(resolvedId) || livePlayersMap.get(targetUserId) || null;
 
-    // Compute global ranking accurately matching the leaderboard order: score DESC, level DESC, gamesPlayed DESC
-    const currentScore = scoreDoc?.score || 0;
-    const currentLevel = scoreDoc?.level || 1;
-    const currentPlays = scoreDoc?.gamesPlayed || 0;
+    const currentScore = liveRec?.score || 0;
+    const currentPlays = liveRec?.gamesPlayed || 0;
+    const gameStats = liveRec?.gameStats || createEmptyGameStats();
+    const streak = liveRec?.streakDays || 0;
 
-    let globalRank = 1;
-    if (scoreDoc) {
-      const higherScoresCount = await GameScore.countDocuments({
-        $or: [
-          { score: { $gt: currentScore } },
-          { score: currentScore, level: { $gt: currentLevel } },
-          { score: currentScore, level: currentLevel, gamesPlayed: { $gt: currentPlays } }
-        ]
-      });
-      globalRank = higherScoresCount + 1;
-    } else {
-      const totalScores = await GameScore.countDocuments({ score: { $gt: 0 } });
-      globalRank = totalScores + 1;
-    }
+    const allRanked = getLeaderboardList('all');
+    const foundRankIdx = allRanked.findIndex((r) => r.userId === resolvedId);
+    const globalRank = foundRankIdx >= 0 ? foundRankIdx + 1 : 1;
 
-    // Pro validation: genuinely applicable only if active and not expired
-    const isGenuinelyPro = Boolean(
-      userDoc.isPro && (!userDoc.proExpiresAt || new Date(userDoc.proExpiresAt) > new Date())
-    );
-
-    // Crowns & streak
-    const hasKingCrown = Boolean(globalRank === 1 || userDoc.hasKingCrown);
-    const hasSilverCrown = Boolean((globalRank === 2 && !hasKingCrown) || userDoc.hasSilverCrown);
-    const streak = userDoc.gamingStreakCount || 0;
-
-    // Game stats extraction: Authoritative resolution distinguishing modern structured docs from legacy records
-    let arrowStats = { bestScore: 0, maxLevel: 1, gamesPlayed: 0 };
-    let templeStats = { bestScore: 0, bestDistance: 0, totalCoins: 0, gamesPlayed: 0 };
-    let candyStats = { bestScore: 0, maxLevel: 1, gamesPlayed: 0 };
-    let tapperStats = { bestScore: 0, gamesPlayed: 0 };
-    let tictactoeStats = { wins: 0, draws: 0, losses: 0, gamesPlayed: 0 };
-    let chessStats = { bestScore: 0, maxLevel: 1, wins: 0, draws: 0, losses: 0, gamesPlayed: 0 };
-
-    if (scoreDoc) {
-      const rawStats = (typeof scoreDoc.gameStats === 'object' && scoreDoc.gameStats) ? scoreDoc.gameStats : null;
-      const hasStructuredStats = Boolean(rawStats && Object.keys(rawStats).length > 0);
-
-      if (hasStructuredStats) {
-        // Modern documents: read verified stats directly from structured sub-documents
-        if (rawStats.arrow) {
-          arrowStats = {
-            bestScore: Math.max(0, Number(rawStats.arrow.bestScore) || 0),
-            maxLevel: Math.max(1, Number(rawStats.arrow.maxLevel) || 1),
-            gamesPlayed: Math.max(0, Number(rawStats.arrow.gamesPlayed) || 0)
-          };
-        }
-        if (rawStats.temple) {
-          templeStats = {
-            bestScore: Math.max(0, Number(rawStats.temple.bestScore) || 0),
-            bestDistance: Math.max(0, Number(rawStats.temple.bestDistance) || 0),
-            totalCoins: Math.max(0, Number(rawStats.temple.totalCoins) || 0),
-            gamesPlayed: Math.max(0, Number(rawStats.temple.gamesPlayed) || 0)
-          };
-        }
-        if (rawStats.candy) {
-          candyStats = {
-            bestScore: Math.max(0, Number(rawStats.candy.bestScore) || 0),
-            maxLevel: Math.max(1, Number(rawStats.candy.maxLevel) || 1),
-            gamesPlayed: Math.max(0, Number(rawStats.candy.gamesPlayed) || 0)
-          };
-        }
-        if (rawStats.tapper) {
-          tapperStats = {
-            bestScore: Math.max(0, Number(rawStats.tapper.bestScore) || 0),
-            gamesPlayed: Math.max(0, Number(rawStats.tapper.gamesPlayed) || 0)
-          };
-        }
-        if (rawStats.tictactoe) {
-          const w = Math.max(0, Number(rawStats.tictactoe.wins) || 0);
-          const d = Math.max(0, Number(rawStats.tictactoe.draws) || 0);
-          const l = Math.max(0, Number(rawStats.tictactoe.losses) || 0);
-          const p = Math.max(0, Number(rawStats.tictactoe.gamesPlayed) || 0);
-          tictactoeStats = {
-            wins: w,
-            draws: d,
-            losses: l,
-            gamesPlayed: p > 0 ? p : (w + d + l)
-          };
-        }
-        if (rawStats.chess) {
-          const w = Math.max(0, Number(rawStats.chess.wins) || 0);
-          const d = Math.max(0, Number(rawStats.chess.draws) || 0);
-          const l = Math.max(0, Number(rawStats.chess.losses) || 0);
-          const p = Math.max(0, Number(rawStats.chess.gamesPlayed) || 0);
-          chessStats = {
-            bestScore: Math.max(0, Number(rawStats.chess.bestScore) || 0),
-            maxLevel: Math.max(1, Number(rawStats.chess.maxLevel) || 1),
-            wins: w,
-            draws: d,
-            losses: l,
-            gamesPlayed: p > 0 ? p : (w + d + l)
-          };
-        }
-      } else {
-        // Legacy documents: exactly one game was tracked per record, indicated by gameName
-        const gName = String(scoreDoc.gameName || '').toLowerCase();
-        let legacyKey = null;
-        if (gName.includes('temple') || gName.includes('pulse runner')) legacyKey = 'temple';
-        else if (gName.includes('candy') || gName.includes('gem rush')) legacyKey = 'candy';
-        else if (gName.includes('arrow')) legacyKey = 'arrow';
-        else if (gName.includes('tapper') || gName.includes('speed')) legacyKey = 'tapper';
-        else if (gName.includes('tic') || gName.includes('toe')) legacyKey = 'tictactoe';
-        else if (gName.includes('chess')) legacyKey = 'chess';
-
-        const legacyPlays = Math.max(0, Number(scoreDoc.gamesPlayed) || 0);
-
-        if (legacyKey === 'tictactoe') {
-          // For legacy Tic-Tac-Toe, scoreDoc.level represents rounds won
-          const rawLevel = Math.max(0, Number(scoreDoc.level) || 0);
-          const wins = legacyPlays > 0 ? Math.min(rawLevel, legacyPlays) : rawLevel;
-          const losses = legacyPlays > 0 ? Math.max(0, legacyPlays - wins) : 0;
-          tictactoeStats = {
-            wins,
-            draws: 0,
-            losses,
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : wins
-          };
-        } else if (legacyKey === 'candy') {
-          candyStats = {
-            bestScore: 0,
-            maxLevel: Math.max(1, Number(scoreDoc.maxUnlockedLevel) || 0, Number(scoreDoc.level) || 1),
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : 1
-          };
-        } else if (legacyKey === 'arrow') {
-          arrowStats = {
-            bestScore: Math.max(0, Number(scoreDoc.score) || 0),
-            maxLevel: Math.max(1, Number(scoreDoc.maxUnlockedLevel) || 0, Number(scoreDoc.level) || 1),
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : 1
-          };
-        } else if (legacyKey === 'temple') {
-          templeStats = {
-            bestScore: 0,
-            bestDistance: 0,
-            totalCoins: 0,
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : 1
-          };
-        } else if (legacyKey === 'tapper') {
-          tapperStats = {
-            bestScore: 0,
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : 1
-          };
-        } else if (legacyKey === 'chess') {
-          const rawLevel = Math.max(1, Number(scoreDoc.maxUnlockedLevel) || 0, Number(scoreDoc.level) || 1);
-          chessStats = {
-            bestScore: Math.max(0, Number(scoreDoc.score) || 0),
-            maxLevel: rawLevel,
-            wins: 1,
-            draws: 0,
-            losses: 0,
-            gamesPlayed: legacyPlays > 0 ? legacyPlays : 1
-          };
-        }
-        // Unplayed games remain strictly at their clean zero/default statistics!
-      }
-    }
-
-    // Build achievements based strictly on verified player statistics (never unverified root aggregates)
     const achievements = [];
     if (currentScore >= 100) achievements.push({ id: 'centurion', title: 'Centurion', desc: 'Earned 100+ global points', icon: '⭐' });
     if (currentScore >= 500) achievements.push({ id: 'high_roller', title: 'High Roller', desc: 'Earned 500+ global points', icon: '💎' });
     if (currentScore >= 1000) achievements.push({ id: 'grand_master', title: 'Grand Master', desc: 'Crossed 1,000+ gaming points', icon: '👑' });
     if (streak >= 3) achievements.push({ id: 'flame_keeper', title: 'Flame Keeper', desc: 'Maintained 3-day gaming streak', icon: '🔥' });
     if (streak >= 7) achievements.push({ id: 'legendary_streak', title: 'Legendary Streak', desc: 'Completed full 7-day gaming quest', icon: '⚡' });
-    if (templeStats.bestDistance >= 300) achievements.push({ id: 'jungle_raider', title: 'Jungle Raider', desc: 'Ran 300m+ in Pulse Runner 3D', icon: '🗿' });
-    if (candyStats.maxLevel >= 3) achievements.push({ id: 'sugar_master', title: 'Gem Master', desc: 'Passed Level 3 in Gem Rush Pop', icon: '💎' });
-    if (tictactoeStats.wins >= 3) achievements.push({ id: 'ai_slayer', title: 'AI Slayer', desc: 'Defeated Master AI 3+ times', icon: '🤖' });
-    if (arrowStats.maxLevel >= 5) achievements.push({ id: 'puzzle_tactician', title: 'Puzzle Tactician', desc: 'Cleared Level 5 in Arrow Puzzle', icon: '🎯' });
-    if (chessStats.wins >= 1) achievements.push({ id: 'grandmaster_initiate', title: 'Grandmaster Initiate', desc: 'Defeated Computer Chess AI', icon: '♟️' });
-    if (chessStats.maxLevel >= 5) achievements.push({ id: 'chess_virtuoso', title: 'Chess Virtuoso', desc: 'Conquered Level 5+ in Computer Chess', icon: '👑' });
+    if ((gameStats.temple?.bestDistance || 0) >= 300) achievements.push({ id: 'jungle_raider', title: 'Jungle Raider', desc: 'Ran 300m+ in Pulse Runner 3D', icon: '🗿' });
+    if ((gameStats.candy?.maxLevel || 1) >= 3) achievements.push({ id: 'sugar_master', title: 'Gem Master', desc: 'Passed Level 3 in Gem Rush Pop', icon: '💎' });
+    if ((gameStats.blocks?.maxLevel || 1) >= 4) achievements.push({ id: 'block_architect', title: 'Block Architect', desc: 'Reached Level 4+ in Pulse Blocks 8×8', icon: '🧩' });
+    if ((gameStats.tictactoe?.wins || 0) >= 3) achievements.push({ id: 'ai_slayer', title: 'AI Slayer', desc: 'Defeated Master AI 3+ times', icon: '🤖' });
+    if ((gameStats.arrow?.maxLevel || 1) >= 5) achievements.push({ id: 'puzzle_tactician', title: 'Puzzle Tactician', desc: 'Cleared Level 5 in Arrow Puzzle', icon: '🎯' });
+    if ((gameStats.chess?.wins || 0) >= 1) achievements.push({ id: 'grandmaster_initiate', title: 'Grandmaster Initiate', desc: 'Defeated Computer Chess AI', icon: '♟️' });
 
-    // Explicit safe projection/DTO - sensitive fields (passwordHash, email, phone, privateKeys, tokens, etc.) are strictly excluded
-    const safePlayerDTO = {
-      userId: resolvedId,
-      username: userDoc.username || '',
-      displayName: userDoc.displayName || userDoc.username || 'Player',
-      avatar: userDoc.avatar || '',
-      gender: userDoc.gender || '',
-      bio: userDoc.bio || userDoc.status || '',
-      isPro: isGenuinelyPro,
-      proTier: isGenuinelyPro ? (userDoc.proTier || 'pro') : 'none',
-      hasKingCrown,
-      hasSilverCrown,
-      hasStreakCrown: Boolean(userDoc.hasStreakCrown || streak >= 7),
-      gamingStreakCount: streak,
-      globalRank,
-      totalScore: currentScore,
-      arrowLevel: arrowStats.maxLevel,
-      gamesPlayed: currentPlays,
-      gameStats: {
-        arrow: arrowStats,
-        temple: templeStats,
-        candy: candyStats,
-        tapper: tapperStats,
-        tictactoe: tictactoeStats,
-        chess: chessStats
-      },
-      achievements,
-      memberSince: userDoc.createdAt || null
-    };
+    const isGenuinelyPro = Boolean(userDoc.isPro && (!userDoc.proExpiresAt || new Date(userDoc.proExpiresAt) > new Date()));
 
     res.json({
       success: true,
-      player: safePlayerDTO
+      player: {
+        userId: resolvedId,
+        username: userDoc.username || '',
+        displayName: userDoc.displayName || userDoc.username || 'Player',
+        avatar: userDoc.avatar || '',
+        gender: userDoc.gender || '',
+        bio: userDoc.bio || userDoc.status || '',
+        isPro: isGenuinelyPro,
+        proTier: isGenuinelyPro ? (userDoc.proTier || 'pro') : 'none',
+        hasKingCrown: globalRank === 1 && currentScore > 0,
+        hasSilverCrown: globalRank === 2 && currentScore > 0,
+        hasStreakCrown: streak >= 7,
+        gamingStreakCount: streak,
+        globalRank,
+        totalScore: currentScore,
+        arrowLevel: gameStats.arrow?.maxLevel || 1,
+        gamesPlayed: currentPlays,
+        gameStats,
+        achievements,
+        memberSince: userDoc.createdAt || null
+      }
     });
   } catch (err) {
     console.error('Error fetching player profile:', err);
-    res.status(500).json({ error: 'Failed to fetch player profile' });
+    res.status(500).json({ error: 'Failed to load player profile' });
   }
 });
 
-// Claim Ad Reward (Rewarded Video Ad completion for in-game Revive)
+// Ad Reward fallback (No DB mutation)
 router.post('/claim-ad-reward', authMiddleware, async (req, res) => {
-  try {
-    const { rewardType } = req.body;
-    const userId = req.userId || req.user?.id || req.user?.userId;
-    const isObjectId = mongoose.Types.ObjectId.isValid(userId);
-
-    const user = await User.findOne({
-      $or: [
-        { id: userId },
-        ...(isObjectId ? [{ _id: userId }] : []),
-        { username: userId }
-      ]
-    }).select('id pulseSparks').lean();
-
-    if (!user) return res.status(404).json({ error: 'User not found' });
-
-    res.json({
-      success: true,
-      rewardType: rewardType || 'revive',
-      rewardSparks: 0,
-      pulseSparks: user.pulseSparks || 0
-    });
-  } catch (err) {
-    console.error('Error claiming ad reward:', err);
-    res.status(500).json({ error: 'Failed to claim ad reward' });
-  }
+  res.json({ success: true, rewardSparks: 0 });
 });
 
 module.exports = router;

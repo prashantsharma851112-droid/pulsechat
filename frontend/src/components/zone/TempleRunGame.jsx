@@ -1095,8 +1095,10 @@ const TempleRunGame = React.memo(function TempleRunGame({ onScoreUpdate, onBack 
     }
 
     if (onScoreUpdate) {
-      const levelEarned = Math.max(1, Math.floor(g.distance / 120));
+      const levelEarned = Math.max(1, Math.floor(g.distance / 100) + 1);
       onScoreUpdate('Pulse Runner 3D', finalScore, levelEarned, {
+        distance: g.distance,
+        coins: g.coins,
         bestDistance: g.distance,
         totalCoins: g.coins
       });

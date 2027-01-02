@@ -206,7 +206,7 @@ export default function PulseChessGame({ onScoreUpdate, onBack }) {
         }
 
         if (onScoreUpdate) {
-          onScoreUpdate('3D Chess', earnedPoints, currentLevel, { outcome: 'win' });
+          onScoreUpdate('3D Chess', earnedPoints, newMax, { outcome: 'win' });
         }
       } else if (newStatus.isDraw) {
         if (onScoreUpdate) {

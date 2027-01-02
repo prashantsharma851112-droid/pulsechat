@@ -281,12 +281,12 @@ const TicTacToeAIGame = React.memo(function TicTacToeAIGame({ onScoreUpdate }) {
         }
         if (onScoreUpdate) {
           const pts = difficulty === 'hard' ? 25 : (difficulty === 'medium' ? 15 : 10);
-          onScoreUpdate('tictactoe', pts, newStreak, { outcome: 'win', bestScore: pts });
+          onScoreUpdate('tictactoe', pts, Math.max(1, newStreak + 1), { outcome: 'win', bestScore: pts });
         }
       } else if (result.winner === 'draw') {
         setScores(s => ({ ...s, draws: s.draws + 1 }));
         if (onScoreUpdate) {
-          onScoreUpdate('tictactoe', 5, streak, { outcome: 'draw' });
+          onScoreUpdate('tictactoe', 5, Math.max(1, streak + 1), { outcome: 'draw' });
         }
       }
       return;

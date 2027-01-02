@@ -51,20 +51,92 @@ async function searchAudiusTracks(query, limit = 10) {
   }
 }
 
+function parseDurationSeconds(text) {
+  const parts = String(text || '').trim().split(':').map(Number);
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+function collectVideoRenderers(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collectVideoRenderers(item, out);
+    return out;
+  }
+  if (node.videoRenderer && node.videoRenderer.videoId) {
+    out.push(node.videoRenderer);
+    return out;
+  }
+  for (const key of Object.keys(node)) {
+    if (key !== 'videoRenderer') collectVideoRenderers(node[key], out);
+  }
+  return out;
+}
+
 async function searchYouTubeTracks(query, isVideoMode = false) {
   const q = String(query || '').trim();
   if (!q) return [];
   try {
-    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(isVideoMode ? q : `${q} audio song`);
+    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(isVideoMode ? q : `${q} lyrics audio song`);
     const response = await fetchWithTimeout(searchUrl, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9'
       }
-    }, 6000);
+    }, 6500);
     if (!response.ok) return [];
     const html = await response.text();
+
+    // Fast path: parse rich metadata + real duration from ytInitialData
+    const initialMatch = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+    if (initialMatch && initialMatch[1]) {
+      try {
+        const parsed = JSON.parse(initialMatch[1]);
+        const renderers = collectVideoRenderers(parsed);
+        const seen = new Set();
+        const items = [];
+        for (const v of renderers) {
+          const vId = String(v.videoId || '').trim();
+          if (!vId || seen.has(vId)) continue;
+          seen.add(vId);
+          const title = cleanText(v.title?.runs?.map(r => r.text).join('') || v.title?.simpleText || '');
+          const owner = cleanText(v.ownerText?.runs?.[0]?.text || v.longBylineText?.runs?.[0]?.text || 'YouTube');
+          const durationSec = parseDurationSeconds(v.lengthText?.simpleText || v.lengthText?.runs?.[0]?.text);
+          if (!title) continue;
+          // For music track search, skip ultra-short snippets (<45s) and long multi-song jukeboxes (>12m) unless pool is empty
+          if (!isVideoMode && durationSec > 0 && (durationSec < 45 || durationSec > 720)) continue;
+          const thumbs = v.thumbnail?.thumbnails;
+          const thumbUrl = (Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1].url : '') || `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`;
+          const isLikelyEmbedRestricted = /vevo$/i.test(owner) || /official\s+(music\s+)?video/i.test(title);
+          items.push({
+            trackId: `yt_${vId}`,
+            youtubeId: vId,
+            songTitle: title,
+            artistName: owner || 'YouTube',
+            albumArt: thumbUrl,
+            youtubeUrl: `https://www.youtube.com/watch?v=${vId}`,
+            audioUrl: `https://www.youtube-nocookie.com/embed/${vId}?autoplay=1&enablejsapi=1`,
+            duration: durationSec > 0 ? durationSec : 210,
+            isFullSong: true,
+            sourceType: 'youtube',
+            _priority: isLikelyEmbedRestricted ? 1 : 0
+          });
+          if (items.length >= 16) break;
+        }
+        if (items.length > 0) {
+          if (!isVideoMode) {
+            items.sort((a, b) => a._priority - b._priority);
+          }
+          return items.slice(0, 10).map(({ _priority, ...rest }) => rest);
+        }
+      } catch {}
+    }
+
+    // Fallback: regex videoId scan + oEmbed metadata
     const matches = [...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)];
-    const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, isVideoMode ? 8 : 8);
+    const videoIds = Array.from(new Set(matches.map(m => m[1]))).slice(0, 8);
 
     const ytItems = await Promise.all(videoIds.map(async (vId) => {
       try {
@@ -121,27 +193,34 @@ async function searchItunesSongs(query, limit = 10) {
   }
 }
 
-async function searchLegalMusicTracks(query) {
+async function searchLegalMusicTracks(query, options = {}) {
   const q = String(query || '').trim();
   if (!q) return [];
+  const fullOnly = Boolean(options?.fullOnly);
   const [ytRes, audiusRes, itunesRes] = await Promise.allSettled([
     searchYouTubeTracks(q, false),
     searchAudiusTracks(q, 6),
-    searchItunesSongs(q, 6)
+    fullOnly ? Promise.resolve([]) : searchItunesSongs(q, 6)
   ]);
 
   const ytTracks = ytRes.status === 'fulfilled' && Array.isArray(ytRes.value) ? ytRes.value : [];
   const audiusTracks = audiusRes.status === 'fulfilled' && Array.isArray(audiusRes.value) ? audiusRes.value : [];
   const itunesTracks = itunesRes.status === 'fulfilled' && Array.isArray(itunesRes.value) ? itunesRes.value : [];
 
-  // Interleave Official YouTube full tracks + Audius open-licensed MP3s, then official 30s iTunes previews
+  // Interleave Official YouTube full tracks + Audius open-licensed MP3s
   const combined = [];
   const maxLen = Math.max(ytTracks.length, audiusTracks.length);
   for (let i = 0; i < maxLen; i++) {
     if (ytTracks[i]) combined.push(ytTracks[i]);
     if (audiusTracks[i]) combined.push(audiusTracks[i]);
   }
-  itunesTracks.forEach(t => combined.push(t));
+  if (!fullOnly) {
+    itunesTracks.forEach(t => combined.push(t));
+  } else if (combined.length < 3) {
+    // Only backfill with iTunes metadata if YouTube + Audius returned fewer than 3 tracks
+    const backfill = await searchItunesSongs(q, 4).catch(() => []);
+    backfill.forEach(t => combined.push(t));
+  }
   return combined.slice(0, 18);
 }
 

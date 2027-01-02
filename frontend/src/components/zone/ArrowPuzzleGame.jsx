@@ -211,42 +211,15 @@ const ArrowPuzzleGame = React.memo(function ArrowPuzzleGame({ onBack, onScoreUpd
     }
   };
 
-  // Sync current saved Arrow Puzzle level on mount & auto-recover from backend if available
+  // Load Arrow Puzzle level strictly from mobile localStorage (zero DB read/overwrite)
   useEffect(() => {
     const savedLevel = parseInt(localStorage.getItem('pulsechat_arrow_level') || '1', 10);
     const maxLevel = parseInt(localStorage.getItem('pulsechat_arrow_max_level') || '1', 10);
-    let initialBest = Math.max(savedLevel, maxLevel, 1);
+    const safeMax = Math.max(1, savedLevel || 1, maxLevel || 1);
+    const safeCurrent = Math.max(1, Math.min(savedLevel || 1, safeMax));
 
-    // Auto-fetch best verified score & level from backend MongoDB (authoritative)
-    const token = localStorage.getItem('pulsechat_token');
-    if (token) {
-      fetch(`${BACKEND_URL}/api/zone/my-score`, {
-        headers: { Authorization: `Bearer ${token}` }
-      })
-        .then(r => r.json())
-        .then(data => {
-          if (data && data.success) {
-            const backendLvl = parseInt(data.level, 10);
-            const backendMax = parseInt(data.maxUnlockedLevel || data.level, 10);
-            if (!isNaN(backendMax) && backendMax >= 1) {
-              setMaxUnlockedLevel(backendMax);
-              try {
-                localStorage.setItem('pulsechat_arrow_max_level', backendMax.toString());
-              } catch (e) {}
-            }
-            if (!isNaN(backendLvl) && backendLvl >= 1) {
-              setLevel(backendLvl);
-              try {
-                localStorage.setItem('pulsechat_arrow_level', backendLvl.toString());
-              } catch (e) {}
-            }
-          }
-        })
-        .catch(() => {});
-    }
-
-    setLevel(initialBest);
-    setMaxUnlockedLevel(initialBest);
+    setMaxUnlockedLevel(safeMax);
+    setLevel(safeCurrent);
   }, []);
 
   // Generate a 100% guaranteed solvable Arrow Puzzle grid

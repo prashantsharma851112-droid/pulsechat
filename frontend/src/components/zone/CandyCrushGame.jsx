@@ -1179,10 +1179,14 @@ const CandyCrushGame = React.memo(function CandyCrushGame({ onScoreUpdate, onBac
     if (gameState !== 'playing' || isProcessing) return;
 
     if (score >= levelConfig.targetScore && score > 0) {
+      const nextLvl = level + 1;
+      try {
+        localStorage.setItem('pulsechat_candy_crush_level', String(nextLvl));
+      } catch (e) {}
       setGameState('won');
       soundEngine.playWinFanfare();
       if (onScoreUpdate) {
-        onScoreUpdate('Gem Rush Pop', score, level);
+        onScoreUpdate('Gem Rush Pop', score, nextLvl);
       }
     } else if (movesLeft <= 0) {
       setGameState('gameover');
