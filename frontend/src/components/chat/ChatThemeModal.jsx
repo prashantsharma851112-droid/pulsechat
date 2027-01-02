@@ -516,7 +516,7 @@ export default function ChatThemeModal({
                 style={{ flex: 1, justifyContent: 'center', fontSize: '0.82rem' }}
                 onClick={() => {
                   if (onSelectTheme) onSelectTheme('midnight_amoled');
-                  if (onSelectWallpaper) onSelectWallpaper('none');
+                  if (onSelectWallpaper) onSelectWallpaper('nature_forest_live');
                 }}
               >
                 <RotateCcw size={14} /> Reset Default

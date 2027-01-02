@@ -33,10 +33,10 @@ const ChatE2eeNotice = React.memo(function ChatE2eeNotice({
   }, [showDetails]);
 
   const bannerText = isSelfChat
-    ? 'Messages to yourself are end-to-end encrypted. No one else, not even PulseChat, can read, listen to, or share them.'
+    ? 'End-to-end encrypted. Only you can read or listen.'
     : (isGroup
-      ? 'Messages and calls in this group are end-to-end encrypted. No one outside of this group, not even PulseChat, can read, listen to, or share them.'
-      : 'Messages and calls are end-to-end encrypted. No one outside of this chat, not even PulseChat, can read, listen to, or share them.');
+      ? 'End-to-end encrypted group. Only members can read or listen.'
+      : 'End-to-end encrypted. Only you & this chat can read or listen.');
 
   const detailSubtitle = isSelfChat
     ? 'End-to-end encryption keeps the personal messages that you send to yourself private. No one else, not even PulseChat, can read, listen to, or share them. This includes your:'
@@ -46,43 +46,43 @@ const ChatE2eeNotice = React.memo(function ChatE2eeNotice({
 
   return (
     <>
-      {/* Top-of-chat WhatsApp-style E2EE Notice Banner */}
-      <div style={{ display: 'flex', justifyContent: 'center', margin: '4px auto 10px auto', width: '100%', padding: '0 8px', boxSizing: 'border-box' }}>
+      {/* Top-of-chat Compact Header-Width E2EE Notice Strip */}
+      <div style={{ width: 'calc(100% + 2rem)', margin: '-1rem -1rem 2px -1rem', boxSizing: 'border-box' }}>
         <button
           type="button"
+          data-testid="chat-e2ee-notice-btn"
           onClick={() => {
             setShowTechDetails(false);
             setShowDetails(true);
           }}
           style={{
-            background: 'rgba(17, 27, 33, 0.84)',
-            backdropFilter: 'blur(10px)',
-            WebkitBackdropFilter: 'blur(10px)',
-            border: '1px solid rgba(245, 196, 81, 0.16)',
-            borderRadius: '12px',
-            padding: '9px 14px',
-            maxWidth: '390px',
-            width: 'fit-content',
+            background: 'rgba(17, 27, 33, 0.72)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            border: 'none',
+            borderBottom: '1px solid rgba(245, 196, 81, 0.16)',
+            borderRadius: 0,
+            padding: '5px 12px',
+            width: '100%',
             color: '#f5c451',
-            fontSize: '0.76rem',
-            lineHeight: 1.45,
+            fontSize: '0.67rem',
+            lineHeight: 1.25,
             textAlign: 'center',
             cursor: 'pointer',
-            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.28)',
-            transition: 'transform 0.14s ease, background 0.14s ease'
+            transition: 'background 0.14s ease'
           }}
         >
           <Lock
-            size={12}
+            size={10}
             style={{
               display: 'inline',
-              verticalAlign: '-1.5px',
-              marginRight: '5px',
+              verticalAlign: '-1px',
+              marginRight: '4px',
               color: '#f5c451'
             }}
           />
           <span>{bannerText} </span>
-          <span style={{ fontWeight: 700, textDecoration: 'none', color: '#ffd86b' }}>
+          <span style={{ fontWeight: 700, color: '#ffd86b', whiteSpace: 'nowrap' }}>
             Learn more
           </span>
         </button>

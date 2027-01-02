@@ -2790,11 +2790,11 @@ io.on('connection', (socket) => {
       setTimeout(async () => {
         const curSetting = await db.getChatSetting(chatId);
         if (curSetting && curSetting.wallpaperId === wallpaperId) {
-          const resetSetting = await db.setChatWallpaper(chatId, 'none', null, finalUserId, null);
+          const resetSetting = await db.setChatWallpaper(chatId, 'nature_forest_live', null, finalUserId, null, false);
           const resetPayload = {
             chatId: resetSetting?.chatId || chatId,
             originalChatId: chatId,
-            wallpaperId: 'none',
+            wallpaperId: 'nature_forest_live',
             customWallpaperUrl: null,
             customImage: null,
             userId: finalUserId,

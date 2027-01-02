@@ -1066,7 +1066,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
   const lastWallpaperUpdateTimestamp = useRef(0);
 
   const [chatWallpaper, setChatWallpaper] = useState(() => {
-    return localStorage.getItem(`pulsechat_chat_wallpaper_${chatId}`) || 'none';
+    return localStorage.getItem(`pulsechat_chat_wallpaper_${chatId}`) || 'nature_forest_live';
   });
   const [customWallpaper, setCustomWallpaper] = useState(() => {
     return localStorage.getItem(`pulsechat_custom_wallpaper_${chatId}`) || null;
@@ -1123,7 +1123,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     } catch (e) {}
     setChatTheme(effectiveTheme);
 
-    let effectiveWall = localStorage.getItem(`pulsechat_chat_wallpaper_${chatId}`) || 'none';
+    let effectiveWall = localStorage.getItem(`pulsechat_chat_wallpaper_${chatId}`) || 'nature_forest_live';
     try {
       const wallTrialStr = localStorage.getItem(`pulsechat_wallpaper_trial_${chatId}`);
       if (wallTrialStr) {
@@ -1132,9 +1132,9 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
           localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
           localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
-          effectiveWall = 'none';
+          effectiveWall = 'nature_forest_live';
           if (socket) {
-            socket.emit('set_chat_wallpaper', { chatId, wallpaperId: 'none', isTrial: false });
+            socket.emit('set_chat_wallpaper', { chatId, wallpaperId: 'nature_forest_live', isTrial: false });
           }
         }
       }
@@ -1149,7 +1149,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
       const originalChatId = e.detail?.originalChatId;
       if (isMatchingChatId(incomingChatId, chatId) || isMatchingChatId(originalChatId, chatId)) {
         lastWallpaperUpdateTimestamp.current = Date.now();
-        const newWall = e.detail.wallpaperId || 'none';
+        const newWall = e.detail.wallpaperId || 'nature_forest_live';
         const incomingCustomUrl = e.detail.customWallpaperUrl || e.detail.customImage;
         const fallbackCustomUrl = localStorage.getItem(`pulsechat_custom_wallpaper_${chatId}`);
         const customUrl = incomingCustomUrl || fallbackCustomUrl || null;
@@ -1158,7 +1158,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
           localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
           localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
-          setChatWallpaper('none');
+          setChatWallpaper('nature_forest_live');
           setCustomWallpaper(null);
           setActionToast('⏰ 5-Minute VIP Live Wallpaper Trial Expired! Reverted to default.');
           setTimeout(() => setActionToast(''), 3500);
@@ -1172,7 +1172,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
           localStorage.setItem(`pulsechat_chat_wallpaper_${chatId}`, 'custom_image');
         } else if (newWall === 'none') {
           setCustomWallpaper(null);
-          localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
+          localStorage.setItem(`pulsechat_chat_wallpaper_${chatId}`, 'none');
           localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
           localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
         } else {
@@ -1267,7 +1267,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
             localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
             localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
-            handleSelectChatWallpaper('none', null, false, null);
+            handleSelectChatWallpaper('nature_forest_live', null, false, null);
             setActionToast('⏰ 5-Minute VIP Live Wallpaper Trial Expired! Reverted to default.');
             setTimeout(() => setActionToast(''), 3500);
           }
@@ -1332,7 +1332,7 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
     setCustomWallpaper(finalCustom);
 
     if (newWall === 'none') {
-      localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
+      localStorage.setItem(`pulsechat_chat_wallpaper_${chatId}`, 'none');
       localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
       localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
     } else {
@@ -3427,14 +3427,15 @@ export default function ChatWindow({ activeChat, onBack, onStartCall, onStartGro
             if (data.wallpaperId !== undefined) {
               const wallTrialExpired = data.wallpaperTrialExpiresAt && Date.now() >= new Date(data.wallpaperTrialExpiresAt).getTime();
               if (wallTrialExpired) {
-                setChatWallpaper('none');
+                setChatWallpaper('nature_forest_live');
                 setCustomWallpaper(null);
                 localStorage.removeItem(`pulsechat_chat_wallpaper_${chatId}`);
                 localStorage.removeItem(`pulsechat_custom_wallpaper_${chatId}`);
                 localStorage.removeItem(`pulsechat_wallpaper_trial_${chatId}`);
-              } else if (!isRecentUpdate || data.wallpaperId !== 'none') {
-                setChatWallpaper(data.wallpaperId);
-                localStorage.setItem(`pulsechat_chat_wallpaper_${chatId}`, data.wallpaperId);
+              } else if (!isRecentUpdate) {
+                const resolvedWall = data.wallpaperId || 'nature_forest_live';
+                setChatWallpaper(resolvedWall);
+                localStorage.setItem(`pulsechat_chat_wallpaper_${chatId}`, resolvedWall);
                 if (data.customWallpaperUrl !== undefined) {
                   setCustomWallpaper(data.customWallpaperUrl);
                   if (data.customWallpaperUrl) {

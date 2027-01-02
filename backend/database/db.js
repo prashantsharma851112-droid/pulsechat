@@ -919,7 +919,7 @@ module.exports = {
   },
 
   getChatSetting: async (rawChatId) => {
-    if (!rawChatId) return { disappearingEnabled: false, disappearingDuration: 86400, wallpaperId: 'none', customWallpaperUrl: null, chatTheme: 'midnight_amoled', nicknames: {}, vanishMode: false, themeTrialExpiresAt: null, wallpaperTrialExpiresAt: null };
+    if (!rawChatId) return { disappearingEnabled: false, disappearingDuration: 86400, wallpaperId: 'nature_forest_live', wallpaperCustomized: false, customWallpaperUrl: null, chatTheme: 'midnight_amoled', nicknames: {}, vanishMode: false, themeTrialExpiresAt: null, wallpaperTrialExpiresAt: null };
     const canonicalChatId = (rawChatId && rawChatId.includes('_')) ? rawChatId.split('_').sort().join('_') : rawChatId;
     let query = { chatId: canonicalChatId };
     if (rawChatId.includes('_')) {
@@ -932,7 +932,8 @@ module.exports = {
         chatId: canonicalChatId,
         disappearingEnabled: false,
         disappearingDuration: 86400,
-        wallpaperId: 'none',
+        wallpaperId: 'nature_forest_live',
+        wallpaperCustomized: false,
         customWallpaperUrl: null,
         chatTheme: 'midnight_amoled',
         nicknames: {},
@@ -949,7 +950,8 @@ module.exports = {
         needsSave = true;
       }
       if (setting.wallpaperTrialExpiresAt && now >= new Date(setting.wallpaperTrialExpiresAt).getTime()) {
-        setting.wallpaperId = 'none';
+        setting.wallpaperId = 'nature_forest_live';
+        setting.wallpaperCustomized = false;
         setting.customWallpaperUrl = null;
         setting.wallpaperTrialExpiresAt = null;
         needsSave = true;
@@ -958,6 +960,9 @@ module.exports = {
         await setting.save().catch(() => {});
       }
       setting = setting.toObject ? setting.toObject() : setting;
+      if (!setting.wallpaperCustomized && (!setting.wallpaperId || setting.wallpaperId === 'none') && !setting.customWallpaperUrl) {
+        setting.wallpaperId = 'nature_forest_live';
+      }
       if (!setting.nicknames) setting.nicknames = {};
       setting.vanishMode = Boolean(setting.vanishMode);
     }
@@ -1067,7 +1072,7 @@ module.exports = {
     return deletedIds;
   },
 
-  setChatWallpaper: async (rawChatId, wallpaperId, customWallpaperUrl, userId, trialExpiresAt = null) => {
+  setChatWallpaper: async (rawChatId, wallpaperId, customWallpaperUrl, userId, trialExpiresAt = null, isCustomized = true) => {
     if (!rawChatId) return null;
     const canonicalChatId = (rawChatId && rawChatId.includes('_')) ? rawChatId.split('_').sort().join('_') : rawChatId;
     let query = { chatId: canonicalChatId };
@@ -1076,12 +1081,14 @@ module.exports = {
       query = { $or: [{ chatId: canonicalChatId }, { chatId: rawChatId }, { chatId: `${parts[1]}_${parts[0]}` }] };
     }
     const finalExpiresAt = trialExpiresAt ? new Date(trialExpiresAt) : null;
+    const finalWall = wallpaperId || 'nature_forest_live';
     let setting = await ChatSetting.findOne(query);
     if (!setting) {
       try {
         setting = await ChatSetting.create({
           chatId: canonicalChatId,
-          wallpaperId: wallpaperId || 'none',
+          wallpaperId: finalWall,
+          wallpaperCustomized: Boolean(isCustomized),
           customWallpaperUrl: customWallpaperUrl || null,
           wallpaperTrialExpiresAt: finalExpiresAt,
           updatedAt: new Date(),
@@ -1090,7 +1097,8 @@ module.exports = {
       } catch (err) {
         setting = await ChatSetting.findOne({ chatId: canonicalChatId });
         if (setting) {
-          setting.wallpaperId = wallpaperId || 'none';
+          setting.wallpaperId = finalWall;
+          setting.wallpaperCustomized = Boolean(isCustomized);
           setting.customWallpaperUrl = customWallpaperUrl || null;
           setting.wallpaperTrialExpiresAt = finalExpiresAt;
           setting.updatedAt = new Date();
@@ -1100,14 +1108,15 @@ module.exports = {
       }
     } else {
       setting.chatId = canonicalChatId;
-      setting.wallpaperId = wallpaperId || 'none';
+      setting.wallpaperId = finalWall;
+      setting.wallpaperCustomized = Boolean(isCustomized);
       setting.customWallpaperUrl = customWallpaperUrl || null;
       setting.wallpaperTrialExpiresAt = finalExpiresAt;
       setting.updatedAt = new Date();
       setting.updatedBy = userId || '';
       await setting.save();
     }
-    return setting ? (setting.toObject ? setting.toObject() : setting) : { chatId: canonicalChatId, wallpaperId: wallpaperId || 'none', customWallpaperUrl, wallpaperTrialExpiresAt: finalExpiresAt };
+    return setting ? (setting.toObject ? setting.toObject() : setting) : { chatId: canonicalChatId, wallpaperId: finalWall, wallpaperCustomized: Boolean(isCustomized), customWallpaperUrl, wallpaperTrialExpiresAt: finalExpiresAt };
   },
 
   setChatTheme: async (rawChatId, themeId, userId, trialExpiresAt = null) => {
